@@ -6,8 +6,10 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+arc-swap = "1"
 base64 = "0.22"
 bytes = "1"
+libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["alloc", "std"] }
 http-body = "1"
 http-body-util = "0.1"

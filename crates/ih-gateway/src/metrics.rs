@@ -101,6 +101,10 @@ pub struct Metrics {
     circuit_forced: AtomicU64,
     snapshot_revision: AtomicU64,
     snapshot_age_ms: AtomicU64,
+    snapshot_rejected: AtomicU64,
+    lease_degraded: AtomicU64,
+    lease_dropped: AtomicU64,
+    rate_limited: AtomicU64,
 }
 
 impl Metrics {
@@ -116,7 +120,32 @@ impl Metrics {
             circuit_forced: AtomicU64::new(0),
             snapshot_revision: AtomicU64::new(0),
             snapshot_age_ms: AtomicU64::new(0),
+            snapshot_rejected: AtomicU64::new(0),
+            lease_degraded: AtomicU64::new(0),
+            lease_dropped: AtomicU64::new(0),
+            rate_limited: AtomicU64::new(0),
         }
+    }
+
+    pub fn snapshot_rejected(&self) -> u64 {
+        self.snapshot_rejected.load(Ordering::Relaxed)
+    }
+
+    pub fn add_snapshot_rejected(&self) {
+        self.snapshot_rejected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn set_lease_degraded(&self, degraded: bool) {
+        self.lease_degraded
+            .store(u64::from(degraded), Ordering::Relaxed);
+    }
+
+    pub fn add_rate_limited(&self) {
+        self.rate_limited.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn set_lease_dropped(&self, value: u64) {
+        self.lease_dropped.store(value, Ordering::Relaxed);
     }
 
     pub fn set_deployment(&self, deployment_id: Option<String>) {
@@ -238,6 +267,26 @@ impl Metrics {
             ));
         }
         drop(open);
+        out.push_str("# TYPE ih_snapshot_rejected_total counter\n");
+        out.push_str(&format!(
+            "ih_snapshot_rejected_total {}\n",
+            self.snapshot_rejected.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_lease_degraded gauge\n");
+        out.push_str(&format!(
+            "ih_lease_degraded {}\n",
+            self.lease_degraded.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_lease_reconcile_dropped_total counter\n");
+        out.push_str(&format!(
+            "ih_lease_reconcile_dropped_total {}\n",
+            self.lease_dropped.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_rate_limit_denied_total counter\n");
+        out.push_str(&format!(
+            "ih_rate_limit_denied_total {}\n",
+            self.rate_limited.load(Ordering::Relaxed)
+        ));
         out.push_str("# TYPE ih_circuit_forced_total counter\n");
         out.push_str(&format!(
             "ih_circuit_forced_total {}\n",

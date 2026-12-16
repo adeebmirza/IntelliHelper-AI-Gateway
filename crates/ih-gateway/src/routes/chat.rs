@@ -12,10 +12,11 @@ use hyper::body::Incoming;
 use hyper::{HeaderMap, Request, Response};
 use ih_core::{
     anthropic_upstream_sse_error, choose, classify_status, find_route, model_access,
-    openai_upstream_sse_error, route_error, scan, splice_model, start_another, AttemptClass,
-    AuthenticatedKey, BreakerState, DeploymentFamily, ErrorBody, HeaderValue, ModelAccess, Pick,
-    ProtocolFamily, ProviderAdapter, ProviderError, RouteError, ScanError, TargetGate,
-    CHAT_BODY_MAX, DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX, MAX_INFLIGHT,
+    openai_upstream_sse_error, rate_limited, route_error, scan, splice_model, start_another,
+    tpm_estimate, AttemptClass, AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny,
+    DeploymentFamily, ErrorBody, HeaderValue, LimitScopeType, ModelAccess, Pick, ProtocolFamily,
+    ProviderAdapter, ProviderError, RouteError, Scan, ScanError, TargetGate, CHAT_BODY_MAX,
+    DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX, MAX_INFLIGHT,
 };
 use ih_providers_anthropic::AnthropicAdapter;
 use ih_providers_openai::OpenAiAdapter;
@@ -137,7 +138,7 @@ pub async fn forward(
             None,
         );
     }
-    let Some(inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT)
+    let Some(mut inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT)
     else {
         return fail(
             &state,
@@ -244,6 +245,29 @@ pub async fn forward(
             Some(inflight),
         );
     };
+
+    if let Err(err) = apply_limits(
+        &state,
+        &published,
+        family,
+        &mut inflight,
+        LimitRequest {
+            authed: authed.as_ref(),
+            route,
+            bytes: &bytes,
+            scanned: &scanned,
+        },
+    ) {
+        return fail(
+            &state,
+            &request_id,
+            early_deployment.as_deref(),
+            route_name,
+            started,
+            err,
+            Some(inflight),
+        );
+    }
 
     let model_owned = model.to_string();
     let model_span = scanned.model_span.clone();
@@ -967,6 +991,132 @@ fn rng_seed() -> u64 {
     static SEQ: AtomicU64 = AtomicU64::new(0x1234_5678_9ABC_DEF0);
     SEQ.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed)
         ^ u64::from(std::process::id()).wrapping_shl(32)
+}
+
+struct LimitRequest<'a> {
+    authed: Option<&'a AuthenticatedKey>,
+    route: &'a CompiledRoute,
+    bytes: &'a [u8],
+    scanned: &'a Scan<'a>,
+}
+
+fn apply_limits(
+    state: &State,
+    published: &Published,
+    family: ProtocolFamily,
+    inflight: &mut Inflight,
+    request: LimitRequest<'_>,
+) -> Result<(), ErrorBody> {
+    let Some(key) = request.authed else {
+        return Ok(());
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs() as i64;
+    let tpm = tpm_estimate(
+        request.bytes.len() as u64,
+        request.scanned.max_completion_tokens,
+        request.scanned.max_tokens,
+    );
+    let (budget, missing) = budget_charge(
+        published,
+        key,
+        request.route,
+        request.bytes.len() as u64,
+        request.scanned,
+    );
+    let charge = Charge {
+        org_id: key.org_id.to_string(),
+        team_id: key.team_id.to_string(),
+        project_id: key.project_id.to_string(),
+        key_id: key.key_id.clone(),
+        rpm: 1,
+        tpm,
+        budget_micro_usd: budget,
+        price_missing: missing,
+        now_unix: now,
+    };
+    match published.limits.admit(&charge) {
+        Ok(hold) => {
+            inflight.set_hold(hold);
+            Ok(())
+        }
+        Err(Deny::Budget) => {
+            state.metrics.add_rate_limited();
+            Err(rate_limited(family, true, 60))
+        }
+        Err(Deny::Rate { retry_after }) => {
+            state.metrics.add_rate_limited();
+            Err(rate_limited(family, false, retry_after))
+        }
+    }
+}
+
+fn budget_charge(
+    published: &Published,
+    key: &AuthenticatedKey,
+    route: &CompiledRoute,
+    body_bytes: u64,
+    scanned: &Scan<'_>,
+) -> (u64, bool) {
+    let applies = published.snapshot.limits.iter().any(|limit| {
+        let id = match limit.scope_type {
+            LimitScopeType::Org => key.org_id.to_string(),
+            LimitScopeType::Team => key.team_id.to_string(),
+            LimitScopeType::Project => key.project_id.to_string(),
+            LimitScopeType::Key => key.key_id.clone(),
+        };
+        limit.scope_id == id
+            && (limit.budget_day_micro_usd.is_some() || limit.budget_month_micro_usd.is_some())
+    });
+    if !applies {
+        return (0, false);
+    }
+    let Some(target) = route.targets.first() else {
+        return (0, true);
+    };
+    let Some(deployment) = published
+        .snapshot
+        .deployments
+        .iter()
+        .find(|item| item.id == target.deployment_id)
+    else {
+        return (0, true);
+    };
+    let Some(credential) = published
+        .snapshot
+        .credentials
+        .iter()
+        .find(|item| item.id == deployment.credential_id)
+    else {
+        return (0, true);
+    };
+    let Some(price) = published.snapshot.prices.iter().find(|price| {
+        price.provider == credential.provider.to_string()
+            && price.provider_model == deployment.provider_model
+            && price.capability == route.capability
+    }) else {
+        return (0, true);
+    };
+    let input = body_bytes / 4;
+    let output = scanned
+        .max_completion_tokens
+        .or(scanned.max_tokens)
+        .unwrap_or(256);
+    let input_rate = price.input_micro_usd_per_mtok.unwrap_or(0);
+    let output_rate = price.output_micro_usd_per_mtok.unwrap_or(0);
+    (
+        ceil_micro(input, input_rate) + ceil_micro(output, output_rate),
+        false,
+    )
+}
+
+fn ceil_micro(tokens: u64, per_million: u64) -> u64 {
+    if tokens == 0 || per_million == 0 {
+        return 0;
+    }
+    tokens.saturating_mul(per_million).div_ceil(1_000_000)
 }
 
 fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'static str {

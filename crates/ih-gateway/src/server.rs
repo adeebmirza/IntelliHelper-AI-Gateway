@@ -13,6 +13,8 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 pub async fn serve(public: TcpListener, admin: TcpListener, state: Arc<State>) -> io::Result<()> {
+    crate::snapshot::spawn(Arc::clone(&state));
+    crate::snapshot::spawn_leases(Arc::clone(&state));
     loop {
         tokio::select! {
             accepted = public.accept() => {

@@ -19,6 +19,7 @@ use tokio::time::timeout;
 pub struct Inflight {
     count: Arc<AtomicUsize>,
     metrics: Arc<Metrics>,
+    hold: Option<ih_core::LimitHold>,
 }
 
 impl Inflight {
@@ -40,14 +41,22 @@ impl Inflight {
                 return Some(Self {
                     count: Arc::clone(count),
                     metrics: Arc::clone(metrics),
+                    hold: None,
                 });
             }
         }
     }
 }
 
+impl Inflight {
+    pub fn set_hold(&mut self, hold: Option<ih_core::LimitHold>) {
+        self.hold = hold;
+    }
+}
+
 impl Drop for Inflight {
     fn drop(&mut self) {
+        self.hold.take();
         let previous = self.count.fetch_sub(1, Ordering::AcqRel);
         self.metrics.set_inflight(previous.saturating_sub(1));
     }

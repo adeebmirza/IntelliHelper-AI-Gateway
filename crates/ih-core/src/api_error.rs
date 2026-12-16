@@ -102,6 +102,30 @@ pub fn gateway_not_ready() -> ErrorBody {
     )
 }
 
+pub fn rate_limited(family: ProtocolFamily, budget: bool, retry_after: u16) -> ErrorBody {
+    let message = if budget {
+        "budget exceeded"
+    } else {
+        "rate limit exceeded"
+    };
+    let mut body = match family {
+        ProtocolFamily::Openai => openai(
+            429,
+            message,
+            "invalid_request_error",
+            None,
+            if budget {
+                "budget_exceeded"
+            } else {
+                "rate_limit_exceeded"
+            },
+        ),
+        ProtocolFamily::Anthropic => anthropic(429, message, "rate_limit_error"),
+    };
+    body.retry_after = Some(retry_after);
+    body
+}
+
 pub fn overloaded() -> ErrorBody {
     let mut body = openai(
         503,
@@ -296,5 +320,29 @@ mod tests {
         assert!(!text.contains("\"code\""));
         let limited = route_error(ProtocolFamily::Anthropic, RouteError::Overloaded);
         assert_eq!(limited.retry_after, Some(1));
+    }
+
+    #[test]
+    fn rate_limit_bodies_match_the_contract_fixtures() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/fixtures");
+        let cases = [
+            (ProtocolFamily::Openai, false, "openai/rate_limit.json"),
+            (ProtocolFamily::Openai, true, "openai/budget.json"),
+            (
+                ProtocolFamily::Anthropic,
+                false,
+                "anthropic/rate_limit.json",
+            ),
+            (ProtocolFamily::Anthropic, true, "anthropic/budget.json"),
+        ];
+        for (family, budget, name) in cases {
+            let body = rate_limited(family, budget, 1);
+            assert_eq!(body.status, 429);
+            assert_eq!(body.retry_after, Some(1));
+            let fixture = std::fs::read_to_string(format!("{root}/{name}")).unwrap();
+            let expected: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+            let actual: serde_json::Value = serde_json::from_slice(&body.json).unwrap();
+            assert_eq!(actual, expected);
+        }
     }
 }

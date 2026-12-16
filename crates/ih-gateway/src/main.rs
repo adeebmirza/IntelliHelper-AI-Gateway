@@ -9,6 +9,9 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::var("IH_ALLOW_CORE_DUMPS").ok().as_deref() != Some("1") {
+        disable_core_dumps();
+    }
     let key = ih_gateway::load_master_key_from_env()?;
     ih_providers_openai::touch();
     ih_providers_anthropic::touch();
@@ -24,4 +27,32 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     ih_gateway::serve_with(public, admin, config).await?;
     Ok(())
+}
+
+fn disable_core_dumps() {
+    unsafe {
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        let _ = libc::setrlimit(libc::RLIMIT_CORE, &limit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disable_core_dumps;
+
+    #[test]
+    fn core_dumps_are_disabled_unless_the_operator_opts_in() {
+        disable_core_dumps();
+        let mut limit = libc::rlimit {
+            rlim_cur: 1,
+            rlim_max: 1,
+        };
+        unsafe {
+            libc::getrlimit(libc::RLIMIT_CORE, &mut limit);
+        }
+        assert_eq!(limit.rlim_cur, 0);
+    }
 }

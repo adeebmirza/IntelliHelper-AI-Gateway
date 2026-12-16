@@ -8,6 +8,7 @@ mod pool;
 mod router;
 mod routes;
 mod server;
+mod snapshot;
 
 pub use config::{prepare, try_publish_bytes, validate_binds, BootError, Config, State};
 pub use metrics::p99_upper_bound;
@@ -46,6 +47,12 @@ pub struct MasterKey(#[allow(dead_code)] [u8; MASTER_KEY_LEN]);
 impl fmt::Debug for MasterKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("MasterKey([redacted])")
+    }
+}
+
+impl MasterKey {
+    pub(crate) fn expose(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 

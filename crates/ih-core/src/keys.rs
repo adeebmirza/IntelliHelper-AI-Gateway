@@ -13,14 +13,20 @@ const DUMMY_HASH: [u8; 32] = [0xA5; 32];
 
 #[derive(Clone, Debug)]
 pub struct AuthenticatedKey {
+    pub org_id: Uuid,
+    pub team_id: Uuid,
     pub project_id: Uuid,
+    pub key_id: String,
     pub allowlist: Option<Vec<String>>,
 }
 
 struct KeyMaterial {
     prefix: VirtualKeyPrefix,
     secret_hash: [u8; 32],
+    org_id: Uuid,
+    team_id: Uuid,
     project_id: Uuid,
+    key_id: String,
     allowlist: Option<Vec<String>>,
     expires_at_unix: Option<i64>,
 }
@@ -91,7 +97,10 @@ impl KeyIndex {
             let material = KeyMaterial {
                 prefix: key.prefix,
                 secret_hash,
+                org_id: key.org_id,
+                team_id: key.team_id,
                 project_id: key.project_id,
+                key_id: key.key_id_b64.clone().into(),
                 allowlist: key.model_allowlist.clone(),
                 expires_at_unix: key.expires_at.map(|stamp| stamp.timestamp()),
             };
@@ -127,7 +136,10 @@ impl KeyIndex {
             return None;
         }
         Some(AuthenticatedKey {
+            org_id: row.org_id,
+            team_id: row.team_id,
             project_id: row.project_id,
+            key_id: row.key_id.clone(),
             allowlist: row.allowlist.clone(),
         })
     }
@@ -231,7 +243,10 @@ mod tests {
             KeyMaterial {
                 prefix: VirtualKeyPrefix::IhkTest,
                 secret_hash: sha256(&secret),
+                org_id: Uuid::from_u128(1),
+                team_id: Uuid::from_u128(2),
                 project_id: Uuid::from_u128(3),
+                key_id: "key".into(),
                 allowlist: Some(vec!["fixture-model".to_string()]),
                 expires_at_unix,
             },

@@ -57,14 +57,31 @@ fi
 python3 - "${tmpdir}" "${mock_addr}" <<'PY'
 import base64, hashlib, json, os, sys
 tmpdir, mock_addr = sys.argv[1], sys.argv[2]
-key_id = bytes([0x11]) * 16
 secret = bytes([0x22]) * 32
-token = (
-    "ihk_test_"
-    + base64.b32encode(key_id).decode().rstrip("=")
-    + "_"
-    + base64.b32encode(secret).decode().rstrip("=")
-)
+keys = []
+token = ""
+for index in range(1000):
+    key_id = index.to_bytes(16, "big")
+    encoded = (
+        "ihk_test_"
+        + base64.b32encode(key_id).decode().rstrip("=")
+        + "_"
+        + base64.b32encode(secret).decode().rstrip("=")
+    )
+    if index == 0:
+        token = encoded
+    keys.append(
+        {
+            "key_id_b64": base64.b64encode(key_id).decode(),
+            "org_id": "00000000-0000-0000-0000-000000000001",
+            "team_id": "00000000-0000-0000-0000-000000000002",
+            "project_id": "00000000-0000-0000-0000-000000000003",
+            "prefix": "ihk_test_",
+            "secret_hash_b64": base64.b64encode(hashlib.sha256(secret).digest()).decode(),
+            "model_allowlist": None,
+            "expires_at": None,
+        }
+    )
 doc = {
     "schema_major": 1,
     "schema_minor": 0,
@@ -88,18 +105,7 @@ doc = {
             "ip_allowlist": [],
         }
     ],
-    "keys": [
-        {
-            "key_id_b64": base64.b64encode(key_id).decode(),
-            "org_id": "00000000-0000-0000-0000-000000000001",
-            "team_id": "00000000-0000-0000-0000-000000000002",
-            "project_id": "00000000-0000-0000-0000-000000000003",
-            "prefix": "ihk_test_",
-            "secret_hash_b64": base64.b64encode(hashlib.sha256(secret).digest()).decode(),
-            "model_allowlist": None,
-            "expires_at": None,
-        }
-    ],
+    "keys": keys,
     "credentials": [
         {
             "id": "00000000-0000-0000-0000-000000000004",
@@ -140,7 +146,17 @@ doc = {
             ],
         }
     ],
-    "limits": [],
+    "limits": [
+        {
+            "scope_type": "org",
+            "scope_id": "00000000-0000-0000-0000-000000000001",
+            "rpm": 100000000,
+            "tpm": 100000000,
+            "max_concurrent": None,
+            "budget_day_micro_usd": None,
+            "budget_month_micro_usd": None,
+        }
+    ],
     "prices": [],
 }
 path = os.path.join(tmpdir, "snapshot.json")
@@ -158,6 +174,7 @@ token=$(cat "${tmpdir}/token")
 IH_MASTER_KEY_FILE="${tmpdir}/master.key" \
 IH_BIND=127.0.0.1:0 \
 IH_ADMIN_BIND=127.0.0.1:0 \
+IH_REPLICA_COUNT=1 \
 IH_SNAPSHOT_DEV=1 \
 IH_SNAPSHOT_PATH="${tmpdir}/snapshot.json" \
     "${root}/target/release/ih-gateway" > "${tmpdir}/gateway.log" 2>&1 &

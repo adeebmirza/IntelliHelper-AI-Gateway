@@ -4,12 +4,14 @@
 
 use crate::pool::Pool;
 use crate::MasterKey;
+use arc_swap::ArcSwapOption;
 use ih_core::{
-    compile_routes, Breaker, Capability, CompiledRoute, Credential, CredentialProvider, Deployment,
-    DeploymentFamily, KeyIndex, Organization, OrganizationRequestBodyRetention, Project,
-    ProjectEnvironment, Route, RouteStrategy, RouteTarget, SecretString, Snapshot,
-    SnapshotSchemaMajor, Team, CONNECT_TIMEOUT, INTER_CHUNK_IDLE, POOL_IDLE_PER_DEPLOYMENT,
-    POOL_IDLE_TIMEOUT, TOTAL_DEADLINE, TTFB_TIMEOUT,
+    compile_routes, Books, Breaker, Capability, CompiledRoute, Credential, CredentialProvider,
+    Deployment, DeploymentFamily, KeyIndex, LimitScopeType, Organization,
+    OrganizationRequestBodyRetention, Project, ProjectEnvironment, Route, RouteStrategy,
+    RouteTarget, ScopeKind, ScopeSpec, SecretString, Snapshot, SnapshotSchemaMajor, Team,
+    CONNECT_TIMEOUT, INTER_CHUNK_IDLE, POOL_IDLE_PER_DEPLOYMENT, POOL_IDLE_TIMEOUT, TOTAL_DEADLINE,
+    TTFB_TIMEOUT,
 };
 use rustls::ClientConfig;
 use rustls::RootCertStore;
@@ -20,7 +22,7 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicUsize};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -76,14 +78,17 @@ pub struct Published {
     pub keys: KeyIndex,
     pub routes: Vec<CompiledRoute>,
     pub lanes: HashMap<Uuid, Arc<Lane>>,
+    pub limits: Books,
 }
 
 pub struct State {
-    published: RwLock<Option<Arc<Published>>>,
+    published: ArcSwapOption<Published>,
     pub gateway_key: Option<KeyHash>,
     pub metrics: Arc<crate::metrics::Metrics>,
     pub inflight: Arc<AtomicUsize>,
-    #[allow(dead_code)]
+    pub replica_count: u64,
+    pub redis_configured: bool,
+    pub lkg_path: Option<std::path::PathBuf>,
     master: MasterKey,
 }
 
@@ -428,7 +433,11 @@ fn ensure_routes(snapshot: &Snapshot) -> Result<(), BootError> {
     Ok(())
 }
 
-fn build_published(snapshot: Snapshot) -> Result<Published, BootError> {
+fn build_published(
+    snapshot: Snapshot,
+    replicas: u64,
+    degraded: bool,
+) -> Result<Published, BootError> {
     let routes =
         compile_routes(&snapshot).map_err(|err| BootError::SnapshotRoutes(err.as_str()))?;
     let keys =
@@ -496,11 +505,36 @@ fn build_published(snapshot: Snapshot) -> Result<Published, BootError> {
         );
     }
     Ok(Published {
+        limits: books_for(&snapshot, replicas, degraded),
         snapshot: Arc::new(snapshot),
         keys,
         routes,
         lanes,
     })
+}
+
+fn books_for(snapshot: &Snapshot, replicas: u64, degraded: bool) -> Books {
+    let specs = snapshot
+        .limits
+        .iter()
+        .map(|limit| ScopeSpec {
+            kind: match limit.scope_type {
+                LimitScopeType::Org => ScopeKind::Org,
+                LimitScopeType::Team => ScopeKind::Team,
+                LimitScopeType::Project => ScopeKind::Project,
+                LimitScopeType::Key => ScopeKind::Key,
+            },
+            id: limit.scope_id.clone(),
+            rpm: limit.rpm,
+            tpm: limit.tpm,
+            day_micro_usd: limit.budget_day_micro_usd,
+            month_micro_usd: limit.budget_month_micro_usd,
+            max_concurrent: limit
+                .max_concurrent
+                .map(|value| u32::try_from(value.get()).unwrap_or(u32::MAX)),
+        })
+        .collect();
+    Books::from_specs(replicas, specs, degraded)
 }
 
 fn min_deployment(published: &Published) -> Option<String> {
@@ -509,20 +543,33 @@ fn min_deployment(published: &Published) -> Option<String> {
 
 impl State {
     pub(crate) fn published(&self) -> Option<Arc<Published>> {
-        self.published
-            .read()
-            .unwrap_or_else(|err| err.into_inner())
-            .clone()
+        self.published.load_full()
+    }
+
+    pub fn master_bytes(&self) -> [u8; 32] {
+        *self.master.expose()
+    }
+
+    pub fn current_revision(&self) -> u64 {
+        self.published()
+            .map(|item| item.snapshot.revision)
+            .unwrap_or(0)
     }
 
     pub fn try_publish(&self, snapshot: Snapshot) -> Result<(), BootError> {
-        let built = Arc::new(build_published(snapshot)?);
+        let built = Arc::new(build_published(
+            snapshot,
+            self.replica_count,
+            !self.redis_configured,
+        )?);
+        if let Some(current) = self.published() {
+            if built.snapshot.revision <= current.snapshot.revision {
+                return Ok(());
+            }
+        }
         self.metrics.set_deployment(min_deployment(&built));
-        let mut slot = self
-            .published
-            .write()
-            .unwrap_or_else(|err| err.into_inner());
-        *slot = Some(built);
+        self.metrics.set_lease_degraded(built.limits.degraded());
+        self.published.store(Some(built));
         Ok(())
     }
 }
@@ -641,18 +688,47 @@ impl Config {
     }
 
     pub(crate) fn into_state(self) -> Result<State, BootError> {
+        let replica_count = replica_count_from_env();
+        let redis_configured = std::env::var("IH_REDIS_URL")
+            .ok()
+            .is_some_and(|value| !value.is_empty());
+        let lkg_path = std::env::var("IH_SNAPSHOT_LKG")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from);
         let published = match self.snapshot {
-            Some(snapshot) => Some(Arc::new(build_published(snapshot)?)),
+            Some(snapshot) => Some(Arc::new(build_published(
+                snapshot,
+                replica_count,
+                !redis_configured,
+            )?)),
             None => None,
         };
         let deployment = published.as_ref().and_then(|item| min_deployment(item));
+        let metrics = Arc::new(crate::metrics::Metrics::new(deployment));
+        if published
+            .as_ref()
+            .is_some_and(|item| item.limits.degraded())
+        {
+            metrics.set_lease_degraded(true);
+        }
         Ok(State {
-            published: RwLock::new(published),
+            published: ArcSwapOption::new(published),
             gateway_key: self.gateway_key,
-            metrics: Arc::new(crate::metrics::Metrics::new(deployment)),
+            metrics,
             inflight: Arc::new(AtomicUsize::new(0)),
+            replica_count,
+            redis_configured,
+            lkg_path,
             master: self.master,
         })
+    }
+}
+
+pub(crate) fn replica_count_from_env() -> u64 {
+    match std::env::var("IH_REPLICA_COUNT") {
+        Ok(value) => value.parse::<u64>().unwrap_or(1).max(1),
+        Err(_) => 1,
     }
 }
 
