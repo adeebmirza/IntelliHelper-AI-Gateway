@@ -198,6 +198,14 @@ pub trait Store: Send {
     ) -> Result<u64, StoreDown>;
     fn add(&mut self, key: &str, delta: i64, ttl_secs: u64) -> Result<u64, StoreDown>;
     fn get(&mut self, key: &str) -> Result<u64, StoreDown>;
+    fn exists(&mut self, key: &str) -> Result<bool, StoreDown>;
+    fn setnx(&mut self, key: &str, value: u64, ttl_secs: u64) -> Result<bool, StoreDown>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedRead {
+    Sum(u64),
+    Unreadable,
 }
 
 #[derive(Clone)]
@@ -544,14 +552,34 @@ pub fn with_lock_trace<T>(f: impl FnOnce() -> T) -> (T, Vec<ScopeKind>) {
     (value, trace)
 }
 
+type SeedFn = Box<dyn FnMut(&str) -> SeedRead + Send>;
+
 pub struct Engine<S> {
     books: Books,
     store: S,
+    seed: Option<SeedFn>,
+    seed_calls: u64,
 }
 
 impl<S: Store> Engine<S> {
     pub fn new(books: Books, store: S) -> Self {
-        Self { books, store }
+        Self {
+            books,
+            store,
+            seed: None,
+            seed_calls: 0,
+        }
+    }
+
+    pub fn set_seed<F>(&mut self, seed: F)
+    where
+        F: FnMut(&str) -> SeedRead + Send + 'static,
+    {
+        self.seed = Some(Box::new(seed));
+    }
+
+    pub fn seed_calls(&self) -> u64 {
+        self.seed_calls
     }
 
     pub fn books(&self) -> &Books {
@@ -674,6 +702,22 @@ impl<S: Store> Engine<S> {
             }
             let requested = lease_size(limit, replicas);
             let redis = redis_key(key.0, &key.1, dim, &period);
+            if matches!(dim, Dim::Day | Dim::Month) {
+                match self.store.exists(&redis)? {
+                    true => {}
+                    false => {
+                        if let Some(seed) = self.seed.as_mut() {
+                            self.seed_calls += 1;
+                            match seed(&redis) {
+                                SeedRead::Unreadable => continue,
+                                SeedRead::Sum(sum) => {
+                                    self.store.setnx(&redis, sum, ttl(dim, now))?;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let granted = self.store.grant(&redis, limit, requested, ttl(dim, now))?;
             if granted == 0 {
                 continue;
@@ -808,6 +852,26 @@ impl Store for MemoryStore {
             return Err(StoreDown);
         }
         Ok(inner.values.get(key).copied().unwrap_or(0))
+    }
+
+    fn exists(&mut self, key: &str) -> Result<bool, StoreDown> {
+        let inner = self.inner.lock();
+        if inner.down {
+            return Err(StoreDown);
+        }
+        Ok(inner.values.contains_key(key))
+    }
+
+    fn setnx(&mut self, key: &str, value: u64, _ttl_secs: u64) -> Result<bool, StoreDown> {
+        let mut inner = self.inner.lock();
+        if inner.down {
+            return Err(StoreDown);
+        }
+        if inner.values.contains_key(key) {
+            return Ok(false);
+        }
+        inner.values.insert(key.to_string(), value);
+        Ok(true)
     }
 }
 
@@ -1076,6 +1140,12 @@ mod tests {
         fn get(&mut self, _: &str) -> Result<u64, StoreDown> {
             self.grant("", 0, 0, 0)
         }
+        fn exists(&mut self, _: &str) -> Result<bool, StoreDown> {
+            Ok(false)
+        }
+        fn setnx(&mut self, _: &str, _: u64, _: u64) -> Result<bool, StoreDown> {
+            Ok(true)
+        }
     }
 
     #[test]
@@ -1104,6 +1174,43 @@ mod tests {
         assert!(books.admit(&charge(1_700_000_000)).is_err());
         assert!(started.elapsed() < std::time::Duration::from_millis(50));
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn redis_up_and_a_missing_budget_key_setnxs_the_rollup_sum() {
+        let now = 1_700_000_000;
+        let store = MemoryStore::new();
+        let mut engine = Engine::new(budget_books(1), store.clone());
+        engine.set_seed(|_| SeedRead::Sum(9_000_000));
+        engine.tick(now);
+        assert_eq!(engine.seed_calls(), 1);
+        let key = format!("budget:day:{}:org:org", period_day(now));
+        assert_eq!(store.get_shared(&key), 10_000_000);
+        engine.tick(now);
+        assert_eq!(engine.seed_calls(), 1);
+    }
+
+    #[test]
+    fn redis_down_does_not_open_the_rollup_seed() {
+        let now = 1_700_000_000;
+        let store = MemoryStore::new();
+        store.set_down(true);
+        let mut engine = Engine::new(budget_books(1), store);
+        engine.set_seed(|_| SeedRead::Sum(1));
+        engine.tick(now);
+        assert_eq!(engine.seed_calls(), 0);
+    }
+
+    #[test]
+    fn an_unreadable_rollup_does_not_mint_a_budget() {
+        let now = 1_700_000_000;
+        let store = MemoryStore::new();
+        let mut engine = Engine::new(budget_books(1), store.clone());
+        engine.set_seed(|_| SeedRead::Unreadable);
+        engine.tick(now);
+        let key = format!("budget:day:{}:org:org", period_day(now));
+        assert_eq!(store.get_shared(&key), 0);
+        assert_eq!(engine.seed_calls(), 1);
     }
 
     fn budget_books(replicas: u64) -> Books {

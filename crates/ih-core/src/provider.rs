@@ -64,6 +64,7 @@ pub enum UsageSource {
 
 /// Token columns stay dedicated so a later adapter can fill images or pages
 /// without changing the Phase 7 COPY list. Phase 2 does not meter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,

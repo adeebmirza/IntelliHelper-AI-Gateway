@@ -228,3 +228,8 @@ fi
     --concurrency 32 \
     --body-bytes 1024 \
     --api-key "${token}"
+dropped=$(curl -fsS "http://${admin_addr}/metrics" | awk '/^ih_usage_dropped_total / {print $2}')
+if [[ "${dropped}" != "0" ]]; then
+    echo "ih_usage_dropped_total=${dropped}" >&2
+    exit 1
+fi

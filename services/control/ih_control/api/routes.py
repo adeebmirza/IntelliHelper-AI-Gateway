@@ -1,12 +1,13 @@
-"""`/api/v1` routes. Usage, audit, and request reads return 501."""
+"""`/api/v1` routes. Audit and request reads return 501."""
 
+import base64
 import ipaddress
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1782,15 +1783,81 @@ def revoke_admin_key(
 
 
 @router.get("/orgs/{org_id}/usage")
-def usage(org_id: uuid.UUID, actor: Actor = Depends(require_actor), db: Session = Depends(get_db)):
+def usage(
+    org_id: uuid.UUID,
+    project_id: uuid.UUID | None = None,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
     if db.get(Organization, org_id) is None:
         _forbid()
-    if not (
-        allows_any_team(actor, "usage.read", org_id)
-        or allows_any_team(actor, "usage.read_cost_only", org_id)
-    ):
+    full = allows_any_team(actor, "usage.read", org_id)
+    if not (full or allows_any_team(actor, "usage.read_cost_only", org_id)):
         _forbid()
-    raise HTTPException(status_code=501, detail="not_implemented")
+    org_wide = allows(actor, "usage.read", org_id, None, None) or allows(
+        actor, "usage.read_cost_only", org_id, None, None
+    )
+    teams: list[uuid.UUID] | None = None
+    if not org_wide:
+        teams = [
+            team_id
+            for team_id, org in actor.team_org.items()
+            if org == org_id
+            and allows(actor, "usage.read_cost_only", org_id, team_id, None)
+        ]
+        if project_id is not None:
+            project = db.get(Project, project_id)
+            if project is None or project.org_id != org_id or project.team_id not in teams:
+                _forbid()
+    elif project_id is not None:
+        project = db.get(Project, project_id)
+        if project is None or project.org_id != org_id:
+            _forbid()
+    params: dict = {"org": org_id}
+    scope = "where org_id = :org"
+    if project_id is not None:
+        scope += " and project_id = :project"
+        params["project"] = project_id
+    if teams is not None:
+        scope += " and team_id = any(:teams)"
+        params["teams"] = teams
+    rows = db.execute(
+        text(
+            "select bucket_start, team_id, project_id, key_id, public_model, capability, "
+            "requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, "
+            f"cost_micro_usd from usage_rollups {scope} order by bucket_start"
+        ),
+        params,
+    ).mappings()
+    body: dict = {
+        "rows": [
+            {
+                "bucket_start": row["bucket_start"].isoformat(),
+                "team_id": str(row["team_id"]),
+                "project_id": str(row["project_id"]),
+                "key_id": base64.b64encode(bytes(row["key_id"])).decode("ascii"),
+                "public_model": row["public_model"],
+                "capability": row["capability"],
+                "requests": row["requests"],
+                "input_tokens": row["input_tokens"],
+                "output_tokens": row["output_tokens"],
+                "cache_read_tokens": row["cache_read_tokens"],
+                "cache_write_tokens": row["cache_write_tokens"],
+                "cost_micro_usd": row["cost_micro_usd"],
+            }
+            for row in rows
+        ]
+    }
+    if full:
+        found = db.execute(
+            text(
+                "select request_id from usage_events "
+                f"{scope} order by created_at desc limit 100"
+            ),
+            params,
+        ).scalars()
+        body["request_ids"] = [str(item) for item in found]
+    return body
 
 
 @router.get("/orgs/{org_id}/audit")

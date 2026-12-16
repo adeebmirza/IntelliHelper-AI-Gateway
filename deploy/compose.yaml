@@ -89,6 +89,7 @@ services:
       IH_CONTROL_SNAPSHOT_URL: http://ih-control:8001/internal/snapshot
       IH_INTERNAL_TOKEN: ${IH_INTERNAL_TOKEN:?set IH_INTERNAL_TOKEN}
       IH_REPLICA_COUNT: "1"
+      IH_DATABASE_URL: postgresql://ih:${IH_POSTGRES_PASSWORD}@postgres:5432/ih
     volumes:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
     ports:

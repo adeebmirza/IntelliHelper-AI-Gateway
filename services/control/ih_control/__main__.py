@@ -42,6 +42,7 @@ def main() -> None:
         sys.exit(1)
     if settings.compiler_enabled and runtime.compiler is not None:
         runtime.compiler.start()
+    _start_usage_jobs(runtime)
     public = create_app(runtime)
     private = create_private_app(runtime)
     thread = threading.Thread(
@@ -51,6 +52,30 @@ def main() -> None:
     )
     thread.start()
     uvicorn.run(public, host="0.0.0.0", port=8000, access_log=False)
+
+
+def _start_usage_jobs(runtime) -> None:
+    import datetime as dt
+
+    from ih_control.usage.partitions import ensure_partitions
+    from ih_control.usage.rollup import materialize_day, replace_open_windows
+
+    def run() -> None:
+        while True:
+            now = dt.datetime.now(dt.timezone.utc)
+            db = runtime.sessions()
+            try:
+                ensure_partitions(db.connection(), now.date())
+                replace_open_windows(db.connection(), now)
+                materialize_day(db.connection(), now.date() - dt.timedelta(days=1))
+                db.commit()
+            except Exception:
+                db.rollback()
+            finally:
+                db.close()
+            threading.Event().wait(3600)
+
+    threading.Thread(target=run, name="ih-usage-hourly", daemon=True).start()
 
 
 if __name__ == "__main__":

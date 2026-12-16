@@ -9,6 +9,7 @@ mod router;
 mod routes;
 mod server;
 mod snapshot;
+mod usage;
 
 pub use config::{prepare, try_publish_bytes, validate_binds, BootError, Config, State};
 pub use metrics::p99_upper_bound;

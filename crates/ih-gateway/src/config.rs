@@ -89,6 +89,7 @@ pub struct State {
     pub replica_count: u64,
     pub redis_configured: bool,
     pub lkg_path: Option<std::path::PathBuf>,
+    pub usage: crate::usage::UsageHub,
     master: MasterKey,
 }
 
@@ -706,6 +707,7 @@ impl Config {
         };
         let deployment = published.as_ref().and_then(|item| min_deployment(item));
         let metrics = Arc::new(crate::metrics::Metrics::new(deployment));
+        let usage = crate::usage::UsageHub::start(Arc::clone(&metrics), *self.master.expose());
         if published
             .as_ref()
             .is_some_and(|item| item.limits.degraded())
@@ -720,6 +722,7 @@ impl Config {
             replica_count,
             redis_configured,
             lkg_path,
+            usage,
             master: self.master,
         })
     }

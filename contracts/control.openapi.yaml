@@ -1171,6 +1171,15 @@ paths:
           type: string
           format: uuid
           title: Org Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Project Id
       responses:
         '200':
           description: Successful Response

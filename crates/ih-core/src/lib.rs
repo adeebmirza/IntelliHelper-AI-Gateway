@@ -14,6 +14,7 @@ mod routing;
 mod scan;
 mod secret;
 mod snapshot_gen;
+mod usage;
 
 pub use api_error::{
     anthropic_upstream_sse_error, gateway_not_ready, invalid_api_key, invalid_json, not_found,
@@ -31,7 +32,8 @@ pub use keys::{
 };
 pub use lease::{
     budget_exceeded_label, lease_size, lua_grant, period_day, period_month, tpm_estimate, Books,
-    Charge, Deny, Dim, Engine, LimitHold, MemoryStore, ScopeKind, ScopeSpec, Store, StoreDown,
+    Charge, Deny, Dim, Engine, LimitHold, MemoryStore, ScopeKind, ScopeSpec, SeedRead, Store,
+    StoreDown,
 };
 pub use limits::{
     CHAT_BODY_MAX, CLIENT_BUFFER_BYTES, CONNECT_TIMEOUT, DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX,
@@ -51,3 +53,7 @@ pub use routing::{
 pub use scan::{scan, Scan, ScanError};
 pub use secret::SecretString;
 pub use snapshot_gen::*;
+pub use usage::{
+    cost_micro_usd, metrics_json, prefer_provider, ApplyError, MemoryUsage, Pipeline, PriceRates,
+    SpillFile, UsageRecord, BODY_QUEUE_BYTES, SPILL_CAP_BYTES, USAGE_CHANNEL,
+};

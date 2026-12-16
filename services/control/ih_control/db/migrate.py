@@ -27,3 +27,13 @@ def upgrade(database_url: str) -> None:
     cfg.set_main_option("script_location", str(root / "alembic"))
     cfg.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
     command.upgrade(cfg, "head")
+    from datetime import date
+
+    from sqlalchemy import create_engine
+
+    from ih_control.usage.partitions import ensure_partitions
+
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        ensure_partitions(connection, date.today())
+    engine.dispose()

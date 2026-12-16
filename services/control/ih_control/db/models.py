@@ -1,7 +1,8 @@
 """Postgres tables through `price_table`, plus `audit_events`.
 
-`usage_*` and `request_metadata` are later phases. There is no
-`virtual_keys.environment`; the prefix comes from `projects.environment`.
+`usage_*` tables are created in Alembic `0002`. `request_metadata` is a later
+phase. There is no `virtual_keys.environment`; the prefix comes from
+`projects.environment`.
 """
 
 import uuid

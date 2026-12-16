@@ -335,12 +335,13 @@ def test_no_cells_cross_org_and_cross_team(stack) -> None:
             role = _COLUMNS[index]
             response = hit(role, method, path, **options)
             if permission == "usage.read" and MATRIX["usage.read_cost_only"][index] == "yes":
-                assert response.status_code == 501, (
+                assert response.status_code == 200, (
                     role,
                     permission,
                     response.status_code,
                     response.text,
                 )
+                assert "request_id" not in response.text
             else:
                 assert response.status_code == 403, (
                     role,

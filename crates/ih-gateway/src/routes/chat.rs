@@ -269,6 +269,12 @@ pub async fn forward(
         );
     }
 
+    let meter = Meter {
+        authed: authed.as_ref(),
+        model,
+        capability,
+        request_bytes: bytes.len(),
+    };
     let model_owned = model.to_string();
     let model_span = scanned.model_span.clone();
     let deadline = started + route.total;
@@ -305,6 +311,7 @@ pub async fn forward(
                     clamp_retry_after(saved.retry_after, deadline),
                     saved.body,
                     inflight,
+                    &meter,
                 );
             }
             return fail(
@@ -344,6 +351,7 @@ pub async fn forward(
                         clamp_retry_after(saved.retry_after, deadline),
                         saved.body,
                         inflight,
+                        &meter,
                     );
                 }
                 let kind = if attempts == 0 {
@@ -422,6 +430,7 @@ pub async fn forward(
                         clamp_retry_after(saved.retry_after, deadline),
                         saved.body,
                         inflight,
+                        &meter,
                     );
                 }
                 return fail(
@@ -619,6 +628,7 @@ pub async fn forward(
                     None,
                     Bytes::new(),
                     inflight,
+                    &meter,
                 );
             }
             note_upstream(&state, &published, route_name, opened.overhead, opened.ttfb);
@@ -821,6 +831,7 @@ pub async fn forward(
                     retry_after,
                     body,
                     inflight,
+                    &meter,
                 );
             }
         }
@@ -923,7 +934,9 @@ fn commit_full(
     retry_after: Option<u64>,
     body: Bytes,
     inflight: Inflight,
+    meter: &Meter<'_>,
 ) -> Response<RespBody> {
+    note_usage(state, meter, request_id, status, &body, started.elapsed());
     note_upstream(state, published, route, overhead, ttfb);
     state
         .metrics
@@ -1117,6 +1130,49 @@ fn ceil_micro(tokens: u64, per_million: u64) -> u64 {
         return 0;
     }
     tokens.saturating_mul(per_million).div_ceil(1_000_000)
+}
+
+struct Meter<'a> {
+    authed: Option<&'a AuthenticatedKey>,
+    model: &'a str,
+    capability: ih_core::Capability,
+    request_bytes: usize,
+}
+
+fn note_usage(
+    state: &State,
+    meter: &Meter<'_>,
+    request_id: &str,
+    status: u16,
+    body: &[u8],
+    latency: Duration,
+) {
+    let Some(key) = meter.authed else {
+        return;
+    };
+    let Ok(request_id) = Uuid::parse_str(request_id) else {
+        return;
+    };
+    let usage = crate::usage::settle_usage(meter.request_bytes as u64, body);
+    state.usage.try_record(ih_core::UsageRecord {
+        request_id,
+        created_at_unix: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO)
+            .as_secs() as i64,
+        org_id: key.org_id,
+        team_id: key.team_id,
+        project_id: key.project_id,
+        key_id_b64: key.key_id.clone(),
+        public_model: meter.model.to_string(),
+        capability: meter.capability.to_string(),
+        status: if status < 400 { "ok" } else { "error" }.into(),
+        http_status: status,
+        usage,
+        cost_micro_usd: None,
+        latency_ms: latency.as_millis() as u64,
+        stream: false,
+    });
 }
 
 fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'static str {

@@ -105,6 +105,9 @@ pub struct Metrics {
     lease_degraded: AtomicU64,
     lease_dropped: AtomicU64,
     rate_limited: AtomicU64,
+    usage_dropped: AtomicU64,
+    usage_spill: AtomicU64,
+    partition_missing: AtomicU64,
 }
 
 impl Metrics {
@@ -124,6 +127,9 @@ impl Metrics {
             lease_degraded: AtomicU64::new(0),
             lease_dropped: AtomicU64::new(0),
             rate_limited: AtomicU64::new(0),
+            usage_dropped: AtomicU64::new(0),
+            usage_spill: AtomicU64::new(0),
+            partition_missing: AtomicU64::new(0),
         }
     }
 
@@ -142,6 +148,18 @@ impl Metrics {
 
     pub fn add_rate_limited(&self) {
         self.rate_limited.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn add_usage_dropped(&self) {
+        self.usage_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn set_usage_spill(&self, value: u64) {
+        self.usage_spill.store(value, Ordering::Relaxed);
+    }
+
+    pub fn set_partition_missing(&self, value: u64) {
+        self.partition_missing.store(value, Ordering::Relaxed);
     }
 
     pub fn set_lease_dropped(&self, value: u64) {
@@ -286,6 +304,21 @@ impl Metrics {
         out.push_str(&format!(
             "ih_rate_limit_denied_total {}\n",
             self.rate_limited.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_usage_dropped_total counter\n");
+        out.push_str(&format!(
+            "ih_usage_dropped_total {}\n",
+            self.usage_dropped.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_usage_spill_total counter\n");
+        out.push_str(&format!(
+            "ih_usage_spill_total {}\n",
+            self.usage_spill.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_partition_missing gauge\n");
+        out.push_str(&format!(
+            "ih_partition_missing {}\n",
+            self.partition_missing.load(Ordering::Relaxed)
         ));
         out.push_str("# TYPE ih_circuit_forced_total counter\n");
         out.push_str(&format!(

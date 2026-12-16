@@ -29,6 +29,13 @@ pub async fn dispatch(
     match (port, method, path.as_str()) {
         (_, Method::GET, "/healthz") => json(StatusCode::OK, br#"{"status":"ok"}"#),
         (Port::Admin, Method::GET, "/readyz") => ready(&state),
+        (Port::Admin, Method::POST, "/admin/drain") => {
+            if state.usage.drain() {
+                json(StatusCode::OK, br#"{"status":"drained"}"#)
+            } else {
+                json(StatusCode::INTERNAL_SERVER_ERROR, br#"{"status":"spill"}"#)
+            }
+        }
         (Port::Admin, Method::GET, "/metrics") => {
             if let Some(published) = state.published() {
                 let now = SystemTime::now()
