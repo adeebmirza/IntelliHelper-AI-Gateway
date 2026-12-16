@@ -124,7 +124,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/NameBody'
+              $ref: '#/components/schemas/OrgPatch'
       responses:
         '200':
           description: Successful Response
@@ -1204,6 +1204,32 @@ paths:
           type: string
           format: uuid
           title: Org Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: action
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Action
+      - name: before
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Before
       responses:
         '200':
           description: Successful Response
@@ -1228,6 +1254,33 @@ paths:
           type: string
           format: uuid
           title: Org Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Project Id
+      - name: before
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Before
       responses:
         '200':
           description: Successful Response
@@ -1605,6 +1658,25 @@ components:
       required:
       - name
       title: NameBody
+    OrgPatch:
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Name
+        request_body_retention:
+          anyOf:
+          - type: string
+            enum:
+            - 'off'
+            - redacted
+          - type: 'null'
+          title: Request Body Retention
+      type: object
+      title: OrgPatch
     PasswordBody:
       properties:
         current_password:

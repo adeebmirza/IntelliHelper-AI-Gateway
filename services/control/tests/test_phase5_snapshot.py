@@ -11,6 +11,7 @@ from ih_control.ids import uuid7
 from ih_control.main import create_private_app
 from ih_control.snapshot.leader import Compiler, read_current
 from ih_control.tokens import sha256
+from tests.test_phase5_rbac import _path_id
 
 
 def _login(client, email, password):
@@ -97,7 +98,7 @@ def test_restart_publishes_a_revoke_without_another_write(stack) -> None:
     assert issued.status_code == 201, issued.text
     compiler = _compiler(runtime)
     assert compiler.run_once() == "published"
-    revoked = _call(client, csrf, "POST", f"/api/v1/keys/{issued.json()['id']}/revoke")
+    revoked = _call(client, csrf, "POST", f"/api/v1/keys/{_path_id(issued.json()['id'])}/revoke")
     assert revoked.status_code == 200, revoked.text
     restarted = _compiler(runtime)
     assert restarted.run_once() == "published"

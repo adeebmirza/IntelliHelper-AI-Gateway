@@ -80,6 +80,41 @@ def b64_decode(text: str, length: int) -> bytes | None:
     return raw
 
 
+_B64_COMMON = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+_B64_STANDARD = frozenset(_B64_COMMON + "+/")
+_B64_URLSAFE = frozenset(_B64_COMMON + "-_")
+
+
+def b64_decode_path_id(text: str, length: int = 16) -> bytes | None:
+    """Decode a base64 id taken from a URL path.
+
+    Payloads keep standard base64, but a path segment cannot carry a `/`, so
+    an id in a path may arrive URL-safe. Both alphabets are accepted, padded or
+    not; anything else, and anything that does not decode to exactly `length`
+    bytes, is rejected.
+    """
+    if not text or not text.isascii():
+        return None
+    body = text.rstrip("=")
+    if not body or "=" in body:
+        return None
+    chars = set(body)
+    if chars <= _B64_STANDARD:
+        normalized = body
+    elif chars <= _B64_URLSAFE:
+        normalized = body.replace("-", "+").replace("_", "/")
+    else:
+        return None
+    padded = normalized + ("=" * (-len(normalized) % 4))
+    try:
+        raw = base64.b64decode(padded, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if len(raw) != length:
+        return None
+    return raw
+
+
 def new_id_and_secret() -> tuple[bytes, bytes]:
     return os.urandom(16), os.urandom(32)
 

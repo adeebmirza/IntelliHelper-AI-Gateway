@@ -1,7 +1,8 @@
 """Postgres tables through `price_table`, plus `audit_events`.
 
-`usage_*` tables are created in Alembic `0002`. `request_metadata` is a later
-phase. There is no `virtual_keys.environment`; the prefix comes from
+`usage_*` tables are created in Alembic `0002` and `request_metadata` in
+Alembic `0003`; neither has an ORM class because the data plane writes them.
+There is no `virtual_keys.environment`; the prefix comes from
 `projects.environment`.
 """
 

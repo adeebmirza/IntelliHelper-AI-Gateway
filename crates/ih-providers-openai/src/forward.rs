@@ -2,8 +2,8 @@
 //! Model rewrite and `include_usage` splicing are later phases.
 
 use ih_core::{
-    Capability, EmptyUsage, HeaderValue, PreparedCall, ProtocolFamily, ProviderAdapter,
-    ProviderError, ProviderKind, SecretString, UsageParser,
+    Capability, HeaderValue, PreparedCall, ProtocolFamily, ProviderAdapter, ProviderError,
+    ProviderKind, SecretString, StreamUsage, UsageParser,
 };
 
 pub const AUTHORIZATION: &str = "authorization";
@@ -69,7 +69,7 @@ impl ProviderAdapter for OpenAiAdapter {
     }
 
     fn usage_parser(&self) -> Box<dyn UsageParser> {
-        Box::new(EmptyUsage)
+        Box::new(StreamUsage::new())
     }
 }
 

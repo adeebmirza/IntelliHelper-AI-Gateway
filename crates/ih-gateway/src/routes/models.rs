@@ -2,7 +2,7 @@
 //! `anthropic-version` selects the document shape. The list is the models
 //! the key may call.
 
-use crate::body::{access_log, RespBody};
+use crate::body::{access_log, LogIds, RespBody};
 use crate::config::snapshot_is_known;
 use crate::config::State;
 use crate::router::error_response;
@@ -38,11 +38,13 @@ pub async fn serve(
     let deployment = published
         .as_ref()
         .and_then(|item| item.lanes.keys().min().map(|id| id.to_string()));
+    let mut ids = LogIds::default();
     let authed = match admit(&state, published.as_deref(), &parts.headers, family) {
         Ok(key) => key,
         Err(err) => {
             return finish(
                 &state,
+                &ids,
                 &request_id,
                 deployment.as_deref(),
                 started,
@@ -51,10 +53,18 @@ pub async fn serve(
             )
         }
     };
+    if let Some(key) = &authed {
+        ids = LogIds {
+            org_id: Some(key.org_id.to_string()),
+            project_id: Some(key.project_id.to_string()),
+            key_id: Some(key.key_id.clone()),
+        };
+    }
     let Some(published) = published else {
         let err = route_error(family, RouteError::GatewayNotReady);
         return finish(
             &state,
+            &ids,
             &request_id,
             deployment.as_deref(),
             started,
@@ -67,6 +77,7 @@ pub async fn serve(
         let err = route_error(family, RouteError::GatewayNotReady);
         return finish(
             &state,
+            &ids,
             &request_id,
             deployment.as_deref(),
             started,
@@ -95,6 +106,7 @@ pub async fn serve(
                 let err = route_error(family, RouteError::ModelNotFound);
                 return finish(
                     &state,
+                    &ids,
                     &request_id,
                     deployment.as_deref(),
                     started,
@@ -112,6 +124,7 @@ pub async fn serve(
             let err = route_error(family, RouteError::ModelNotFound);
             return finish(
                 &state,
+                &ids,
                 &request_id,
                 deployment.as_deref(),
                 started,
@@ -125,6 +138,7 @@ pub async fn serve(
         .observe_duration(ROUTE, StatusCode::OK.as_u16(), started.elapsed());
     access_log(
         &request_id,
+        &ids,
         deployment.as_deref(),
         StatusCode::OK.as_u16(),
         started.elapsed(),
@@ -191,6 +205,7 @@ fn from_hex(byte: u8) -> Option<u8> {
 
 fn finish(
     state: &State,
+    ids: &LogIds,
     request_id: &str,
     deployment_id: Option<&str>,
     started: Instant,
@@ -200,6 +215,6 @@ fn finish(
     state
         .metrics
         .observe_duration(ROUTE, status, started.elapsed());
-    access_log(request_id, deployment_id, status, started.elapsed());
+    access_log(request_id, ids, deployment_id, status, started.elapsed());
     error_response(&err, request_id)
 }

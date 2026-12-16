@@ -1,6 +1,6 @@
 """One request per RBAC `no` cell, plus the cross-org and cross-team cases."""
 
-from urllib.parse import quote
+import base64
 
 from fastapi.testclient import TestClient
 
@@ -8,6 +8,12 @@ from ih_control.auth.rbac import MATRIX
 from ih_control.main import create_app
 
 _COLUMNS = ("owner", "admin", "billing", "team_admin", "developer", "viewer", "admin_key")
+
+
+def _path_id(value: str) -> str:
+    """A base64 id in a path goes URL-safe and unpadded, or a `/` breaks routing."""
+    raw = base64.b64decode(value, validate=True)
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
 def _login(client: TestClient, email: str, password: str) -> str:
@@ -157,8 +163,8 @@ def test_no_cells_cross_org_and_cross_team(stack) -> None:
 
     dev_id = dev["id"]
     prod_id = prod["id"]
-    key_id = quote(key.json()["id"], safe="")
-    admin_id = quote(admin.json()["id"], safe="")
+    key_id = _path_id(key.json()["id"])
+    admin_id = _path_id(admin.json()["id"])
     routes = {
         "org.update": ("PATCH", f"/api/v1/orgs/{org_id}", {"json": {"name": "Renamed"}}),
         "org.delete": ("DELETE", f"/api/v1/orgs/{org_id}", {}),

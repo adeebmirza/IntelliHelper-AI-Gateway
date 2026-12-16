@@ -334,12 +334,18 @@ pub fn status_line_commits(status_line_written: bool) -> bool {
     status_line_written
 }
 
-/// Rebuild the JSON string token. The result is a new buffer, including when
-/// the provider model happens to be the same length as the public model.
-pub fn splice_model(body: &[u8], span: Range<usize>, provider_model: &str) -> Vec<u8> {
+/// The quoted, escaped JSON string token for a model name.
+pub fn model_token(provider_model: &str) -> String {
     let mut quoted = String::from("\"");
     push_escaped(&mut quoted, provider_model);
     quoted.push('"');
+    quoted
+}
+
+/// Rebuild the JSON string token. The result is a new buffer, including when
+/// the provider model happens to be the same length as the public model.
+pub fn splice_model(body: &[u8], span: Range<usize>, provider_model: &str) -> Vec<u8> {
+    let quoted = model_token(provider_model);
     let mut out = Vec::with_capacity(body.len() - span.len() + quoted.len());
     out.extend_from_slice(&body[..span.start]);
     out.extend_from_slice(quoted.as_bytes());

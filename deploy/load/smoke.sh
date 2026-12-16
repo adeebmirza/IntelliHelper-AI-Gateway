@@ -177,6 +177,7 @@ IH_ADMIN_BIND=127.0.0.1:0 \
 IH_REPLICA_COUNT=1 \
 IH_SNAPSHOT_DEV=1 \
 IH_SNAPSHOT_PATH="${tmpdir}/snapshot.json" \
+IH_REQUEST_LOG_SAMPLE=1 \
     "${root}/target/release/ih-gateway" > "${tmpdir}/gateway.log" 2>&1 &
 gateway_pid=$!
 
@@ -228,8 +229,10 @@ fi
     --concurrency 32 \
     --body-bytes 1024 \
     --api-key "${token}"
-dropped=$(curl -fsS "http://${admin_addr}/metrics" | awk '/^ih_usage_dropped_total / {print $2}')
-if [[ "${dropped}" != "0" ]]; then
-    echo "ih_usage_dropped_total=${dropped}" >&2
-    exit 1
-fi
+for counter in ih_usage_dropped_total ih_request_metadata_dropped_total; do
+    dropped=$(curl -fsS "http://${admin_addr}/metrics" | awk -v name="${counter}" '$1 == name {print $2}')
+    if [[ "${dropped}" != "0" ]]; then
+        echo "${counter}=${dropped}" >&2
+        exit 1
+    fi
+done

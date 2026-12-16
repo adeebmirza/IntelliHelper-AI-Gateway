@@ -106,8 +106,12 @@ pub struct Metrics {
     lease_dropped: AtomicU64,
     rate_limited: AtomicU64,
     usage_dropped: AtomicU64,
+    usage_estimated: AtomicU64,
     usage_spill: AtomicU64,
+    metadata_spill: AtomicU64,
     partition_missing: AtomicU64,
+    metadata_dropped: AtomicU64,
+    body_dropped: AtomicU64,
 }
 
 impl Metrics {
@@ -128,8 +132,12 @@ impl Metrics {
             lease_dropped: AtomicU64::new(0),
             rate_limited: AtomicU64::new(0),
             usage_dropped: AtomicU64::new(0),
+            usage_estimated: AtomicU64::new(0),
             usage_spill: AtomicU64::new(0),
+            metadata_spill: AtomicU64::new(0),
             partition_missing: AtomicU64::new(0),
+            metadata_dropped: AtomicU64::new(0),
+            body_dropped: AtomicU64::new(0),
         }
     }
 
@@ -154,8 +162,24 @@ impl Metrics {
         self.usage_dropped.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub fn add_usage_estimated(&self) {
+        self.usage_estimated.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn add_metadata_dropped(&self) {
+        self.metadata_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn add_body_dropped(&self) {
+        self.body_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn set_usage_spill(&self, value: u64) {
         self.usage_spill.store(value, Ordering::Relaxed);
+    }
+
+    pub fn set_metadata_spill(&self, value: u64) {
+        self.metadata_spill.store(value, Ordering::Relaxed);
     }
 
     pub fn set_partition_missing(&self, value: u64) {
@@ -310,10 +334,30 @@ impl Metrics {
             "ih_usage_dropped_total {}\n",
             self.usage_dropped.load(Ordering::Relaxed)
         ));
+        out.push_str("# TYPE ih_usage_estimated_total counter\n");
+        out.push_str(&format!(
+            "ih_usage_estimated_total {}\n",
+            self.usage_estimated.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_request_metadata_dropped_total counter\n");
+        out.push_str(&format!(
+            "ih_request_metadata_dropped_total {}\n",
+            self.metadata_dropped.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_body_dropped_total counter\n");
+        out.push_str(&format!(
+            "ih_body_dropped_total {}\n",
+            self.body_dropped.load(Ordering::Relaxed)
+        ));
         out.push_str("# TYPE ih_usage_spill_total counter\n");
         out.push_str(&format!(
             "ih_usage_spill_total {}\n",
             self.usage_spill.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_request_metadata_spill_total counter\n");
+        out.push_str(&format!(
+            "ih_request_metadata_spill_total {}\n",
+            self.metadata_spill.load(Ordering::Relaxed)
         ));
         out.push_str("# TYPE ih_partition_missing gauge\n");
         out.push_str(&format!(

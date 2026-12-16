@@ -3,10 +3,12 @@
 
 use crate::metrics::Metrics;
 use crate::pool::{BodyMode, Conn, Pool};
+use crate::usage::UsageHub;
 use bytes::Bytes;
 use http_body::Frame;
 use http_body_util::Full;
 use hyper::body::Body;
+use ih_core::{RequestMeta, Usage, UsageParser, UsageRecord, UsageSource};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -92,6 +94,14 @@ impl Drop for DeploymentPermit {
     }
 }
 
+/// Ids a log line carries when they exist. Never a header, never a body.
+#[derive(Clone, Default)]
+pub struct LogIds {
+    pub org_id: Option<String>,
+    pub project_id: Option<String>,
+    pub key_id: Option<String>,
+}
+
 pub struct Done {
     pub status: u16,
     pub started: Instant,
@@ -102,6 +112,19 @@ pub struct Done {
     pub metrics: Arc<Metrics>,
     pub inflight: Option<Inflight>,
     pub deployment: Option<DeploymentPermit>,
+    pub ids: LogIds,
+    pub meta: Option<RequestMeta>,
+    pub usage: Option<Arc<UsageHub>>,
+    pub meter: Option<StreamMeter>,
+}
+
+/// What a streamed response is metered with. The parser is fed every chunk
+/// the client receives; the estimate is the pre-charge reservation used when
+/// the provider never reported usage.
+pub struct StreamMeter {
+    pub capability: String,
+    pub estimated: Usage,
+    pub parser: Box<dyn UsageParser>,
 }
 
 enum Inner {
@@ -152,23 +175,67 @@ pub fn spawn_stream(
     };
     let (tx, rx) = mpsc::channel(4);
     let task = tokio::spawn(async move {
-        if !prefix.is_empty() && tx.send(prefix).await.is_err() {
-            return;
+        let mut done = done;
+        let mut meter = done.meter.take();
+        if !prefix.is_empty() {
+            if let Some(meter) = meter.as_mut() {
+                meter.parser.observe(&prefix);
+            }
+            if tx.send(prefix).await.is_err() {
+                return;
+            }
         }
         let limit = PumpLimit {
             idle,
             deadline,
             stream_error: done.stream_error,
         };
-        pump(conn, pool, mode, reusable, limit, tx).await;
+        pump(conn, pool, mode, reusable, limit, tx, meter.as_mut()).await;
         done.metrics
             .observe_duration(done.route, done.status, done.started.elapsed());
         access_log(
             &done.request_id,
+            &done.ids,
             done.deployment_id.as_deref(),
             done.status,
             done.started.elapsed(),
         );
+        if let (Some(usage), Some(mut meta)) = (&done.usage, done.meta.clone()) {
+            meta.latency_ms = Some(done.started.elapsed().as_millis() as i32);
+            match meter {
+                Some(meter) => {
+                    let parsed = meter.parser.usage();
+                    let settled = if parsed.source == UsageSource::Provider {
+                        parsed
+                    } else {
+                        meter.estimated
+                    };
+                    if settled.source == UsageSource::Estimated {
+                        done.metrics.add_usage_estimated();
+                    }
+                    usage.try_record(
+                        UsageRecord {
+                            request_id: meta.request_id,
+                            created_at_unix: meta.created_at_unix,
+                            org_id: meta.org_id,
+                            team_id: meta.team_id,
+                            project_id: meta.project_id,
+                            key_id_b64: meta.key_id_b64.clone(),
+                            public_model: meta.public_model.clone().unwrap_or_default(),
+                            capability: meter.capability,
+                            status: if done.status < 400 { "ok" } else { "error" }.into(),
+                            http_status: done.status,
+                            usage: settled,
+                            cost_micro_usd: None,
+                            latency_ms: done.started.elapsed().as_millis() as u64,
+                            stream: true,
+                        },
+                        Some(meta),
+                    );
+                }
+                None => usage.try_meta(meta),
+            }
+        }
         drop(done.deployment);
         drop(done.inflight);
     });
@@ -194,6 +261,7 @@ async fn pump(
     reusable: bool,
     limit: PumpLimit,
     tx: mpsc::Sender<Bytes>,
+    mut meter: Option<&mut StreamMeter>,
 ) {
     loop {
         if Instant::now() >= limit.deadline {
@@ -208,6 +276,9 @@ async fn pump(
                     Ok(Ok(Some(bytes))) => {
                         if bytes.is_empty() {
                             continue;
+                        }
+                        if let Some(meter) = meter.as_mut() {
+                            meter.parser.observe(&bytes);
                         }
                         if tx.send(bytes).await.is_err() {
                             return;
@@ -229,16 +300,27 @@ async fn pump(
     }
 }
 
-pub fn access_log(request_id: &str, deployment_id: Option<&str>, status: u16, latency: Duration) {
+pub fn access_log(
+    request_id: &str,
+    ids: &LogIds,
+    deployment_id: Option<&str>,
+    status: u16,
+    latency: Duration,
+) {
     let mut line = format!(
         "{{\"request_id\":\"{}\",\"status\":{status},\"latency_ms\":{}",
         escape(request_id),
         latency.as_millis()
     );
-    if let Some(id) = deployment_id {
-        line.push_str(",\"deployment_id\":\"");
-        line.push_str(&escape(id));
-        line.push('"');
+    for (name, value) in [
+        ("org_id", &ids.org_id),
+        ("project_id", &ids.project_id),
+        ("key_id", &ids.key_id),
+        ("deployment_id", &deployment_id.map(str::to_string)),
+    ] {
+        if let Some(value) = value {
+            line.push_str(&format!(",\"{name}\":\"{}\"", escape(value)));
+        }
     }
     line.push('}');
     println!("{line}");

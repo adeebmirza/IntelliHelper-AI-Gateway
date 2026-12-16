@@ -15,6 +15,8 @@ pub struct Scan<'a> {
     pub max_completion_tokens: Option<u64>,
     /// Byte range of the JSON value token for `model`, including quotes.
     pub model_span: Option<Range<usize>>,
+    /// Byte range of the JSON value token for `stream_options`, when present.
+    pub stream_options_span: Option<Range<usize>>,
     /// `include_usage` when that key is present inside `stream_options`.
     pub include_usage: Option<bool>,
     pub include_usage_span: Option<Range<usize>>,
@@ -38,6 +40,7 @@ pub fn scan(input: &[u8]) -> Result<Scan<'_>, ScanError> {
         max_tokens: None,
         max_completion_tokens: None,
         model_span: None,
+        stream_options_span: None,
         include_usage: None,
         include_usage_span: None,
     };
@@ -64,12 +67,69 @@ pub fn scan(input: &[u8]) -> Result<Scan<'_>, ScanError> {
     Ok(out)
 }
 
+/// The edit that makes a streaming request report usage. `None` when the
+/// request is not a stream or already asks for usage.
+///
+/// The span is in `input` coordinates. An insertion is an empty range.
+pub fn include_usage_edit(input: &[u8], scan: &Scan<'_>) -> Option<(Range<usize>, &'static [u8])> {
+    if scan.stream != Some(true) || scan.include_usage == Some(true) {
+        return None;
+    }
+    if let Some(span) = scan.include_usage_span.clone() {
+        return Some((span, b"true"));
+    }
+    if let Some(span) = scan.stream_options_span.clone() {
+        let token = &input[span.clone()];
+        if token.first() != Some(&b'{') || is_empty_object(token) {
+            return Some((span, b"{\"include_usage\":true}"));
+        }
+        let at = span.end - 1;
+        return Some((at..at, b",\"include_usage\":true"));
+    }
+    let end = input.iter().rposition(|byte| !byte.is_ascii_whitespace())?;
+    if is_empty_object(input) {
+        return Some((end..end, b"\"stream_options\":{\"include_usage\":true}"));
+    }
+    Some((end..end, b",\"stream_options\":{\"include_usage\":true}"))
+}
+
+fn is_empty_object(token: &[u8]) -> bool {
+    let mut i = 0;
+    while matches!(peek(token, i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        i += 1;
+    }
+    if peek(token, i) != Some(b'{') {
+        return false;
+    }
+    i += 1;
+    while matches!(peek(token, i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        i += 1;
+    }
+    peek(token, i) == Some(b'}')
+}
+
+/// Apply every edit to a copy of `input`. Spans are in `input` coordinates
+/// and must not overlap; the last edit is applied first so the earlier spans
+/// stay valid.
+pub fn splice_edits<S: AsRef<[u8]>>(input: &[u8], edits: &[(Range<usize>, S)]) -> Vec<u8> {
+    let mut ordered: Vec<&(Range<usize>, S)> = edits.iter().collect();
+    ordered.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut out = input.to_vec();
+    for (span, text) in ordered {
+        out.splice(span.clone(), text.as_ref().iter().copied());
+    }
+    out
+}
+
 fn read_stream_options(input: &[u8], i: &mut usize, out: &mut Scan<'_>) -> Result<(), ScanError> {
+    // A later duplicate of `stream_options` replaces the earlier one whole.
+    out.include_usage = None;
+    out.include_usage_span = None;
     skip_ws(input, i);
+    let token_at = *i;
     if peek(input, *i) == Some(b'n') {
         skip_literal(input, i, b"null")?;
-        out.include_usage = None;
-        out.include_usage_span = None;
+        out.stream_options_span = Some(token_at..*i);
         return Ok(());
     }
     if peek(input, *i) != Some(b'{') {
@@ -83,7 +143,7 @@ fn read_stream_options(input: &[u8], i: &mut usize, out: &mut Scan<'_>) -> Resul
                 Some(b'n') => {
                     skip_literal(input, i, b"null")?;
                     out.include_usage = None;
-                    out.include_usage_span = None;
+                    out.include_usage_span = Some(token_at..*i);
                 }
                 Some(b't') | Some(b'f') => {
                     let value = read_bool_token(input, i, "include_usage")?;
@@ -96,7 +156,9 @@ fn read_stream_options(input: &[u8], i: &mut usize, out: &mut Scan<'_>) -> Resul
             skip_value(input, i, 2)?;
         }
         Ok(())
-    })
+    })?;
+    out.stream_options_span = Some(token_at..*i);
+    Ok(())
 }
 
 fn read_string_field<'a>(
@@ -396,6 +458,7 @@ fn peek(input: &[u8], i: usize) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routing::model_token;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -500,5 +563,76 @@ mod tests {
         let scanned = scan(body).unwrap();
         assert_eq!(scanned.model, Some("m"));
         assert_eq!(scanned.stream, Some(true));
+    }
+
+    #[test]
+    fn a_stream_without_usage_gets_include_usage_spliced_in() {
+        let cases: [(&[u8], &[u8]); 6] = [
+            (
+                br#"{"model":"m","stream":true}"#,
+                br#"{"model":"m","stream":true,"stream_options":{"include_usage":true}}"#,
+            ),
+            (
+                br#"{"stream":true,"stream_options":null}"#,
+                br#"{"stream":true,"stream_options":{"include_usage":true}}"#,
+            ),
+            (
+                br#"{"stream":true,"stream_options":{"include_usage":false}}"#,
+                br#"{"stream":true,"stream_options":{"include_usage":true}}"#,
+            ),
+            (
+                br#"{"stream":true,"stream_options":{"include_usage":null}}"#,
+                br#"{"stream":true,"stream_options":{"include_usage":true}}"#,
+            ),
+            (
+                br#"{"stream":true,"stream_options":{"other":1}}"#,
+                br#"{"stream":true,"stream_options":{"other":1,"include_usage":true}}"#,
+            ),
+            (
+                br#"{"stream":true,"stream_options":{}}"#,
+                br#"{"stream":true,"stream_options":{"include_usage":true}}"#,
+            ),
+        ];
+        for (body, expected) in cases {
+            let scanned = scan(body).unwrap();
+            let (span, text) = include_usage_edit(body, &scanned).unwrap();
+            let out = splice_edits(body, &[(span, text)]);
+            assert_eq!(out, expected);
+            let rescanned = scan(&out).unwrap();
+            assert_eq!(rescanned.include_usage, Some(true));
+        }
+    }
+
+    #[test]
+    fn nothing_is_spliced_when_usage_is_already_requested_or_the_call_is_not_a_stream() {
+        let already = br#"{"stream":true,"stream_options":{"include_usage":true}}"#;
+        assert!(include_usage_edit(already, &scan(already).unwrap()).is_none());
+        let plain = br#"{"stream":false}"#;
+        assert!(include_usage_edit(plain, &scan(plain).unwrap()).is_none());
+        let absent = br#"{"model":"m"}"#;
+        assert!(include_usage_edit(absent, &scan(absent).unwrap()).is_none());
+    }
+
+    #[test]
+    fn two_edits_apply_in_one_pass() {
+        let body = br#"{"model":"public","stream":true}"#;
+        let scanned = scan(body).unwrap();
+        let (usage_span, usage_text) = include_usage_edit(body, &scanned).unwrap();
+        let model = model_span_of(&scanned);
+        let out = splice_edits(
+            body,
+            &[
+                (model, model_token("provider-model").into_bytes()),
+                (usage_span, usage_text.to_vec()),
+            ],
+        );
+        assert_eq!(
+            std::str::from_utf8(&out).unwrap(),
+            r#"{"model":"provider-model","stream":true,"stream_options":{"include_usage":true}}"#
+        );
+    }
+
+    fn model_span_of(scanned: &Scan<'_>) -> Range<usize> {
+        scanned.model_span.clone().unwrap()
     }
 }

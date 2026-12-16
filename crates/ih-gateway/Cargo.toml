@@ -10,9 +10,10 @@ arc-swap = "1"
 base64 = "0.22"
 bytes = "1"
 libc = "0.2"
-chrono = { version = "0.4", default-features = false, features = ["alloc", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock", "std"] }
 http-body = "1"
 http-body-util = "0.1"
+hmac = "0.12"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 ih-core = { path = "../ih-core" }

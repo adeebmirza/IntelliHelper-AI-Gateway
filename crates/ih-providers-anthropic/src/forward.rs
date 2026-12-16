@@ -2,8 +2,8 @@
 //! There is no OpenAI translation.
 
 use ih_core::{
-    Capability, EmptyUsage, HeaderValue, PreparedCall, ProtocolFamily, ProviderAdapter,
-    ProviderError, ProviderKind, SecretString, UsageParser, COUNT_TOKENS,
+    Capability, HeaderValue, PreparedCall, ProtocolFamily, ProviderAdapter, ProviderError,
+    ProviderKind, SecretString, StreamUsage, UsageParser, COUNT_TOKENS,
 };
 
 pub const API_KEY: &str = "x-api-key";
@@ -75,7 +75,7 @@ impl ProviderAdapter for AnthropicAdapter {
     }
 
     fn usage_parser(&self) -> Box<dyn UsageParser> {
-        Box::new(EmptyUsage)
+        Box::new(StreamUsage::new())
     }
 }
 

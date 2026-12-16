@@ -3,10 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 
 import { Layout } from "./components/Layout";
 import { ErrorBanner, Loading } from "./components/States";
+import { AuditPage } from "./pages/AuditPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { KeysPage } from "./pages/KeysPage";
 import { LimitsPage } from "./pages/LimitsPage";
 import { LoginPage } from "./pages/LoginPage";
+import { LogsPage } from "./pages/LogsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProvidersPage } from "./pages/ProvidersPage";
 import { RoutesPage } from "./pages/RoutesPage";
@@ -67,6 +69,8 @@ export function App() {
             <Route path="routes" element={<RoutesPage />} />
             <Route path="limits" element={<LimitsPage />} />
             <Route path="usage" element={<UsagePage />} />
+            <Route path="logs" element={<LogsPage />} />
+            <Route path="audit" element={<AuditPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/teams" replace />} />
         </Routes>

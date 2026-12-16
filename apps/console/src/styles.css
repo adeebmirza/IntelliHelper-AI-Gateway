@@ -159,3 +159,18 @@ td {
   padding-left: 0.75rem;
   margin-bottom: 0.75rem;
 }
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.metadata {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  max-width: 22rem;
+  overflow-wrap: anywhere;
+}
+
+.pager {
+  margin: 1rem 0;
+}

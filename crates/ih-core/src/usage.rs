@@ -71,6 +71,27 @@ pub struct UsageRecord {
     pub stream: bool,
 }
 
+/// One `request_metadata` row. Metadata only: no prompt, no response body.
+#[derive(Clone, Debug)]
+pub struct RequestMeta {
+    pub request_id: Uuid,
+    pub created_at_unix: i64,
+    pub org_id: Uuid,
+    pub team_id: Uuid,
+    pub project_id: Uuid,
+    pub key_id_b64: String,
+    pub protocol: String,
+    pub route: String,
+    pub public_model: Option<String>,
+    pub status: String,
+    pub http_status: Option<i32>,
+    pub latency_ms: Option<i32>,
+    pub ttfb_ms: Option<i32>,
+    pub stream: bool,
+    pub error_code: Option<String>,
+    pub body_object_key: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyError {
     Unavailable,
@@ -79,6 +100,7 @@ pub enum ApplyError {
 
 pub trait UsageStore {
     fn apply(&mut self, batch: &[UsageRecord]) -> Result<u64, ApplyError>;
+    fn apply_meta(&mut self, rows: &[RequestMeta]) -> Result<u64, ApplyError>;
     fn rollup_input_tokens(&self) -> u64;
 }
 
@@ -102,6 +124,7 @@ struct Totals {
 
 pub struct MemoryUsage {
     ids: HashSet<Uuid>,
+    meta_ids: HashSet<Uuid>,
     rollups: HashMap<RollKey, Totals>,
     fail: Option<ApplyError>,
     created_partition: bool,
@@ -111,6 +134,7 @@ impl MemoryUsage {
     pub fn new() -> Self {
         Self {
             ids: HashSet::new(),
+            meta_ids: HashSet::new(),
             rollups: HashMap::new(),
             fail: None,
             created_partition: false,
@@ -123,6 +147,10 @@ impl MemoryUsage {
 
     pub fn created_partition(&self) -> bool {
         self.created_partition
+    }
+
+    pub fn meta_rows(&self) -> u64 {
+        self.meta_ids.len() as u64
     }
 }
 
@@ -163,6 +191,19 @@ impl UsageStore for MemoryUsage {
     fn rollup_input_tokens(&self) -> u64 {
         self.rollups.values().map(|row| row.input_tokens).sum()
     }
+
+    fn apply_meta(&mut self, rows: &[RequestMeta]) -> Result<u64, ApplyError> {
+        if let Some(err) = self.fail {
+            return Err(err);
+        }
+        let mut fresh = 0u64;
+        for row in rows {
+            if self.meta_ids.insert(row.request_id) {
+                fresh += 1;
+            }
+        }
+        Ok(fresh)
+    }
 }
 
 pub struct SpillFile {
@@ -198,6 +239,7 @@ pub struct Pipeline<S> {
     spill: SpillFile,
     master: [u8; 32],
     spilled: u64,
+    spilled_meta: u64,
     partition_missing: u64,
     dropped_old: u64,
 }
@@ -209,6 +251,7 @@ impl<S: UsageStore> Pipeline<S> {
             spill: SpillFile::new(),
             master,
             spilled: 0,
+            spilled_meta: 0,
             partition_missing: 0,
             dropped_old: 0,
         }
@@ -220,6 +263,10 @@ impl<S: UsageStore> Pipeline<S> {
 
     pub fn spilled(&self) -> u64 {
         self.spilled
+    }
+
+    pub fn spilled_meta(&self) -> u64 {
+        self.spilled_meta
     }
 
     pub fn partition_missing(&self) -> u64 {
@@ -243,36 +290,85 @@ impl<S: UsageStore> Pipeline<S> {
         }
     }
 
+    pub fn apply_meta(&mut self, rows: &[RequestMeta]) -> Result<u64, ApplyError> {
+        match self.store.apply_meta(rows) {
+            Ok(fresh) => Ok(fresh),
+            Err(err) => {
+                if err == ApplyError::PartitionMissing {
+                    self.partition_missing += 1;
+                }
+                self.spill_meta(rows);
+                Err(err)
+            }
+        }
+    }
+
     pub fn drain(&mut self, now_unix: i64) -> Result<(), ApplyError> {
-        let pending = decode_records(&self.spill.plain);
-        let (keep, old) = split_age(&pending, now_unix);
+        let rows = decode_rows(&self.spill.plain);
+        let (keep, old) = split_age(&rows, now_unix);
         self.dropped_old += old;
         if keep.is_empty() {
             self.spill = SpillFile::new();
             return Ok(());
         }
-        self.store.apply(&keep)?;
+        let mut usage = Vec::new();
+        let mut meta = Vec::new();
+        for row in keep {
+            match row {
+                SpillRow::Usage(record) => usage.push(record),
+                SpillRow::Meta(row) => meta.push(row),
+            }
+        }
+        if !usage.is_empty() {
+            self.store.apply(&usage)?;
+        }
+        if !meta.is_empty() {
+            self.store.apply_meta(&meta)?;
+        }
         self.spill = SpillFile::new();
         Ok(())
     }
 
     fn spill_records(&mut self, batch: &[UsageRecord]) {
         for record in batch {
-            let line = metadata_line(record);
+            let line = usage_line(record);
             if self.spill.plain.len().saturating_add(line.len()) > SPILL_CAP_BYTES {
                 continue;
             }
             self.spill.plain.extend_from_slice(&line);
             self.spilled += 1;
         }
+        self.seal();
+    }
+
+    fn spill_meta(&mut self, rows: &[RequestMeta]) {
+        for row in rows {
+            let line = meta_line(row);
+            if self.spill.plain.len().saturating_add(line.len()) > SPILL_CAP_BYTES {
+                continue;
+            }
+            self.spill.plain.extend_from_slice(&line);
+            self.spilled_meta += 1;
+        }
+        self.seal();
+    }
+
+    fn seal(&mut self) {
         let nonce = [0x44u8; 12];
         self.spill.sealed = seal_snapshot(&self.master, 1, 0, 1, &nonce, &self.spill.plain);
     }
 }
 
-fn metadata_line(record: &UsageRecord) -> Vec<u8> {
+/// One spill line. Metadata only in both kinds; a body never reaches this file.
+#[derive(Clone)]
+enum SpillRow {
+    Usage(UsageRecord),
+    Meta(RequestMeta),
+}
+
+fn usage_line(record: &UsageRecord) -> Vec<u8> {
     format!(
-        "{} {} {}\n",
+        "u {} {} {}\n",
         record.request_id,
         record.created_at_unix,
         metrics_json(&record.usage)
@@ -280,40 +376,131 @@ fn metadata_line(record: &UsageRecord) -> Vec<u8> {
     .into_bytes()
 }
 
-fn decode_records(plain: &[u8]) -> Vec<UsageRecord> {
+fn meta_line(row: &RequestMeta) -> Vec<u8> {
+    let optional = |value: &Option<String>| value.clone().unwrap_or_default();
+    let number = |value: Option<i32>| value.map(|item| item.to_string()).unwrap_or_default();
+    let fields = [
+        row.request_id.to_string(),
+        row.created_at_unix.to_string(),
+        row.org_id.to_string(),
+        row.team_id.to_string(),
+        row.project_id.to_string(),
+        row.key_id_b64.clone(),
+        row.protocol.clone(),
+        row.route.clone(),
+        optional(&row.public_model),
+        row.status.clone(),
+        number(row.http_status),
+        number(row.latency_ms),
+        number(row.ttfb_ms),
+        if row.stream { "t".into() } else { "f".into() },
+        optional(&row.error_code),
+        optional(&row.body_object_key),
+    ];
+    let mut line = String::from("m");
+    for field in fields {
+        line.push('\t');
+        line.push_str(&escape_field(&field));
+    }
+    line.push('\n');
+    line.into_bytes()
+}
+
+fn escape_field(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+}
+
+fn unescape_field(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+fn decode_rows(plain: &[u8]) -> Vec<SpillRow> {
     plain
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
         .map(|line| {
-            let text = String::from_utf8_lossy(line);
-            let mut parts = text.splitn(3, ' ');
-            let request_id = parts
-                .next()
-                .and_then(|value| Uuid::parse_str(value).ok())
-                .unwrap_or(Uuid::nil());
-            let created_at_unix = parts
-                .next()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(0);
-            let metrics = parts.next().unwrap_or("").as_bytes();
-            UsageRecord {
-                request_id,
-                created_at_unix,
-                org_id: Uuid::nil(),
-                team_id: Uuid::nil(),
-                project_id: Uuid::nil(),
-                key_id_b64: String::new(),
-                public_model: String::new(),
-                capability: "text.chat".into(),
-                status: "ok".into(),
-                http_status: 200,
-                usage: usage_from_metrics(metrics),
-                cost_micro_usd: None,
-                latency_ms: 0,
-                stream: false,
+            if line.first() == Some(&b'm') {
+                SpillRow::Meta(decode_meta(line))
+            } else {
+                SpillRow::Usage(decode_usage(line))
             }
         })
         .collect()
+}
+
+fn decode_meta(line: &[u8]) -> RequestMeta {
+    let text = String::from_utf8_lossy(line);
+    let mut fields = text.split('\t');
+    fields.next();
+    let mut next = || fields.next().map(unescape_field).unwrap_or_default();
+    let uuid = |value: String| Uuid::parse_str(&value).unwrap_or(Uuid::nil());
+    let number = |value: String| value.parse::<i32>().ok();
+    RequestMeta {
+        request_id: uuid(next()),
+        created_at_unix: next().parse().unwrap_or(0),
+        org_id: uuid(next()),
+        team_id: uuid(next()),
+        project_id: uuid(next()),
+        key_id_b64: next(),
+        protocol: next(),
+        route: next(),
+        public_model: Some(next()).filter(|value| !value.is_empty()),
+        status: next(),
+        http_status: number(next()),
+        latency_ms: number(next()),
+        ttfb_ms: number(next()),
+        stream: next() == "t",
+        error_code: Some(next()).filter(|value| !value.is_empty()),
+        body_object_key: Some(next()).filter(|value| !value.is_empty()),
+    }
+}
+
+fn decode_usage(line: &[u8]) -> UsageRecord {
+    let text = String::from_utf8_lossy(line);
+    let body = text.strip_prefix("u ").unwrap_or(&text);
+    let mut parts = body.splitn(3, ' ');
+    let request_id = parts
+        .next()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .unwrap_or(Uuid::nil());
+    let created_at_unix = parts
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let metrics = parts.next().unwrap_or("").as_bytes();
+    UsageRecord {
+        request_id,
+        created_at_unix,
+        org_id: Uuid::nil(),
+        team_id: Uuid::nil(),
+        project_id: Uuid::nil(),
+        key_id_b64: String::new(),
+        public_model: String::new(),
+        capability: "text.chat".into(),
+        status: "ok".into(),
+        http_status: 200,
+        usage: usage_from_metrics(metrics),
+        cost_micro_usd: None,
+        latency_ms: 0,
+        stream: false,
+    }
 }
 
 fn usage_from_metrics(line: &[u8]) -> Usage {
@@ -344,16 +531,18 @@ fn field(text: &str, name: &str) -> u64 {
         .unwrap_or(0)
 }
 
-fn split_age(records: &[UsageRecord], now_unix: i64) -> (Vec<UsageRecord>, u64) {
+fn split_age(rows: &[SpillRow], now_unix: i64) -> (Vec<SpillRow>, u64) {
     let mut keep = Vec::new();
     let mut old = 0u64;
-    for record in records {
-        if record.created_at_unix > 0
-            && now_unix.saturating_sub(record.created_at_unix) > RETENTION_SECS
-        {
+    for row in rows {
+        let created_at_unix = match row {
+            SpillRow::Usage(record) => record.created_at_unix,
+            SpillRow::Meta(row) => row.created_at_unix,
+        };
+        if created_at_unix > 0 && now_unix.saturating_sub(created_at_unix) > RETENTION_SECS {
             old += 1;
         } else {
-            keep.push(record.clone());
+            keep.push(row.clone());
         }
     }
     (keep, old)
@@ -500,5 +689,66 @@ mod tests {
         assert!(pipeline.apply(&[record(4, 1)]).is_err());
         assert_eq!(pipeline.partition_missing(), 1);
         assert!(!pipeline.store_mut().created_partition());
+    }
+
+    #[test]
+    fn request_metadata_spills_without_a_body_and_replays() {
+        let mut pipeline = Pipeline::new(MemoryUsage::new(), [0x11; 32]);
+        pipeline
+            .store_mut()
+            .fail_with(Some(ApplyError::Unavailable));
+        let row = meta(11);
+        assert!(pipeline.apply_meta(std::slice::from_ref(&row)).is_err());
+        assert_eq!(pipeline.spilled_meta(), 1);
+        let opened = spill_opens(&[0x11; 32], pipeline.spill().sealed());
+        let text = String::from_utf8(opened).unwrap();
+        assert!(!text.contains("fixture-prompt"));
+        assert!(text.contains("/v1/chat/completions"));
+        pipeline.store_mut().fail_with(None);
+        pipeline.drain(1_700_000_000).unwrap();
+        assert!(pipeline.spill().is_empty());
+        assert_eq!(pipeline.store_mut().meta_rows(), 1);
+    }
+
+    #[test]
+    fn a_spilled_metadata_row_round_trips_awkward_fields() {
+        let mut pipeline = Pipeline::new(MemoryUsage::new(), [0x11; 32]);
+        pipeline
+            .store_mut()
+            .fail_with(Some(ApplyError::Unavailable));
+        let mut row = meta(12);
+        row.public_model = Some("weird\tmodel\nname".into());
+        row.error_code = Some("upstream\ttimeout".into());
+        assert!(pipeline.apply_meta(std::slice::from_ref(&row)).is_err());
+        let decoded = decode_rows(&pipeline.spill().plain);
+        let SpillRow::Meta(back) = &decoded[0] else {
+            panic!("expected a metadata row");
+        };
+        assert_eq!(back.request_id, row.request_id);
+        assert_eq!(back.public_model.as_deref(), Some("weird\tmodel\nname"));
+        assert_eq!(back.error_code.as_deref(), Some("upstream\ttimeout"));
+        assert_eq!(back.body_object_key, None);
+        assert!(!back.stream);
+    }
+
+    fn meta(id: u128) -> RequestMeta {
+        RequestMeta {
+            request_id: Uuid::from_u128(id),
+            created_at_unix: 1_700_000_000,
+            org_id: Uuid::from_u128(1),
+            team_id: Uuid::from_u128(2),
+            project_id: Uuid::from_u128(3),
+            key_id_b64: "a2V5".into(),
+            protocol: "openai".into(),
+            route: "/v1/chat/completions".into(),
+            public_model: Some("fixture-model".into()),
+            status: "ok".into(),
+            http_status: Some(200),
+            latency_ms: Some(4),
+            ttfb_ms: Some(2),
+            stream: false,
+            error_code: None,
+            body_object_key: None,
+        }
     }
 }

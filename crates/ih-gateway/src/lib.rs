@@ -3,8 +3,12 @@
 
 mod body;
 mod config;
+mod http;
 mod metrics;
+mod objects;
+mod otel;
 mod pool;
+mod redact;
 mod router;
 mod routes;
 mod server;

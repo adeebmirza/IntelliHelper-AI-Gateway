@@ -16,6 +16,7 @@ from ih_control.ssrf import SsrfError
 
 _TRUNCATE = """
 truncate table
+  request_metadata,
   usage_events,
   usage_events_staging,
   usage_request_ids,

@@ -46,6 +46,17 @@ class NameBody(APIModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class OrgPatch(APIModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    request_body_retention: Literal["off", "redacted"] | None = None
+
+    @model_validator(mode="after")
+    def at_least_one_field(self):
+        if self.name is None and self.request_body_retention is None:
+            raise ValueError("name or request_body_retention is required")
+        return self
+
+
 class TeamCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     slug: str = Field(min_length=1, max_length=64)

@@ -2,24 +2,31 @@
 //! The scanned body is forwarded. The model token is rebuilt when the
 //! provider model differs.
 
-use crate::body::{access_log, spawn_stream, DeploymentPermit, Done, Inflight, RespBody};
+use crate::body::{
+    access_log, spawn_stream, DeploymentPermit, Done, Inflight, LogIds, RespBody, StreamMeter,
+};
 use crate::config::{presented_secret, snapshot_is_known, Lane, Published, State};
+use crate::otel::SpanHandle;
 use crate::pool::{release_complete, request_head, BodyMode, Buffered, UpstreamError};
 use crate::router::error_response;
+use crate::usage::BodyJob;
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::{HeaderMap, Request, Response};
 use ih_core::{
-    anthropic_upstream_sse_error, choose, classify_status, find_route, model_access,
-    openai_upstream_sse_error, rate_limited, route_error, scan, splice_model, start_another,
-    tpm_estimate, AttemptClass, AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny,
-    DeploymentFamily, ErrorBody, HeaderValue, LimitScopeType, ModelAccess, Pick, ProtocolFamily,
-    ProviderAdapter, ProviderError, RouteError, Scan, ScanError, TargetGate, CHAT_BODY_MAX,
-    DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX, MAX_INFLIGHT,
+    anthropic_upstream_sse_error, choose, classify_status, find_route, include_usage_edit,
+    model_access, model_token, openai_upstream_sse_error, rate_limited, route_error, scan,
+    splice_edits, start_another, tpm_estimate, AttemptClass, AuthenticatedKey, BreakerState,
+    Charge, CompiledRoute, Deny, DeploymentFamily, ErrorBody, HeaderValue, LimitScopeType,
+    ModelAccess, OrganizationRequestBodyRetention, Pick, ProtocolFamily, ProviderAdapter,
+    ProviderError, RequestMeta, RouteError, Scan, ScanError, TargetGate, Usage, UsageParser,
+    UsageSource, CHAT_BODY_MAX, DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX,
+    MAX_INFLIGHT,
 };
 use ih_providers_anthropic::AnthropicAdapter;
 use ih_providers_openai::OpenAiAdapter;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -64,6 +71,174 @@ struct Saved429 {
     deployment_id: String,
 }
 
+/// What one request carries to every exit: the ids a log line may print, the
+/// metadata row it may write, and its root span.
+struct Ctx {
+    ids: LogIds,
+    meta: Option<RequestMeta>,
+    span: Option<SpanHandle>,
+}
+
+impl Ctx {
+    fn new(state: &State, request_id: &str, family: ProtocolFamily, route: &'static str) -> Self {
+        let mut span = state.tracer.start(route);
+        if let Some(span) = span.as_mut() {
+            span.attribute("request_id", request_id.to_string());
+            span.attribute("protocol", protocol_name(family));
+        }
+        Self {
+            ids: LogIds::default(),
+            meta: None,
+            span,
+        }
+    }
+
+    fn note_key(
+        &mut self,
+        state: &State,
+        key: &AuthenticatedKey,
+        request_id: &str,
+        family: ProtocolFamily,
+        route: &'static str,
+    ) {
+        self.ids = LogIds {
+            org_id: Some(key.org_id.to_string()),
+            project_id: Some(key.project_id.to_string()),
+            key_id: Some(key.key_id.clone()),
+        };
+        if let Some(span) = self.span.as_mut() {
+            span.attribute("org_id", key.org_id.to_string());
+            span.attribute("project_id", key.project_id.to_string());
+            span.attribute("key_id", key.key_id.clone());
+        }
+        if !sampled(state.sample_rate) {
+            return;
+        }
+        let Ok(request_id) = Uuid::parse_str(request_id) else {
+            return;
+        };
+        self.meta = Some(RequestMeta {
+            request_id,
+            created_at_unix: now_unix(),
+            org_id: key.org_id,
+            team_id: key.team_id,
+            project_id: key.project_id,
+            key_id_b64: key.key_id.clone(),
+            protocol: protocol_name(family).to_string(),
+            route: route.to_string(),
+            public_model: None,
+            status: "ok".into(),
+            http_status: None,
+            latency_ms: None,
+            ttfb_ms: None,
+            stream: false,
+            error_code: None,
+            body_object_key: None,
+        });
+    }
+
+    fn note_model(&mut self, model: &str) {
+        if let Some(meta) = self.meta.as_mut() {
+            meta.public_model = Some(model.to_string());
+        }
+    }
+
+    fn note_status(&mut self, status: u16) {
+        if let Some(span) = self.span.as_mut() {
+            span.attribute("status", status.to_string());
+        }
+    }
+
+    fn meta_for(&self, status: u16, ttfb: Duration, stream: bool) -> Option<RequestMeta> {
+        let mut meta = self.meta.clone()?;
+        meta.stream = stream;
+        meta.status = if status < 400 { "ok" } else { "error" }.into();
+        meta.http_status = Some(i32::from(status));
+        meta.ttfb_ms = Some(ttfb.as_millis() as i32);
+        meta.error_code = (status >= 400).then(|| format!("upstream_{status}"));
+        Some(meta)
+    }
+}
+
+fn protocol_name(family: ProtocolFamily) -> &'static str {
+    match family {
+        ProtocolFamily::Openai => "openai",
+        ProtocolFamily::Anthropic => "anthropic",
+    }
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs() as i64
+}
+
+fn sampled(rate: f64) -> bool {
+    if rate >= 1.0 {
+        return true;
+    }
+    if rate <= 0.0 {
+        return false;
+    }
+    let mut state = rng_seed();
+    (xorshift(&mut state) as f64) / (u64::MAX as f64) < rate
+}
+
+/// The stable `code` every gateway error body carries. Upstream bodies are
+/// never read for this.
+fn error_code(err: &ErrorBody) -> Option<String> {
+    let text = std::str::from_utf8(&err.json).ok()?;
+    let rest = text.split("\"code\":\"").nth(1)?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn retain_body(
+    state: &State,
+    published: &Published,
+    key: &AuthenticatedKey,
+    request_id: &str,
+    headers: &HeaderMap,
+    bytes: &Bytes,
+) {
+    if !state.usage.bodies_enabled() {
+        return;
+    }
+    let retained = published.snapshot.organizations.iter().any(|org| {
+        org.id == key.org_id
+            && matches!(
+                org.request_body_retention,
+                OrganizationRequestBodyRetention::Redacted
+            )
+    });
+    if !retained {
+        return;
+    }
+    let Ok(request_id) = Uuid::parse_str(request_id) else {
+        return;
+    };
+    let mut secrets = Vec::new();
+    if let Some(secret) = presented_secret(headers) {
+        secrets.push(secret);
+    }
+    for credential in published
+        .snapshot
+        .credentials
+        .iter()
+        .filter(|item| item.org_id == key.org_id)
+    {
+        secrets.push(credential.secret.expose().to_string());
+    }
+    state.usage.try_body(BodyJob {
+        request_id,
+        created_at_unix: now_unix(),
+        org_id: key.org_id,
+        body: bytes.clone(),
+        secrets,
+    });
+}
+
 pub async fn forward(
     request: Request<Incoming>,
     state: Arc<State>,
@@ -74,12 +249,14 @@ pub async fn forward(
     let route_name = route_label(family, capability);
     let (parts, body) = request.into_parts();
     let request_id = request_id(&parts.headers);
+    let mut ctx = Ctx::new(&state, &request_id, family, route_name);
     let published = state.published();
     let early_deployment = deployment_label(published.as_deref());
     let authed = match admit(&state, published.as_deref(), &parts.headers, family) {
         Ok(key) => key,
         Err(err) => {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -90,9 +267,13 @@ pub async fn forward(
             );
         }
     };
+    if let Some(key) = &authed {
+        ctx.note_key(&state, key, &request_id, family, route_name);
+    }
 
     let Some(published) = published else {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             None,
@@ -104,6 +285,7 @@ pub async fn forward(
     };
     if !snapshot_is_known(&published.snapshot) {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -117,6 +299,7 @@ pub async fn forward(
 
     if encoding_rejected(&parts.headers) {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -129,6 +312,7 @@ pub async fn forward(
     let body_limit = body_max(capability);
     if content_length_too_big(&parts.headers, body_limit) {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -141,6 +325,7 @@ pub async fn forward(
     let Some(mut inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT)
     else {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -154,6 +339,7 @@ pub async fn forward(
         Ok(bytes) => bytes,
         Err(ReadFail::TooLarge) => {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -165,6 +351,7 @@ pub async fn forward(
         }
         Err(ReadFail::Io) => {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -183,6 +370,7 @@ pub async fn forward(
                 ScanError::Invalid => RouteError::InvalidJson,
             };
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -195,6 +383,7 @@ pub async fn forward(
     };
     let Some(model) = scanned.model else {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -217,6 +406,7 @@ pub async fn forward(
         };
         if let Some(kind) = kind {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -227,6 +417,7 @@ pub async fn forward(
             );
         }
     }
+    ctx.note_model(model);
     let project = authed.as_ref().map(|key| key.project_id);
     let Some(route) = find_route(
         &published.routes,
@@ -236,6 +427,7 @@ pub async fn forward(
         as_deployment(family),
     ) else {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -259,6 +451,7 @@ pub async fn forward(
         },
     ) {
         return fail(
+            &mut ctx,
             &state,
             &request_id,
             early_deployment.as_deref(),
@@ -269,11 +462,19 @@ pub async fn forward(
         );
     }
 
+    if let Some(key) = &authed {
+        retain_body(&state, &published, key, &request_id, &parts.headers, &bytes);
+    }
+
+    let output_estimate = scanned
+        .max_completion_tokens
+        .or(scanned.max_tokens)
+        .unwrap_or(256);
     let meter = Meter {
         authed: authed.as_ref(),
         model,
         capability,
-        request_bytes: bytes.len(),
+        estimated: crate::usage::estimated_usage(bytes.len() as u64, output_estimate),
     };
     let model_owned = model.to_string();
     let model_span = scanned.model_span.clone();
@@ -298,6 +499,7 @@ pub async fn forward(
         {
             if let Some(saved) = saved_429.take() {
                 return commit_full(
+                    &mut ctx,
                     &state,
                     &published,
                     route_name,
@@ -315,6 +517,7 @@ pub async fn forward(
                 );
             }
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -338,6 +541,7 @@ pub async fn forward(
             Pick::None => {
                 if let Some(saved) = saved_429.take() {
                     return commit_full(
+                        &mut ctx,
                         &state,
                         &published,
                         route_name,
@@ -360,6 +564,7 @@ pub async fn forward(
                     give_up
                 };
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     early_deployment.as_deref(),
@@ -373,6 +578,7 @@ pub async fn forward(
         let target = &targets[index];
         let Some(lane) = published.lanes.get(&target.deployment_id).cloned() else {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 early_deployment.as_deref(),
@@ -417,6 +623,7 @@ pub async fn forward(
                 drop(guard);
                 if let Some(saved) = saved_429.take() {
                     return commit_full(
+                        &mut ctx,
                         &state,
                         &published,
                         route_name,
@@ -434,6 +641,7 @@ pub async fn forward(
                     );
                 }
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     Some(&lane.upstream.deployment_id),
@@ -444,11 +652,11 @@ pub async fn forward(
                 );
             }
         }
-        let upstream_body = if lane.provider_model == model_owned {
-            bytes.clone()
-        } else {
+        let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
+        if lane.provider_model != model_owned {
             let Some(span) = model_span.clone() else {
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     Some(&lane.upstream.deployment_id),
@@ -458,7 +666,17 @@ pub async fn forward(
                     Some(inflight),
                 );
             };
-            Bytes::from(splice_model(&bytes, span, &lane.provider_model))
+            edits.push((span, model_token(&lane.provider_model).into_bytes()));
+        }
+        if family == ProtocolFamily::Openai {
+            if let Some((span, text)) = include_usage_edit(&bytes, &scanned) {
+                edits.push((span, text.to_vec()));
+            }
+        }
+        let upstream_body = if edits.is_empty() {
+            bytes.clone()
+        } else {
+            Bytes::from(splice_edits(&bytes, &edits))
         };
         let mut call = ih_core::PreparedCall {
             method: ih_core::Method::POST,
@@ -492,6 +710,7 @@ pub async fn forward(
                 ProviderError::Header => RouteError::InvalidJson,
             };
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 Some(&lane.upstream.deployment_id),
@@ -503,6 +722,7 @@ pub async fn forward(
         }
         if call.pinned != lane.upstream.pinned || call.server_name != lane.upstream.server_name {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 Some(&lane.upstream.deployment_id),
@@ -518,6 +738,7 @@ pub async fn forward(
             .any(|byte| byte == b'\r' || byte == b'\n' || byte == b' ')
         {
             return fail(
+                &mut ctx,
                 &state,
                 &request_id,
                 Some(&lane.upstream.deployment_id),
@@ -526,6 +747,10 @@ pub async fn forward(
                 route_error(family, RouteError::InvalidJson),
                 Some(inflight),
             );
+        }
+        let mut attempt_span = ctx.span.as_ref().and_then(|span| span.child("upstream"));
+        if let Some(span) = attempt_span.as_mut() {
+            span.attribute("deployment_id", lane.upstream.deployment_id.clone());
         }
         let headers = header_pairs(&call.headers);
         let head = request_head(
@@ -558,6 +783,7 @@ pub async fn forward(
                     continue;
                 }
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     Some(&lane.upstream.deployment_id),
@@ -583,6 +809,7 @@ pub async fn forward(
                     continue;
                 }
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     Some(&lane.upstream.deployment_id),
@@ -595,11 +822,16 @@ pub async fn forward(
         };
 
         let status = opened.status;
+        if let Some(span) = attempt_span.as_mut() {
+            span.attribute("status", status.to_string());
+            span.attribute("ttfb_ms", opened.ttfb.as_millis().to_string());
+        }
         let class = classify_status(status);
         let mut conn = match opened.conn {
             Some(conn) => conn,
             None => {
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     Some(&lane.upstream.deployment_id),
@@ -615,6 +847,7 @@ pub async fn forward(
             if matches!(opened.mode, BodyMode::Length(0)) {
                 release_complete(&lane.pool, conn, opened.reusable);
                 return commit_full(
+                    &mut ctx,
                     &state,
                     &published,
                     route_name,
@@ -650,6 +883,10 @@ pub async fn forward(
                     metrics: Arc::clone(&state.metrics),
                     inflight: Some(inflight),
                     deployment: Some(permit),
+                    ids: ctx.ids.clone(),
+                    meta: ctx.meta_for(status, opened.ttfb, true),
+                    usage: Some(Arc::clone(&state.usage)),
+                    meter: Some(stream_meter(family, &lane, &meter)),
                 },
             );
             return upstream_response(status, &opened.headers, &request_id, None, stream);
@@ -687,6 +924,10 @@ pub async fn forward(
                     metrics: Arc::clone(&state.metrics),
                     inflight: Some(inflight),
                     deployment: Some(permit),
+                    ids: ctx.ids.clone(),
+                    meta: ctx.meta_for(status, opened.ttfb, true),
+                    usage: Some(Arc::clone(&state.usage)),
+                    meter: Some(stream_meter(family, &lane, &meter)),
                 },
             );
             return upstream_response(status, &opened.headers, &request_id, retry_after, stream);
@@ -726,6 +967,7 @@ pub async fn forward(
                     continue;
                 }
                 return fail(
+                    &mut ctx,
                     &state,
                     &request_id,
                     Some(&lane.upstream.deployment_id),
@@ -760,6 +1002,10 @@ pub async fn forward(
                         metrics: Arc::clone(&state.metrics),
                         inflight: Some(inflight),
                         deployment: Some(permit),
+                        ids: ctx.ids.clone(),
+                        meta: ctx.meta_for(status, opened.ttfb, true),
+                        usage: Some(Arc::clone(&state.usage)),
+                        meter: Some(stream_meter(family, &lane, &meter)),
                     },
                 );
                 return upstream_response(
@@ -818,6 +1064,7 @@ pub async fn forward(
                     None
                 };
                 return commit_full(
+                    &mut ctx,
                     &state,
                     &published,
                     route_name,
@@ -921,6 +1168,7 @@ fn note_upstream(
 
 #[allow(clippy::too_many_arguments)]
 fn commit_full(
+    ctx: &mut Ctx,
     state: &State,
     published: &Published,
     route: &'static str,
@@ -936,12 +1184,28 @@ fn commit_full(
     inflight: Inflight,
     meter: &Meter<'_>,
 ) -> Response<RespBody> {
-    note_usage(state, meter, request_id, status, &body, started.elapsed());
+    let meta = ctx.meta_for(status, ttfb, false);
+    note_usage(
+        state,
+        meter,
+        request_id,
+        status,
+        &body,
+        started.elapsed(),
+        meta,
+    );
     note_upstream(state, published, route, overhead, ttfb);
     state
         .metrics
         .observe_duration(route, status, started.elapsed());
-    access_log(request_id, Some(&deployment_id), status, started.elapsed());
+    ctx.note_status(status);
+    access_log(
+        request_id,
+        &ctx.ids,
+        Some(&deployment_id),
+        status,
+        started.elapsed(),
+    );
     drop(inflight);
     upstream_response(
         status,
@@ -1132,13 +1396,29 @@ fn ceil_micro(tokens: u64, per_million: u64) -> u64 {
     tokens.saturating_mul(per_million).div_ceil(1_000_000)
 }
 
+fn stream_meter(family: ProtocolFamily, lane: &Lane, meter: &Meter<'_>) -> StreamMeter {
+    let parser: Box<dyn UsageParser> = match family {
+        ProtocolFamily::Openai => OpenAiAdapter::new(lane.upstream.api_key.clone()).usage_parser(),
+        ProtocolFamily::Anthropic => {
+            AnthropicAdapter::new(lane.upstream.api_key.clone(), lane.version_default.clone())
+                .usage_parser()
+        }
+    };
+    StreamMeter {
+        capability: meter.capability.to_string(),
+        estimated: meter.estimated,
+        parser,
+    }
+}
+
 struct Meter<'a> {
     authed: Option<&'a AuthenticatedKey>,
     model: &'a str,
     capability: ih_core::Capability,
-    request_bytes: usize,
+    estimated: Usage,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn note_usage(
     state: &State,
     meter: &Meter<'_>,
@@ -1146,6 +1426,7 @@ fn note_usage(
     status: u16,
     body: &[u8],
     latency: Duration,
+    meta: Option<RequestMeta>,
 ) {
     let Some(key) = meter.authed else {
         return;
@@ -1153,26 +1434,36 @@ fn note_usage(
     let Ok(request_id) = Uuid::parse_str(request_id) else {
         return;
     };
-    let usage = crate::usage::settle_usage(meter.request_bytes as u64, body);
-    state.usage.try_record(ih_core::UsageRecord {
-        request_id,
-        created_at_unix: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or(Duration::ZERO)
-            .as_secs() as i64,
-        org_id: key.org_id,
-        team_id: key.team_id,
-        project_id: key.project_id,
-        key_id_b64: key.key_id.clone(),
-        public_model: meter.model.to_string(),
-        capability: meter.capability.to_string(),
-        status: if status < 400 { "ok" } else { "error" }.into(),
-        http_status: status,
-        usage,
-        cost_micro_usd: None,
-        latency_ms: latency.as_millis() as u64,
-        stream: false,
+    let usage = crate::usage::settle_usage(meter.estimated, body);
+    if usage.source == UsageSource::Estimated {
+        state.metrics.add_usage_estimated();
+    }
+    let meta = meta.map(|mut meta| {
+        meta.latency_ms = Some(latency.as_millis() as i32);
+        meta
     });
+    state.usage.try_record(
+        ih_core::UsageRecord {
+            request_id,
+            created_at_unix: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or(Duration::ZERO)
+                .as_secs() as i64,
+            org_id: key.org_id,
+            team_id: key.team_id,
+            project_id: key.project_id,
+            key_id_b64: key.key_id.clone(),
+            public_model: meter.model.to_string(),
+            capability: meter.capability.to_string(),
+            status: if status < 400 { "ok" } else { "error" }.into(),
+            http_status: status,
+            usage,
+            cost_micro_usd: None,
+            latency_ms: latency.as_millis() as u64,
+            stream: false,
+        },
+        meta,
+    );
 }
 
 fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'static str {
@@ -1241,7 +1532,9 @@ fn remember(state: &State, published: &Published) {
         .set_snapshot(published.snapshot.revision, Duration::from_secs(age as u64));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fail(
+    ctx: &mut Ctx,
     state: &State,
     request_id: &str,
     deployment_id: Option<&str>,
@@ -1253,7 +1546,21 @@ fn fail(
     state
         .metrics
         .observe_duration(route, err.status, started.elapsed());
-    access_log(request_id, deployment_id, err.status, started.elapsed());
+    if let Some(mut meta) = ctx.meta.clone() {
+        meta.status = "error".into();
+        meta.http_status = Some(i32::from(err.status));
+        meta.latency_ms = Some(started.elapsed().as_millis() as i32);
+        meta.error_code = error_code(&err);
+        state.usage.try_meta(meta);
+    }
+    ctx.note_status(err.status);
+    access_log(
+        request_id,
+        &ctx.ids,
+        deployment_id,
+        err.status,
+        started.elapsed(),
+    );
     drop(inflight);
     error_response(&err, request_id)
 }

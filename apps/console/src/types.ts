@@ -170,3 +170,42 @@ export interface Usage {
   rows: UsageRow[];
   request_ids?: string[];
 }
+
+export interface AuditEvent {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  metadata: Record<string, unknown>;
+  ip: string | null;
+  created_at: string;
+}
+
+export interface AuditPage {
+  events: AuditEvent[];
+  next_before: string | null;
+}
+
+export interface RequestMetadata {
+  request_id: string;
+  created_at: string;
+  team_id: string;
+  project_id: string;
+  key_id: string;
+  protocol: string;
+  route: string;
+  public_model: string | null;
+  status: string;
+  http_status: number | null;
+  latency_ms: number | null;
+  ttfb_ms: number | null;
+  stream: boolean;
+  error_code: string | null;
+  body_object_key: string | null;
+}
+
+export interface RequestMetadataPage {
+  requests: RequestMetadata[];
+  next_before: string | null;
+}

@@ -91,6 +91,16 @@ services:
       IH_INTERNAL_TOKEN: ${IH_INTERNAL_TOKEN:?set IH_INTERNAL_TOKEN}
       IH_REPLICA_COUNT: "1"
       IH_DATABASE_URL: postgresql://ih:${IH_POSTGRES_PASSWORD}@postgres:5432/ih
+      # Request metadata is on by default. Sampling and traces are opt-in.
+      IH_REQUEST_LOG_SAMPLE: ${IH_REQUEST_LOG_SAMPLE:-1.0}
+      IH_OTEL_ENDPOINT: ${IH_OTEL_ENDPOINT:-}
+      # Empty means no object store, so body retention is off whatever the org column says.
+      IH_OBJECT_STORE_URL: ${IH_OBJECT_STORE_URL:-}
+      IH_OBJECT_STORE_BUCKET: ${IH_OBJECT_STORE_BUCKET:-}
+      IH_OBJECT_STORE_ACCESS_KEY: ${IH_OBJECT_STORE_ACCESS_KEY:-}
+      IH_OBJECT_STORE_SECRET_KEY: ${IH_OBJECT_STORE_SECRET_KEY:-}
+      IH_OBJECT_STORE_REGION: ${IH_OBJECT_STORE_REGION:-us-east-1}
+      IH_OBJECT_STORE_PREFIX: ${IH_OBJECT_STORE_PREFIX:-bodies}
     volumes:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
     ports:
@@ -107,5 +117,38 @@ services:
       retries: 20
       start_period: 5s
 
+  minio:
+    image: minio/minio:latest
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${IH_OBJECT_STORE_ACCESS_KEY:-ihminio}
+      MINIO_ROOT_PASSWORD: ${IH_OBJECT_STORE_SECRET_KEY:-ihminio-secret}
+    ports:
+      - "9000:9000"
+    volumes:
+      - ih-bodies:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${IH_OBJECT_STORE_ACCESS_KEY:-ihminio}
+      MINIO_ROOT_PASSWORD: ${IH_OBJECT_STORE_SECRET_KEY:-ihminio-secret}
+      IH_OBJECT_STORE_BUCKET: ${IH_OBJECT_STORE_BUCKET:-ih-bodies}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$IH_OBJECT_STORE_BUCKET"
+
 volumes:
   ih-bootstrap:
+  ih-bodies:

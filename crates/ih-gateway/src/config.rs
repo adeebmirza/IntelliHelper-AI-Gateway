@@ -89,7 +89,9 @@ pub struct State {
     pub replica_count: u64,
     pub redis_configured: bool,
     pub lkg_path: Option<std::path::PathBuf>,
-    pub usage: crate::usage::UsageHub,
+    pub usage: Arc<crate::usage::UsageHub>,
+    pub sample_rate: f64,
+    pub tracer: crate::otel::Tracer,
     master: MasterKey,
 }
 
@@ -707,7 +709,14 @@ impl Config {
         };
         let deployment = published.as_ref().and_then(|item| min_deployment(item));
         let metrics = Arc::new(crate::metrics::Metrics::new(deployment));
-        let usage = crate::usage::UsageHub::start(Arc::clone(&metrics), *self.master.expose());
+        let objects = crate::objects::ObjectStore::from_env().map(Arc::new);
+        let usage = Arc::new(crate::usage::UsageHub::start(
+            Arc::clone(&metrics),
+            *self.master.expose(),
+            objects,
+        ));
+        let sample_rate = sample_rate_from_env();
+        let tracer = crate::otel::Tracer::from_env();
         if published
             .as_ref()
             .is_some_and(|item| item.limits.degraded())
@@ -723,8 +732,23 @@ impl Config {
             redis_configured,
             lkg_path,
             usage,
+            sample_rate,
+            tracer,
             master: self.master,
         })
+    }
+}
+
+/// `IH_REQUEST_LOG_SAMPLE` is the share of requests that write a
+/// `request_metadata` row. Anything unparseable keeps every request.
+pub(crate) fn sample_rate_from_env() -> f64 {
+    match std::env::var("IH_REQUEST_LOG_SAMPLE") {
+        Ok(text) if !text.is_empty() => text
+            .parse::<f64>()
+            .ok()
+            .filter(|value| (0.0..=1.0).contains(value))
+            .unwrap_or(1.0),
+        _ => 1.0,
     }
 }
 

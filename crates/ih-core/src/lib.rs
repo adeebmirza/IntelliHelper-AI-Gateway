@@ -14,6 +14,7 @@ mod routing;
 mod scan;
 mod secret;
 mod snapshot_gen;
+mod stream_usage;
 mod usage;
 
 pub use api_error::{
@@ -46,14 +47,15 @@ pub use provider::{
     COUNT_TOKENS,
 };
 pub use routing::{
-    choose, classify_status, compile_routes, credential_family, find_route, splice_model,
-    start_another, status_line_commits, AttemptClass, Breaker, BreakerState, CompileError,
-    CompiledRoute, CompiledTarget, Pick, TargetGate, MAX_ATTEMPTS,
+    choose, classify_status, compile_routes, credential_family, find_route, model_token,
+    splice_model, start_another, status_line_commits, AttemptClass, Breaker, BreakerState,
+    CompileError, CompiledRoute, CompiledTarget, Pick, TargetGate, MAX_ATTEMPTS,
 };
-pub use scan::{scan, Scan, ScanError};
+pub use scan::{include_usage_edit, scan, splice_edits, Scan, ScanError};
 pub use secret::SecretString;
 pub use snapshot_gen::*;
+pub use stream_usage::StreamUsage;
 pub use usage::{
     cost_micro_usd, metrics_json, prefer_provider, ApplyError, MemoryUsage, Pipeline, PriceRates,
-    SpillFile, UsageRecord, BODY_QUEUE_BYTES, SPILL_CAP_BYTES, USAGE_CHANNEL,
+    RequestMeta, SpillFile, UsageRecord, BODY_QUEUE_BYTES, SPILL_CAP_BYTES, USAGE_CHANNEL,
 };

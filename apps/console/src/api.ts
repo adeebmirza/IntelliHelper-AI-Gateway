@@ -1,4 +1,5 @@
 import type {
+  AuditPage,
   Budget,
   Capability,
   Credential,
@@ -13,6 +14,7 @@ import type {
   Project,
   ProviderName,
   RateLimit,
+  RequestMetadataPage,
   Route,
   ScopeType,
   Strategy,
@@ -149,6 +151,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 const id = (value: string) => encodeURIComponent(value);
 
+// Key and admin-key ids are standard base64 in payloads, but a path segment
+// cannot carry a `/`: Starlette decodes `%2F` before routing, so the request
+// would 404. Send the URL-safe, unpadded form instead. The control plane
+// accepts either alphabet in a path, with or without padding.
+const pathKeyId = (value: string) =>
+  encodeURIComponent(value.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+
 export const api = {
   login: (email: string, password: string) =>
     call<{ user_id: string; must_change_password: boolean }>("POST", "/login", {
@@ -179,7 +188,7 @@ export const api = {
     projectId: string,
     body: { name: string; expires_at: string | null; model_allowlist: string[] | null },
   ) => call<KeyIssued>("POST", `/projects/${id(projectId)}/keys`, body),
-  revokeKey: (keyId: string) => call<KeyMeta>("POST", `/keys/${id(keyId)}/revoke`),
+  revokeKey: (keyId: string) => call<KeyMeta>("POST", `/keys/${pathKeyId(keyId)}/revoke`),
 
   credentials: (orgId: string) => call<Credential[]>("GET", `/orgs/${id(orgId)}/credentials`),
   createCredential: (
@@ -248,4 +257,34 @@ export const api = {
       "GET",
       `/orgs/${id(orgId)}/usage${projectId ? `?project_id=${id(projectId)}` : ""}`,
     ),
+
+  audit: (
+    orgId: string,
+    params: { limit?: number; action?: string; before?: string } = {},
+  ) => {
+    const query = new URLSearchParams();
+    query.set("limit", String(params.limit ?? 100));
+    if (params.action) {
+      query.set("action", params.action);
+    }
+    if (params.before) {
+      query.set("before", params.before);
+    }
+    return call<AuditPage>("GET", `/orgs/${id(orgId)}/audit?${query.toString()}`);
+  },
+
+  requests: (
+    orgId: string,
+    params: { limit?: number; project_id?: string; before?: string } = {},
+  ) => {
+    const query = new URLSearchParams();
+    query.set("limit", String(params.limit ?? 100));
+    if (params.project_id) {
+      query.set("project_id", params.project_id);
+    }
+    if (params.before) {
+      query.set("before", params.before);
+    }
+    return call<RequestMetadataPage>("GET", `/orgs/${id(orgId)}/requests?${query.toString()}`);
+  },
 };
