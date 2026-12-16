@@ -10,6 +10,8 @@ use std::path::Path;
 fn main() {
     let schema_path = Path::new("../../contracts/snapshot.schema.json");
     println!("cargo:rerun-if-changed={}", schema_path.display());
+    // The output is gitignored. A restored build cache must regenerate it.
+    println!("cargo:rerun-if-changed=src/snapshot_gen.rs");
 
     let schema_text = fs::read_to_string(schema_path).expect("read snapshot schema");
     let schema: schemars::schema::RootSchema =
