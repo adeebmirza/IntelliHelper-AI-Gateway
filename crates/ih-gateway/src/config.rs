@@ -1,12 +1,13 @@
-//! Process config. Phase 1 has one upstream, from the environment, and only
-//! `IH_BENCH_OPEN` on a loopback bind loads the synthetic snapshot.
+//! Process config. Bench mode loads one upstream from the environment.
+//! `IH_SNAPSHOT_PATH` loads a plaintext snapshot only when `IH_SNAPSHOT_DEV=1`
+//! and the file mode is `0600`. That file's keys are the virtual keys.
 
 use crate::pool::Pool;
 use crate::MasterKey;
 use ih_core::{
-    Capability, Credential, CredentialProvider, Deployment, DeploymentFamily, Organization,
-    OrganizationRequestBodyRetention, Project, ProjectEnvironment, Route, RouteStrategy,
-    RouteTarget, SecretString, Snapshot, SnapshotSchemaMajor, Team, CONNECT_TIMEOUT,
+    Capability, Credential, CredentialProvider, Deployment, DeploymentFamily, KeyIndex,
+    Organization, OrganizationRequestBodyRetention, Project, ProjectEnvironment, Route,
+    RouteStrategy, RouteTarget, SecretString, Snapshot, SnapshotSchemaMajor, Team, CONNECT_TIMEOUT,
     INTER_CHUNK_IDLE, POOL_IDLE_PER_DEPLOYMENT, POOL_IDLE_TIMEOUT, TOTAL_DEADLINE, TTFB_TIMEOUT,
 };
 use ih_providers_anthropic::AnthropicAdapter;
@@ -15,8 +16,9 @@ use rustls::ClientConfig;
 use rustls::RootCertStore;
 use sha2::{Digest, Sha256};
 use std::fmt;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::num::NonZeroU64;
+use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,6 +68,7 @@ pub struct State {
     pub upstream: Option<Arc<UpstreamTarget>>,
     pub pool: Option<Arc<Pool>>,
     pub gateway_key: Option<KeyHash>,
+    pub keys: KeyIndex,
     pub openai: Option<OpenAiAdapter>,
     pub anthropic: Option<AnthropicAdapter>,
     pub metrics: Arc<crate::metrics::Metrics>,
@@ -92,6 +95,11 @@ pub enum BootError {
     Resolve,
     Tls,
     Timeout,
+    SnapshotDev,
+    SnapshotMode,
+    SnapshotIo,
+    Snapshot,
+    SnapshotKeys(&'static str),
 }
 
 impl fmt::Display for BootError {
@@ -106,6 +114,11 @@ impl fmt::Display for BootError {
             Self::Resolve => f.write_str("IH_UPSTREAM_BASE_URL did not resolve"),
             Self::Tls => f.write_str("upstream TLS config failed"),
             Self::Timeout => f.write_str("timeout must be at least 1 ms"),
+            Self::SnapshotDev => f.write_str("IH_SNAPSHOT_PATH requires IH_SNAPSHOT_DEV=1"),
+            Self::SnapshotMode => f.write_str("IH_SNAPSHOT_PATH mode must be 0600"),
+            Self::SnapshotIo => f.write_str("IH_SNAPSHOT_PATH could not be read"),
+            Self::Snapshot => f.write_str("IH_SNAPSHOT_PATH is not a snapshot"),
+            Self::SnapshotKeys(msg) => write!(f, "IH_SNAPSHOT_PATH keys are invalid: {msg}"),
         }
     }
 }
@@ -317,6 +330,78 @@ fn host_header(host: &str, port: u16, tls: bool) -> String {
     }
 }
 
+fn load_plaintext_snapshot(path: &Path, dev: bool) -> Result<Snapshot, BootError> {
+    if !dev {
+        return Err(BootError::SnapshotDev);
+    }
+    let meta = std::fs::metadata(path).map_err(|_| BootError::SnapshotIo)?;
+    let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777;
+    if mode != 0o600 {
+        return Err(BootError::SnapshotMode);
+    }
+    let bytes = std::fs::read(path).map_err(|_| BootError::SnapshotIo)?;
+    let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| BootError::Snapshot)?;
+    KeyIndex::from_snapshot(&snapshot).map_err(|err| BootError::SnapshotKeys(err.as_str()))?;
+    Ok(snapshot)
+}
+
+/// Phase 3 dials the first credential's pin. Weighted targets are Phase 4.
+pub fn upstream_from_snapshot(snapshot: &Snapshot) -> Result<UpstreamTarget, BootError> {
+    let credential = snapshot
+        .credentials
+        .first()
+        .ok_or(BootError::UpstreamRequired)?;
+    let origin = parse_base_url(&credential.base_url)?;
+    if !origin.tls && !loopback_host(&origin.host) {
+        return Err(BootError::UpstreamUrl(
+            "plaintext upstream must be loopback",
+        ));
+    }
+    let pinned = credential
+        .pinned_addr
+        .parse()
+        .map_err(|_| BootError::UpstreamUrl("pinned_addr is not a socket address"))?;
+    let (ttfb_timeout, total_timeout) = match snapshot.routes.first() {
+        Some(route) => (
+            Duration::from_millis(route.per_try_timeout_ms.get()),
+            Duration::from_millis(route.total_timeout_ms.get()),
+        ),
+        None => (TTFB_TIMEOUT, TOTAL_DEADLINE),
+    };
+    if ttfb_timeout.as_millis() == 0 || total_timeout.as_millis() == 0 {
+        return Err(BootError::Timeout);
+    }
+    let tls_config = if origin.tls {
+        Some(Arc::new(rustls_config().map_err(|_| BootError::Tls)?))
+    } else {
+        None
+    };
+    let deployment_id = snapshot
+        .deployments
+        .first()
+        .map(|deployment| deployment.id.to_string())
+        .unwrap_or_else(|| "none".to_string());
+    Ok(UpstreamTarget {
+        host_header: host_header(&origin.host, origin.port, origin.tls),
+        server_name: credential.server_name.clone(),
+        pinned,
+        tls: origin.tls,
+        base_path: origin.base_path,
+        api_key: credential.secret.clone(),
+        deployment_id,
+        connect_timeout: CONNECT_TIMEOUT,
+        ttfb_timeout,
+        idle_timeout: INTER_CHUNK_IDLE,
+        total_timeout,
+        tls_config,
+    })
+}
+
+fn loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|addr| addr.is_loopback())
+}
+
 #[allow(deprecated)] // ring has no post-quantum suite; aws-lc is not the Phase 1 provider.
 fn rustls_config() -> Result<ClientConfig, ()> {
     let mut roots = RootCertStore::empty();
@@ -362,14 +447,34 @@ impl Config {
         })
     }
 
+    /// Plaintext snapshot. `path` must be mode `0600`. Virtual keys come from the file.
+    pub fn dev_file(master: MasterKey, path: &Path) -> Result<Self, BootError> {
+        let snapshot = load_plaintext_snapshot(path, true)?;
+        let upstream = upstream_from_snapshot(&snapshot)?;
+        Ok(Self {
+            public_bind: "127.0.0.1:0".parse().expect("loopback"),
+            admin_bind: "127.0.0.1:0".parse().expect("loopback"),
+            gateway_key: None,
+            snapshot: Some(snapshot),
+            upstream: Some(upstream),
+            master,
+        })
+    }
+
     pub fn from_env(master: MasterKey) -> Result<Self, BootError> {
         let public_bind = parse_addr("IH_BIND", "0.0.0.0:8080")?;
         let admin_bind = parse_addr("IH_ADMIN_BIND", "127.0.0.1:8081")?;
         let bench_open = std::env::var("IH_BENCH_OPEN").ok().as_deref() == Some("1");
         validate_binds(bench_open, public_bind, admin_bind)?;
-        let gateway_key =
-            select_gateway_key(bench_open, std::env::var("IH_GATEWAY_KEY").ok().as_deref());
-        let (snapshot, upstream) = if bench_open {
+        let snapshot_path = std::env::var("IH_SNAPSHOT_PATH")
+            .ok()
+            .filter(|value| !value.is_empty());
+        let (snapshot, upstream, gateway_key) = if let Some(path) = snapshot_path {
+            let dev = std::env::var("IH_SNAPSHOT_DEV").ok().as_deref() == Some("1");
+            let snapshot = load_plaintext_snapshot(Path::new(&path), dev)?;
+            let upstream = upstream_from_snapshot(&snapshot)?;
+            (Some(snapshot), Some(upstream), None)
+        } else if bench_open {
             let base_url =
                 std::env::var("IH_UPSTREAM_BASE_URL").map_err(|_| BootError::UpstreamRequired)?;
             let api_key =
@@ -380,9 +485,11 @@ impl Config {
             let ttfb = env_duration("IH_PER_TRY_TIMEOUT_MS", TTFB_TIMEOUT)?;
             let total = env_duration("IH_TOTAL_TIMEOUT_MS", TOTAL_DEADLINE)?;
             let built = synthetic_upstream(&base_url, &api_key, ttfb, total)?;
-            (Some(built.0), Some(built.1))
+            (Some(built.0), Some(built.1), None)
         } else {
-            (None, None)
+            let gateway_key =
+                select_gateway_key(false, std::env::var("IH_GATEWAY_KEY").ok().as_deref());
+            (None, None, gateway_key)
         };
         Ok(Self {
             public_bind,
@@ -423,11 +530,16 @@ impl Config {
             ),
             None => (None, None),
         };
+        let keys = match &self.snapshot {
+            Some(snapshot) => KeyIndex::from_snapshot(snapshot).expect("snapshot keys"),
+            None => KeyIndex::empty(),
+        };
         State {
             snapshot: self.snapshot.map(Arc::new),
             upstream: self.upstream.map(Arc::new),
             pool,
             gateway_key: self.gateway_key,
+            keys,
             openai,
             anthropic,
             metrics: Arc::new(crate::metrics::Metrics::new(deployment)),
@@ -554,5 +666,41 @@ mod tests {
         assert!(select_gateway_key(true, Some("client-secret")).is_none());
         assert!(select_gateway_key(false, Some("client-secret")).is_some());
         assert!(select_gateway_key(false, None).is_none());
+    }
+
+    #[test]
+    fn plaintext_snapshot_requires_dev_and_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "ih-snap-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("snapshot.json");
+        std::fs::write(&path, b"{}").unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o600);
+        std::fs::set_permissions(&path, perms.clone()).unwrap();
+        assert!(matches!(
+            load_plaintext_snapshot(&path, false),
+            Err(BootError::SnapshotDev)
+        ));
+        perms.set_mode(0o644);
+        std::fs::set_permissions(&path, perms.clone()).unwrap();
+        assert!(matches!(
+            load_plaintext_snapshot(&path, true),
+            Err(BootError::SnapshotMode)
+        ));
+        perms.set_mode(0o600);
+        std::fs::set_permissions(&path, perms).unwrap();
+        assert!(matches!(
+            load_plaintext_snapshot(&path, true),
+            Err(BootError::Snapshot)
+        ));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

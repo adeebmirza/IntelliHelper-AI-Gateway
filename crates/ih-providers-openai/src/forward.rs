@@ -1,4 +1,4 @@
-//! OpenAI chat passthrough. The original bytes are forwarded.
+//! OpenAI chat and embeddings passthrough. The original bytes are forwarded.
 //! Model rewrite and `include_usage` splicing are later phases.
 
 use ih_core::{
@@ -20,6 +20,10 @@ impl OpenAiAdapter {
 
 pub fn chat_completions_path(base_path: &str) -> String {
     join(base_path, "chat/completions")
+}
+
+pub fn embeddings_path(base_path: &str) -> String {
+    join(base_path, "embeddings")
 }
 
 fn join(base_path: &str, suffix: &str) -> String {
@@ -46,14 +50,18 @@ impl ProviderAdapter for OpenAiAdapter {
     }
 
     fn capabilities(&self) -> &'static [Capability] {
-        &[Capability::TextChat]
+        &[Capability::TextChat, Capability::TextEmbeddings]
     }
 
     fn prepare(&self, call: &mut PreparedCall) -> Result<(), ProviderError> {
-        if call.family != ProtocolFamily::Openai || call.capability != Capability::TextChat {
+        if call.family != ProtocolFamily::Openai {
             return Err(ProviderError::Unsupported);
         }
-        call.path_and_query = chat_completions_path(&call.path_and_query);
+        call.path_and_query = match call.capability {
+            Capability::TextChat => chat_completions_path(&call.path_and_query),
+            Capability::TextEmbeddings => embeddings_path(&call.path_and_query),
+            _ => return Err(ProviderError::Unsupported),
+        };
         let value = HeaderValue::from_str(&bearer(self.secret.expose()))
             .map_err(|_| ProviderError::Header)?;
         call.headers.insert(AUTHORIZATION, value);
@@ -76,6 +84,8 @@ mod tests {
         assert_eq!(chat_completions_path("/v1"), "/v1/chat/completions");
         assert_eq!(chat_completions_path("/v1/"), "/v1/chat/completions");
         assert_eq!(chat_completions_path(""), "/chat/completions");
+        assert_eq!(embeddings_path("/v1"), "/v1/embeddings");
+        assert_eq!(embeddings_path("/v1/"), "/v1/embeddings");
     }
 
     #[test]
@@ -83,13 +93,20 @@ mod tests {
         let adapter = OpenAiAdapter::new(SecretString::new("provider-secret".to_string()));
         assert_eq!(adapter.id(), ProviderKind::Openai);
         assert_eq!(adapter.family(), ProtocolFamily::Openai);
-        assert_eq!(adapter.capabilities(), &[Capability::TextChat]);
+        assert_eq!(
+            adapter.capabilities(),
+            &[Capability::TextChat, Capability::TextEmbeddings]
+        );
         let mut call = sample();
         let pinned = call.pinned;
         let server = call.server_name.clone();
         let body = call.body.clone();
         adapter.prepare(&mut call).unwrap();
         assert_eq!(call.path_and_query, "/v1/chat/completions");
+        call.capability = Capability::TextEmbeddings;
+        call.path_and_query = "/v1".to_string();
+        adapter.prepare(&mut call).unwrap();
+        assert_eq!(call.path_and_query, "/v1/embeddings");
         assert_eq!(call.pinned, pinned);
         assert_eq!(call.server_name, server);
         assert_eq!(call.body, body);

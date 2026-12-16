@@ -291,6 +291,7 @@ dependencies = [
 name = "ih-core"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "bytes",
  "chrono",
  "http",
@@ -299,6 +300,8 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "subtle",
  "syn",
  "typify",
  "uuid",
@@ -321,6 +324,7 @@ dependencies = [
  "ih-providers-anthropic",
  "ih-providers-openai",
  "rustls",
+ "serde_json",
  "sha2",
  "subtle",
  "tokio",

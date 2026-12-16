@@ -156,6 +156,8 @@ pub enum RouteError {
     UpstreamConnect,
     NotFound,
     NotImplemented,
+    ModelNotAllowed,
+    ModelNotFound,
 }
 
 pub fn route_error(family: ProtocolFamily, kind: RouteError) -> ErrorBody {
@@ -183,6 +185,20 @@ fn openai_kind(kind: RouteError) -> ErrorBody {
             "invalid_request_error",
             None,
             "not_implemented",
+        ),
+        RouteError::ModelNotAllowed => openai(
+            403,
+            "model not allowed",
+            "invalid_request_error",
+            Some("model"),
+            "model_not_allowed",
+        ),
+        RouteError::ModelNotFound => openai(
+            404,
+            "model not found",
+            "invalid_request_error",
+            Some("model"),
+            "model_not_found",
         ),
     }
 }
@@ -230,6 +246,8 @@ fn anthropic_kind(kind: RouteError) -> ErrorBody {
         }
         RouteError::NotFound => anthropic(404, "unknown route", "not_found_error"),
         RouteError::NotImplemented => anthropic(501, "not implemented", "not_implemented_error"),
+        RouteError::ModelNotAllowed => anthropic(403, "model not allowed", "permission_error"),
+        RouteError::ModelNotFound => anthropic(404, "model not found", "not_found_error"),
     };
     if retry {
         body.retry_after = Some(1);

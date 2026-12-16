@@ -1,7 +1,6 @@
-.git
 target
-services/control/.venv
-apps/console/node_modules
-apps/console/dist
+.git
 deploy/secrets
 **/*.pem
+apps/console/node_modules
+services/control/.venv

@@ -3,7 +3,9 @@
 //! This crate does not depend on hyper. The data-plane server lives in `ih-gateway`.
 
 mod api_error;
+mod catalog;
 mod dispatch;
+mod keys;
 mod limits;
 mod provider;
 mod scan;
@@ -15,7 +17,14 @@ pub use api_error::{
     openai_upstream_sse_error, overloaded, request_too_large, route_error, unsupported_encoding,
     upstream_failed, wrong_type, ErrorBody, RouteError,
 };
+pub use catalog::{
+    all_models, model_access, render_anthropic_list, render_anthropic_model, render_openai_list,
+    render_openai_model, visible_models, ModelAccess, OWNED_BY,
+};
 pub use dispatch::{classify, Dispatch};
+pub use keys::{
+    hashes_equal, key_id_b64, secret_hash_b64, AuthenticatedKey, KeyIndex, KeyIndexError,
+};
 pub use limits::{
     CHAT_BODY_MAX, CLIENT_BUFFER_BYTES, CONNECT_TIMEOUT, EMBEDDINGS_BODY_MAX, HEADER_READ_TIMEOUT,
     INTER_CHUNK_IDLE, MAX_HEADER_BYTES, MAX_INFLIGHT, POOL_IDLE_PER_DEPLOYMENT, POOL_IDLE_TIMEOUT,

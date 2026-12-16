@@ -1,5 +1,5 @@
 //! Family dispatch. The path chooses the family. `anthropic-version` chooses
-//! the models-list shape. Models stay 404 until the catalog phase.
+//! the models-list shape.
 
 use crate::provider::{ProtocolFamily, COUNT_TOKENS};
 use crate::Capability;
@@ -16,7 +16,7 @@ pub enum Dispatch {
     NotFound {
         family: ProtocolFamily,
     },
-    /// 404 until the catalog exists. The shape is already pinned.
+    /// Catalog list. The shape follows `anthropic-version`.
     Models {
         anthropic_shape: bool,
     },
@@ -50,6 +50,12 @@ pub fn classify(method: &str, path: &str, anthropic_version_present: bool) -> Di
         return Dispatch::Forward {
             family: ProtocolFamily::Openai,
             capability: Capability::TextChat,
+        };
+    }
+    if path == "/v1/embeddings" && method == "POST" {
+        return Dispatch::Forward {
+            family: ProtocolFamily::Openai,
+            capability: Capability::TextEmbeddings,
         };
     }
     if path == "/v1/models" || path.starts_with("/v1/models/") {
@@ -164,6 +170,13 @@ mod tests {
             }
         );
         assert_eq!(classify("GET", "/v1/models-extra", true), Dispatch::Unknown);
-        assert_eq!(classify("POST", "/v1/embeddings", false), Dispatch::Unknown);
+        assert_eq!(
+            classify("POST", "/v1/embeddings", false),
+            Dispatch::Forward {
+                family: ProtocolFamily::Openai,
+                capability: Capability::TextEmbeddings,
+            }
+        );
+        assert_eq!(classify("GET", "/v1/embeddings", false), Dispatch::Unknown);
     }
 }

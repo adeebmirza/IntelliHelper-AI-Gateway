@@ -8,8 +8,9 @@ const BUCKETS: [f64; 12] = [
     0.0005, 0.001, 0.002, 0.005, 0.01, 0.014, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0,
 ];
 
-const ROUTES: [&str; 3] = [
+const ROUTES: [&str; 4] = [
     "/v1/chat/completions",
+    "/v1/embeddings",
     "/v1/messages",
     "/v1/messages/count_tokens",
 ];
@@ -69,7 +70,7 @@ impl Hist {
 }
 
 struct RouteHist {
-    slots: [Hist; 3],
+    slots: [Hist; 4],
 }
 
 impl RouteHist {

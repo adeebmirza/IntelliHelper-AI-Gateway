@@ -8,8 +8,9 @@ use ih_mock::{serve, Mock, Script};
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -51,11 +52,9 @@ async fn boot(script: Script) -> Stack {
 }
 
 fn master_key() -> ih_gateway::MasterKey {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("ih-p2-{}-{nanos}", std::process::id()));
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ih-p2-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("key");
     let encoded = base64::engine::general_purpose::STANDARD.encode([0x45; 32]);
@@ -348,9 +347,12 @@ async fn batches_are_501_and_models_follow_the_version_header() {
     assert_eq!(stack.mock.connection_count(), 0);
 
     let (status, body) = exchange(stack.public, "GET", "/v1/models", &[], b"").await;
-    assert_eq!(status, 404);
+    assert_eq!(status, 200);
     let text = String::from_utf8(body).unwrap();
-    assert!(text.contains("\"code\":\"model_not_found\""));
+    assert!(text.contains("\"object\":\"list\""));
+    assert!(text.contains("\"id\":\"upstream\""));
+    assert!(text.contains("\"owned_by\":\"intellihelper\""));
+    assert!(!text.contains("display_name"));
 
     let (status, body) = exchange(
         stack.public,
@@ -365,6 +367,20 @@ async fn batches_are_501_and_models_follow_the_version_header() {
     assert!(text.contains("not_found_error"));
     assert!(text.contains("\"type\":\"error\""));
     assert!(!text.contains("\"code\""));
+
+    let (status, body) = exchange(
+        stack.public,
+        "GET",
+        "/v1/models/upstream",
+        &[("anthropic-version", "2023-06-01")],
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let text = String::from_utf8(body).unwrap();
+    assert!(text.contains("\"type\":\"model\""));
+    assert!(text.contains("\"display_name\":\"upstream\""));
+    assert!(!text.contains("owned_by"));
     assert_eq!(stack.mock.connection_count(), 0);
 }
 
@@ -423,7 +439,7 @@ async fn mid_stream_reset_writes_an_anthropic_error_event() {
     .await;
     assert_eq!(status, 200);
     let text = String::from_utf8(got).unwrap();
-    assert!(text.contains("event: message_start"));
+    assert!(text.contains("event: message_start"), "{text:?}");
     assert!(text.contains("event: error"));
     assert!(text.contains("\"type\":\"api_error\""));
     assert!(!text.contains("[DONE]"));

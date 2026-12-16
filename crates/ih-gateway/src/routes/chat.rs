@@ -1,5 +1,5 @@
-//! Forward `POST /v1/chat/completions`, `POST /v1/messages`, and
-//! `POST /v1/messages/count_tokens`. The scanned body is forwarded unchanged.
+//! Forward chat, messages, count_tokens, and embeddings.
+//! The scanned body is forwarded unchanged.
 
 use crate::body::{access_log, spawn_stream, Done, Inflight, RespBody};
 use crate::config::{presented_secret, snapshot_is_known, State};
@@ -10,9 +10,9 @@ use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::{HeaderMap, Request, Response};
 use ih_core::{
-    anthropic_upstream_sse_error, openai_upstream_sse_error, route_error, scan, HeaderValue,
-    ProtocolFamily, ProviderAdapter, ProviderError, RouteError, ScanError, CHAT_BODY_MAX,
-    MAX_INFLIGHT,
+    anthropic_upstream_sse_error, model_access, openai_upstream_sse_error, route_error, scan,
+    AuthenticatedKey, ErrorBody, HeaderValue, ModelAccess, ProtocolFamily, ProviderAdapter,
+    ProviderError, RouteError, ScanError, CHAT_BODY_MAX, EMBEDDINGS_BODY_MAX, MAX_INFLIGHT,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -38,23 +38,21 @@ pub async fn forward(
         .upstream
         .as_ref()
         .map(|upstream| upstream.deployment_id.clone());
-
-    if let Some(key) = &state.gateway_key {
-        match presented_secret(&parts.headers) {
-            Some(secret) if key.matches(&secret) => {}
-            _ => {
-                return fail(
-                    &state,
-                    &request_id,
-                    deployment.as_deref(),
-                    route,
-                    started,
-                    route_error(family, RouteError::InvalidApiKey),
-                    None,
-                );
-            }
+    let authed = match admit(&state, &parts.headers, family) {
+        Ok(key) => key,
+        Err(err) => {
+            return fail(
+                &state,
+                &request_id,
+                deployment.as_deref(),
+                route,
+                started,
+                err,
+                None,
+            );
         }
-    }
+    };
+    let body_limit = body_max(capability);
 
     let Some(snapshot) = &state.snapshot else {
         return fail(
@@ -101,7 +99,7 @@ pub async fn forward(
             None,
         );
     }
-    if content_length_too_big(&parts.headers) {
+    if content_length_too_big(&parts.headers, body_limit) {
         return fail(
             &state,
             &request_id,
@@ -126,7 +124,7 @@ pub async fn forward(
         );
     };
 
-    let bytes = match read_body(body).await {
+    let bytes = match read_body(body, body_limit).await {
         Ok(bytes) => bytes,
         Err(ReadFail::TooLarge) => {
             return fail(
@@ -151,20 +149,68 @@ pub async fn forward(
             )
         }
     };
-    if let Err(err) = scan(&bytes) {
-        let kind = match err {
-            ScanError::WrongType(field) => RouteError::WrongType(field),
-            ScanError::Invalid => RouteError::InvalidJson,
+    let scanned = match scan(&bytes) {
+        Ok(scanned) => scanned,
+        Err(err) => {
+            let kind = match err {
+                ScanError::WrongType(field) => RouteError::WrongType(field),
+                ScanError::Invalid => RouteError::InvalidJson,
+            };
+            return fail(
+                &state,
+                &request_id,
+                deployment.as_deref(),
+                route,
+                started,
+                route_error(family, kind),
+                Some(inflight),
+            );
+        }
+    };
+    if let Some(key) = &authed {
+        let Some(snapshot) = state.snapshot.as_ref() else {
+            return fail(
+                &state,
+                &request_id,
+                deployment.as_deref(),
+                route,
+                started,
+                route_error(family, RouteError::GatewayNotReady),
+                Some(inflight),
+            );
         };
-        return fail(
-            &state,
-            &request_id,
-            deployment.as_deref(),
-            route,
-            started,
-            route_error(family, kind),
-            Some(inflight),
-        );
+        let Some(model) = scanned.model else {
+            return fail(
+                &state,
+                &request_id,
+                deployment.as_deref(),
+                route,
+                started,
+                route_error(family, RouteError::WrongType("model")),
+                Some(inflight),
+            );
+        };
+        let kind = match model_access(
+            &snapshot.routes,
+            key.project_id,
+            key.allowlist.as_deref(),
+            model,
+        ) {
+            ModelAccess::Allowed => None,
+            ModelAccess::NotAllowed => Some(RouteError::ModelNotAllowed),
+            ModelAccess::NoRoute => Some(RouteError::ModelNotFound),
+        };
+        if let Some(kind) = kind {
+            return fail(
+                &state,
+                &request_id,
+                deployment.as_deref(),
+                route,
+                started,
+                route_error(family, kind),
+                Some(inflight),
+            );
+        }
     }
 
     let mut call = ih_core::PreparedCall {
@@ -335,11 +381,46 @@ pub async fn forward(
 
 fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'static str {
     match (family, capability) {
+        (ProtocolFamily::Openai, ih_core::Capability::TextEmbeddings) => "/v1/embeddings",
         (ProtocolFamily::Anthropic, capability) if capability == ih_core::COUNT_TOKENS => {
             "/v1/messages/count_tokens"
         }
         (ProtocolFamily::Anthropic, _) => "/v1/messages",
         _ => "/v1/chat/completions",
+    }
+}
+
+pub(crate) fn admit(
+    state: &State,
+    headers: &HeaderMap,
+    family: ProtocolFamily,
+) -> Result<Option<AuthenticatedKey>, ErrorBody> {
+    if state.keys.enforces() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO)
+            .as_secs() as i64;
+        return match presented_secret(headers)
+            .and_then(|token| state.keys.authenticate(&token, now))
+        {
+            Some(key) => Ok(Some(key)),
+            None => Err(route_error(family, RouteError::InvalidApiKey)),
+        };
+    }
+    if let Some(key) = &state.gateway_key {
+        return match presented_secret(headers) {
+            Some(secret) if key.matches(&secret) => Ok(None),
+            _ => Err(route_error(family, RouteError::InvalidApiKey)),
+        };
+    }
+    Ok(None)
+}
+
+fn body_max(capability: ih_core::Capability) -> usize {
+    if capability == ih_core::Capability::TextEmbeddings {
+        EMBEDDINGS_BODY_MAX
+    } else {
+        CHAT_BODY_MAX
     }
 }
 
@@ -386,13 +467,13 @@ enum ReadFail {
     Io,
 }
 
-async fn read_body(body: Incoming) -> Result<Bytes, ReadFail> {
+async fn read_body(body: Incoming, limit: usize) -> Result<Bytes, ReadFail> {
     let mut out = Vec::new();
     let mut body = body;
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| ReadFail::Io)?;
         if let Some(data) = frame.data_ref() {
-            if out.len().saturating_add(data.len()) > CHAT_BODY_MAX {
+            if out.len().saturating_add(data.len()) > limit {
                 return Err(ReadFail::TooLarge);
             }
             out.extend_from_slice(data);
@@ -424,12 +505,12 @@ fn encoding_rejected(headers: &HeaderMap) -> bool {
         .is_some_and(|value| !value.trim().eq_ignore_ascii_case("identity"))
 }
 
-fn content_length_too_big(headers: &HeaderMap) -> bool {
+fn content_length_too_big(headers: &HeaderMap, limit: usize) -> bool {
     headers
         .get("content-length")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
-        .is_some_and(|length| length > CHAT_BODY_MAX as u64)
+        .is_some_and(|length| length > limit as u64)
 }
 
 fn allowlisted(headers: &HeaderMap) -> ih_core::HeaderMap {

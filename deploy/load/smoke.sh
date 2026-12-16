@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# CI smoke for Phase 1: 300 non-stream requests/s for 15s against ih-mock.
+# CI smoke: 300 non-stream requests/s for 15s against ih-mock.
+# The gateway loads a mode-0600 snapshot and ih-load sends that virtual key.
 # Passes when ih-load exits 0 (no 5xx, in-process overhead p99 le < 0.015).
 # This is not the lab gate. Do not write docs/perf/phase1.md from this script.
 set -euo pipefail
@@ -53,12 +54,112 @@ if [[ -z "${mock_addr}" ]]; then
     exit 1
 fi
 
+python3 - "${tmpdir}" "${mock_addr}" <<'PY'
+import base64, hashlib, json, os, sys
+tmpdir, mock_addr = sys.argv[1], sys.argv[2]
+key_id = bytes([0x11]) * 16
+secret = bytes([0x22]) * 32
+token = (
+    "ihk_test_"
+    + base64.b32encode(key_id).decode().rstrip("=")
+    + "_"
+    + base64.b32encode(secret).decode().rstrip("=")
+)
+doc = {
+    "schema_major": 1,
+    "schema_minor": 0,
+    "revision": 1,
+    "compiled_at": "2026-12-16T00:00:00Z",
+    "organizations": [
+        {"id": "00000000-0000-0000-0000-000000000001", "request_body_retention": "off"}
+    ],
+    "teams": [
+        {
+            "id": "00000000-0000-0000-0000-000000000002",
+            "org_id": "00000000-0000-0000-0000-000000000001",
+        }
+    ],
+    "projects": [
+        {
+            "id": "00000000-0000-0000-0000-000000000003",
+            "org_id": "00000000-0000-0000-0000-000000000001",
+            "team_id": "00000000-0000-0000-0000-000000000002",
+            "environment": "development",
+            "ip_allowlist": [],
+        }
+    ],
+    "keys": [
+        {
+            "key_id_b64": base64.b64encode(key_id).decode(),
+            "org_id": "00000000-0000-0000-0000-000000000001",
+            "team_id": "00000000-0000-0000-0000-000000000002",
+            "project_id": "00000000-0000-0000-0000-000000000003",
+            "prefix": "ihk_test_",
+            "secret_hash_b64": base64.b64encode(hashlib.sha256(secret).digest()).decode(),
+            "model_allowlist": None,
+            "expires_at": None,
+        }
+    ],
+    "credentials": [
+        {
+            "id": "00000000-0000-0000-0000-000000000004",
+            "org_id": "00000000-0000-0000-0000-000000000001",
+            "provider": "openai_compatible",
+            "base_url": f"http://{mock_addr}/v1",
+            "server_name": "127.0.0.1",
+            "pinned_addr": mock_addr,
+            "secret": "ci-upstream",
+            "anthropic_version_default": "2023-06-01",
+        }
+    ],
+    "deployments": [
+        {
+            "id": "00000000-0000-0000-0000-000000000005",
+            "org_id": "00000000-0000-0000-0000-000000000001",
+            "credential_id": "00000000-0000-0000-0000-000000000004",
+            "provider_model": "fixture-model",
+            "capability": "text.chat",
+            "family": "openai",
+        }
+    ],
+    "routes": [
+        {
+            "project_id": "00000000-0000-0000-0000-000000000003",
+            "public_model": "fixture-model",
+            "capability": "text.chat",
+            "strategy": "priority",
+            "max_attempts": 1,
+            "per_try_timeout_ms": 30000,
+            "total_timeout_ms": 60000,
+            "targets": [
+                {
+                    "position": 0,
+                    "deployment_id": "00000000-0000-0000-0000-000000000005",
+                    "weight": 1,
+                }
+            ],
+        }
+    ],
+    "limits": [],
+    "prices": [],
+}
+path = os.path.join(tmpdir, "snapshot.json")
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(doc, handle)
+    handle.write("\n")
+os.chmod(path, 0o600)
+token_path = os.path.join(tmpdir, "token")
+with open(token_path, "w", encoding="utf-8") as handle:
+    handle.write(token)
+os.chmod(token_path, 0o600)
+PY
+token=$(cat "${tmpdir}/token")
+
 IH_MASTER_KEY_FILE="${tmpdir}/master.key" \
 IH_BIND=127.0.0.1:0 \
 IH_ADMIN_BIND=127.0.0.1:0 \
-IH_BENCH_OPEN=1 \
-IH_UPSTREAM_BASE_URL="http://${mock_addr}/v1" \
-IH_UPSTREAM_API_KEY=ci-upstream \
+IH_SNAPSHOT_DEV=1 \
+IH_SNAPSHOT_PATH="${tmpdir}/snapshot.json" \
     "${root}/target/release/ih-gateway" > "${tmpdir}/gateway.log" 2>&1 &
 gateway_pid=$!
 
@@ -108,4 +209,5 @@ fi
     --rps 300 \
     --seconds 15 \
     --concurrency 32 \
-    --body-bytes 1024
+    --body-bytes 1024 \
+    --api-key "${token}"

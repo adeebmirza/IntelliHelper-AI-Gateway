@@ -1,0 +1,1 @@
+{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2]}],"model":"fixture-model","usage":{"prompt_tokens":1,"total_tokens":1}}

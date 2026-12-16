@@ -3,13 +3,12 @@
 
 use crate::body::RespBody;
 use crate::config::{snapshot_is_known, State};
-use crate::routes::chat;
+use crate::routes::{chat, models};
 use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
 use ih_core::{
-    classify, gateway_not_ready, not_found, route_error, Dispatch, ErrorBody, ProtocolFamily,
-    RouteError,
+    classify, gateway_not_ready, not_found, route_error, Dispatch, ErrorBody, RouteError,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -76,12 +75,7 @@ async fn public(request: Request<Incoming>, state: Arc<State>) -> Response<RespB
             error_response(&route_error(family, RouteError::NotFound), &request_id)
         }
         Dispatch::Models { anthropic_shape } => {
-            let family = if anthropic_shape {
-                ProtocolFamily::Anthropic
-            } else {
-                ProtocolFamily::Openai
-            };
-            error_response(&route_error(family, RouteError::NotFound), &request_id)
+            models::serve(request, state, anthropic_shape).await
         }
         Dispatch::Unknown => error_response(&not_found(), &request_id),
     }

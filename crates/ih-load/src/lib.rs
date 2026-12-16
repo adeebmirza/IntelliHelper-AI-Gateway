@@ -22,6 +22,10 @@ pub struct Plan {
     pub seconds: u64,
     pub concurrency: usize,
     pub body_bytes: usize,
+    /// Hold one request per worker until the upstream closes. Used by the stream lab.
+    pub stream: bool,
+    /// Virtual key sent as `Authorization: Bearer`. Absent leaves the header off.
+    pub api_key: Option<String>,
 }
 
 pub struct Report {
@@ -32,6 +36,17 @@ pub struct Report {
     pub transport_errors: u64,
     pub histogram_count: u64,
     pub p99_le: Option<f64>,
+    pub elapsed_s: f64,
+    pub achieved_rps: f64,
+    /// Client time from request flush to the first response byte.
+    pub ttfb_p50_s: Option<f64>,
+    pub ttfb_p99_s: Option<f64>,
+}
+
+pub struct StreamReport {
+    pub opened: u64,
+    pub ok: u64,
+    pub errors: u64,
 }
 
 impl Report {
@@ -66,6 +81,17 @@ pub fn chat_body(len: usize) -> Result<Vec<u8>, &'static str> {
     out.resize(len - SUFFIX.len(), b'a');
     out.extend_from_slice(SUFFIX);
     Ok(out)
+}
+
+/// Ceiling-rank percentile. `samples` are nanoseconds and are sorted in place.
+pub fn percentile_seconds(samples: &mut [u64], quantile: f64) -> Option<f64> {
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_unstable();
+    let rank = ((samples.len() as f64) * quantile).ceil() as usize;
+    let index = rank.saturating_sub(1).min(samples.len() - 1);
+    Some(samples[index] as f64 / 1_000_000_000.0)
 }
 
 /// Smallest histogram `le` covering at least 99% of samples. `+Inf` is infinite.
@@ -123,8 +149,13 @@ pub async fn execute(plan: &Plan) -> Result<Report, String> {
         .checked_mul(plan.seconds)
         .ok_or("rps * seconds overflowed")?;
     let body = chat_body(plan.body_bytes)?;
-    let payload = Arc::new(request_bytes(&plan.target.to_string(), &body));
+    let payload = Arc::new(request_bytes(
+        &plan.target.to_string(),
+        &body,
+        plan.api_key.as_deref(),
+    ));
     let spacing = Duration::from_secs_f64(1.0 / plan.rps as f64);
+    let wall = std::time::Instant::now();
     let start = tokio::time::Instant::now();
     let next = Arc::new(AtomicU64::new(0));
     let ok = Arc::new(AtomicU64::new(0));
@@ -153,12 +184,22 @@ pub async fn execute(plan: &Plan) -> Result<Report, String> {
                 server_errors,
                 transport_errors,
             )
-            .await;
+            .await
         }));
     }
+    let mut ttfb_ns = Vec::new();
     for task in tasks {
-        task.await.map_err(|_| "load worker panicked".to_string())?;
+        ttfb_ns.extend(task.await.map_err(|_| "load worker panicked".to_string())?);
     }
+    let elapsed_s = wall.elapsed().as_secs_f64();
+    let ok_count = ok.load(Ordering::Relaxed);
+    let achieved_rps = if elapsed_s > 0.0 {
+        ok_count as f64 / elapsed_s
+    } else {
+        0.0
+    };
+    let ttfb_p50_s = percentile_seconds(&mut ttfb_ns, 0.50);
+    let ttfb_p99_s = percentile_seconds(&mut ttfb_ns, 0.99);
     let mut rendered = fetch_metrics(plan.metrics).await?;
     let mut sample = overhead_sample(&rendered);
     let seen = ok.load(Ordering::Relaxed);
@@ -175,6 +216,49 @@ pub async fn execute(plan: &Plan) -> Result<Report, String> {
         transport_errors: transport_errors.load(Ordering::Relaxed),
         histogram_count: sample.count,
         p99_le: sample.p99_le,
+        elapsed_s,
+        achieved_rps,
+        ttfb_p50_s,
+        ttfb_p99_s,
+    })
+}
+
+pub async fn execute_streams(plan: &Plan) -> Result<StreamReport, String> {
+    if plan.concurrency == 0 || plan.seconds == 0 {
+        return Err("concurrency and seconds must be non-zero".to_string());
+    }
+    let payload = Arc::new(stream_request(
+        &plan.target.to_string(),
+        plan.api_key.as_deref(),
+    ));
+    let ok = Arc::new(AtomicU64::new(0));
+    let errors = Arc::new(AtomicU64::new(0));
+    let mut tasks = Vec::with_capacity(plan.concurrency);
+    for _ in 0..plan.concurrency {
+        let payload = Arc::clone(&payload);
+        let ok = Arc::clone(&ok);
+        let errors = Arc::clone(&errors);
+        let target = plan.target;
+        let limit = Duration::from_secs(plan.seconds);
+        tasks.push(tokio::spawn(async move {
+            match timeout(limit, one_stream(target, payload)).await {
+                Ok(Ok(code)) if (200..300).contains(&code) => {
+                    ok.fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {
+                    errors.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+    }
+    for task in tasks {
+        task.await
+            .map_err(|_| "stream worker panicked".to_string())?;
+    }
+    Ok(StreamReport {
+        opened: plan.concurrency as u64,
+        ok: ok.load(Ordering::Relaxed),
+        errors: errors.load(Ordering::Relaxed),
     })
 }
 
@@ -190,8 +274,9 @@ async fn worker(
     client_errors: Arc<AtomicU64>,
     server_errors: Arc<AtomicU64>,
     transport_errors: Arc<AtomicU64>,
-) {
+) -> Vec<u64> {
     let mut stream = None;
+    let mut samples = Vec::new();
     loop {
         let index = next.fetch_add(1, Ordering::Relaxed);
         if index >= total {
@@ -212,10 +297,11 @@ async fn worker(
             continue;
         };
         match timeout(REQUEST_TIMEOUT, round(sock, &payload)).await {
-            Ok(Ok(code)) if (200..300).contains(&code) => {
+            Ok(Ok((code, ttfb))) if (200..300).contains(&code) => {
                 ok.fetch_add(1, Ordering::Relaxed);
+                samples.push(ttfb.as_nanos() as u64);
             }
-            Ok(Ok(code)) if code >= 500 => {
+            Ok(Ok((code, _))) if code >= 500 => {
                 server_errors.fetch_add(1, Ordering::Relaxed);
                 stream = None;
             }
@@ -229,6 +315,7 @@ async fn worker(
             }
         }
     }
+    samples
 }
 
 async fn connect(addr: SocketAddr) -> io::Result<TcpStream> {
@@ -239,21 +326,52 @@ async fn connect(addr: SocketAddr) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-fn request_bytes(host: &str, body: &[u8]) -> Vec<u8> {
-    let head = format!(
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+fn request_bytes(host: &str, body: &[u8], api_key: Option<&str>) -> Vec<u8> {
+    let mut head = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()
     );
+    if let Some(key) = api_key {
+        head.push_str("Authorization: Bearer ");
+        head.push_str(key);
+        head.push_str("\r\n");
+    }
+    head.push_str("Connection: keep-alive\r\n\r\n");
     let mut out = Vec::with_capacity(head.len() + body.len());
     out.extend_from_slice(head.as_bytes());
     out.extend_from_slice(body);
     out
 }
 
-async fn round(stream: &mut TcpStream, payload: &[u8]) -> io::Result<u16> {
+async fn round(stream: &mut TcpStream, payload: &[u8]) -> io::Result<(u16, Duration)> {
     stream.write_all(payload).await?;
     stream.flush().await?;
-    let (code, _) = read_message(stream).await?;
+    let (code, _, ttfb) = read_message(stream).await?;
+    Ok((code, ttfb))
+}
+
+fn stream_request(host: &str, api_key: Option<&str>) -> Vec<u8> {
+    let body =
+        br#"{"model":"fixture-model","stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    let mut head = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    if let Some(key) = api_key {
+        head.push_str("Authorization: Bearer ");
+        head.push_str(key);
+        head.push_str("\r\n");
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    let mut out = Vec::with_capacity(head.len() + body.len());
+    out.extend_from_slice(head.as_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+async fn one_stream(target: SocketAddr, payload: Arc<Vec<u8>>) -> io::Result<u16> {
+    let mut stream = connect(target).await?;
+    let (code, _) = round(&mut stream, &payload).await?;
     Ok(code)
 }
 
@@ -266,7 +384,7 @@ async fn fetch_metrics(addr: SocketAddr) -> Result<String, String> {
         .write_all(request.as_bytes())
         .await
         .map_err(|err| format!("metrics write: {err}"))?;
-    let (code, body) = read_message(&mut stream)
+    let (code, body, _) = read_message(&mut stream)
         .await
         .map_err(|err| format!("metrics read: {err}"))?;
     if code != 200 {
@@ -275,13 +393,18 @@ async fn fetch_metrics(addr: SocketAddr) -> Result<String, String> {
     String::from_utf8(body).map_err(|_| "metrics body is not utf-8".to_string())
 }
 
-async fn read_message(stream: &mut TcpStream) -> io::Result<(u16, Vec<u8>)> {
+async fn read_message(stream: &mut TcpStream) -> io::Result<(u16, Vec<u8>, Duration)> {
+    let started = std::time::Instant::now();
+    let mut ttfb = None;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end = loop {
         let n = stream.read(&mut tmp).await?;
         if n == 0 {
             return Err(io::Error::new(ErrorKind::UnexpectedEof, "headers"));
+        }
+        if ttfb.is_none() {
+            ttfb = Some(started.elapsed());
         }
         buf.extend_from_slice(&tmp[..n]);
         if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
@@ -311,7 +434,7 @@ async fn read_message(stream: &mut TcpStream) -> io::Result<(u16, Vec<u8>)> {
         }
         pending
     };
-    Ok((code, body))
+    Ok((code, body, ttfb.unwrap_or_else(|| started.elapsed())))
 }
 
 fn status_code(head: &str) -> io::Result<u16> {
@@ -435,6 +558,10 @@ ih_overhead_header_to_upstream_seconds_count{route=\"/v1/chat/completions\"} 100
             transport_errors: 0,
             histogram_count: sample.count,
             p99_le: sample.p99_le,
+            elapsed_s: 1.0,
+            achieved_rps: 100.0,
+            ttfb_p50_s: None,
+            ttfb_p99_s: None,
         };
         assert!(!report.passed());
     }
@@ -478,10 +605,19 @@ ih_overhead_header_to_upstream_seconds_count{route=\"/v1/chat/completions\"} 1
             }
         });
         let mut stream = connect(addr).await.unwrap();
-        let payload = request_bytes(&addr.to_string(), &chat_body(1024).unwrap());
-        let first = round(&mut stream, &payload).await.unwrap();
-        let second = round(&mut stream, &payload).await.unwrap();
+        let payload = request_bytes(&addr.to_string(), &chat_body(1024).unwrap(), None);
+        let (first, _) = round(&mut stream, &payload).await.unwrap();
+        let (second, _) = round(&mut stream, &payload).await.unwrap();
         assert_eq!(first, 200);
         assert_eq!(second, 200);
+    }
+
+    #[test]
+    fn percentile_uses_the_ceiling_rank() {
+        let mut samples: Vec<u64> = (1..=100).map(|n| n * 1_000_000).collect();
+        let p50 = percentile_seconds(&mut samples, 0.50).unwrap();
+        let p99 = percentile_seconds(&mut samples, 0.99).unwrap();
+        assert!((p50 - 0.05).abs() < 1e-9);
+        assert!((p99 - 0.099).abs() < 1e-9);
     }
 }

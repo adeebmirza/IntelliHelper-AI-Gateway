@@ -1,9 +1,9 @@
 //! Scripted OpenAI-compatible upstream. Tests and `ih-load` are the callers.
 
 use bytes::Bytes;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -23,6 +23,9 @@ pub enum Script {
     Drip,
     /// One chunk, flushed, then a TCP reset.
     ChunkThenReset { first: Bytes },
+    /// One SSE chunk per `interval`, `chunks` times, then a clean close.
+    /// The lab uses this for the 1 chunk/s hold. `Drip` stays unbounded.
+    Pace { interval: Duration, chunks: u32 },
 }
 
 pub struct Mock {
@@ -31,6 +34,9 @@ pub struct Mock {
     pub header_at: Mutex<Vec<Instant>>,
     pub disconnect_at: Mutex<Option<Instant>>,
     pub requests: Mutex<Vec<Recorded>>,
+    /// When false, header and body vectors are not updated. Tests leave this on.
+    /// The lab turns it off so a mutex of every body is not the thing being measured.
+    pub record: AtomicBool,
     seen: AtomicU64,
 }
 
@@ -47,6 +53,7 @@ impl Mock {
             header_at: Mutex::new(Vec::new()),
             disconnect_at: Mutex::new(None),
             requests: Mutex::new(Vec::new()),
+            record: AtomicBool::new(true),
             seen: AtomicU64::new(0),
         }
     }
@@ -96,11 +103,13 @@ async fn handle(
             Err(err) => return Err(err),
         };
         let close = connection_close(&head);
-        mock.header_at.lock().expect("headers").push(Instant::now());
-        mock.requests
-            .lock()
-            .expect("requests")
-            .push(Recorded { head, body });
+        if mock.record.load(Ordering::Relaxed) {
+            mock.header_at.lock().expect("headers").push(Instant::now());
+            mock.requests
+                .lock()
+                .expect("requests")
+                .push(Recorded { head, body });
+        }
         match &script {
             Script::Bytes { status, body } => write_fixed(&mut stream, *status, body).await?,
             Script::StatusThenOk { first_status, body } => {
@@ -123,13 +132,20 @@ async fn handle(
                 return Ok(());
             }
             Script::ChunkThenReset { first } => {
+                // One write, so the headers and the chunk are one segment.
+                // SO_LINGER 0 then sends RST. On macOS that discards bytes
+                // still sitting in the peer socket buffer, so the gateway
+                // must copy the chunk into its own buffer before the reset.
                 let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
-                stream.write_all(header).await?;
                 let chunk = format!("{:x}\r\n", first.len());
-                stream.write_all(chunk.as_bytes()).await?;
-                stream.write_all(first).await?;
-                stream.write_all(b"\r\n").await?;
+                let mut payload = Vec::with_capacity(header.len() + chunk.len() + first.len() + 2);
+                payload.extend_from_slice(header);
+                payload.extend_from_slice(chunk.as_bytes());
+                payload.extend_from_slice(first);
+                payload.extend_from_slice(b"\r\n");
+                stream.write_all(&payload).await?;
                 stream.flush().await?;
+                tokio::time::sleep(Duration::from_millis(50)).await;
                 let _ = socket2::SockRef::from(&stream)
                     .set_linger(Some(std::time::Duration::from_secs(0)));
                 drop(stream);
@@ -147,10 +163,48 @@ async fn handle(
                 }
                 return Ok(());
             }
+            Script::Pace { interval, chunks } => {
+                pace(&mut stream, *interval, *chunks).await?;
+                return Ok(());
+            }
         }
         if close || !keeps_alive(&script) {
             return Ok(());
         }
+    }
+}
+
+async fn pace(stream: &mut TcpStream, interval: Duration, chunks: u32) -> std::io::Result<()> {
+    let header = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+    stream.write_all(header).await?;
+    stream.flush().await?;
+    let payload = b"data: hi\n\n";
+    for _ in 0..chunks {
+        if !interval.is_zero() && client_gone(stream, interval).await {
+            return Ok(());
+        }
+        let chunk = format!("{:x}\r\n", payload.len());
+        if stream.write_all(chunk.as_bytes()).await.is_err()
+            || stream.write_all(payload).await.is_err()
+            || stream.write_all(b"\r\n").await.is_err()
+            || stream.flush().await.is_err()
+        {
+            return Ok(());
+        }
+    }
+    let _ = stream.write_all(b"0\r\n\r\n").await;
+    let _ = stream.flush().await;
+    Ok(())
+}
+
+/// True when the client closes during `interval`. A quiet client is not gone.
+async fn client_gone(stream: &mut TcpStream, interval: Duration) -> bool {
+    let sleep = tokio::time::sleep(interval);
+    tokio::pin!(sleep);
+    let mut probe = [0u8; 1];
+    tokio::select! {
+        _ = &mut sleep => false,
+        result = stream.read(&mut probe) => result.unwrap_or(0) == 0,
     }
 }
 
