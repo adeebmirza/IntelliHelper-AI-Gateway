@@ -24,6 +24,9 @@ class MasterKey:
     def __str__(self) -> str:
         return "MasterKey([redacted])"
 
+    def reveal(self) -> bytes:
+        return bytes(self._raw)
+
 
 def load_master_key(path: str | Path) -> MasterKey:
     file_path = Path(path)

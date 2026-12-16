@@ -21,6 +21,32 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ih
+          POSTGRES_PASSWORD: ih
+          POSTGRES_DB: ih_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ih -d ih_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      IH_TEST_DATABASE_URL: postgresql+psycopg://ih:ih@localhost:5432/ih_test
+      IH_TEST_REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

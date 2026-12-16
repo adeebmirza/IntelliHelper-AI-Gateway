@@ -53,8 +53,14 @@ services:
       dockerfile: services/control/Dockerfile
     environment:
       IH_MASTER_KEY_FILE: /run/secrets/ih_master_key
+      IH_DATABASE_URL: postgresql+psycopg://ih:${IH_POSTGRES_PASSWORD}@postgres:5432/ih
+      IH_REDIS_URL: rediss://:${IH_REDIS_PASSWORD}@redis:6379/0
+      IH_REDIS_TLS_INSECURE: "1"
+      IH_BOOTSTRAP_ADMIN_EMAIL: ${IH_BOOTSTRAP_ADMIN_EMAIL:?set IH_BOOTSTRAP_ADMIN_EMAIL}
+      IH_INTERNAL_TOKEN: ${IH_INTERNAL_TOKEN:?set IH_INTERNAL_TOKEN}
     volumes:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
+      - ih-bootstrap:/var/lib/ih
     ports:
       - "8000:8000"
     depends_on:
@@ -95,3 +101,6 @@ services:
       timeout: 3s
       retries: 20
       start_period: 5s
+
+volumes:
+  ih-bootstrap:

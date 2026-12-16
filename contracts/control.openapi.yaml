@@ -2,37 +2,1883 @@ openapi: 3.1.0
 info:
   title: ih-control
   version: 0.0.0
-  description: Phase 0 public routes. /internal/snapshot is not registered on this port.
 paths:
-  /healthz:
+  /:
     get:
-      operationId: healthz
+      summary: Console
+      operationId: console__get
       responses:
-        "200":
-          description: Process is up.
+        '200':
+          description: Successful Response
           content:
-            application/json:
+            text/html:
               schema:
-                type: object
-                additionalProperties: false
-                required: [status]
-                properties:
-                  status:
-                    type: string
-                    const: ok
+                type: string
   /api/v1/healthz:
     get:
-      operationId: apiHealthz
+      summary: Health
+      operationId: health_api_v1_healthz_get
       responses:
-        "200":
-          description: Process is up.
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: false
-                required: [status]
-                properties:
-                  status:
-                    type: string
-                    const: ok
+                $ref: '#/components/schemas/Health'
+  /healthz:
+    get:
+      summary: Health
+      operationId: health_healthz_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /api/v1/login:
+    post:
+      summary: Login
+      operationId: login_api_v1_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/logout:
+    post:
+      summary: Logout
+      operationId: logout_api_v1_logout_post
+      responses:
+        '204':
+          description: Successful Response
+  /api/v1/me:
+    get:
+      summary: Me
+      operationId: me_api_v1_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/v1/me/password:
+    post:
+      summary: Change Password
+      operationId: change_password_api_v1_me_password_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs:
+    get:
+      summary: List Orgs
+      operationId: list_orgs_api_v1_orgs_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/v1/orgs/{org_id}:
+    patch:
+      summary: Patch Org
+      operationId: patch_org_api_v1_orgs__org_id__patch
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NameBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Org
+      operationId: delete_org_api_v1_orgs__org_id__delete
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/teams:
+    get:
+      summary: List Teams
+      operationId: list_teams_api_v1_orgs__org_id__teams_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Create Team
+      operationId: create_team_api_v1_orgs__org_id__teams_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/teams/{team_id}:
+    patch:
+      summary: Patch Team
+      operationId: patch_team_api_v1_teams__team_id__patch
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NameBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Team
+      operationId: delete_team_api_v1_teams__team_id__delete
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/teams/{team_id}/members:
+    get:
+      summary: List Members
+      operationId: list_members_api_v1_teams__team_id__members_get
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Add Member
+      operationId: add_member_api_v1_teams__team_id__members_post
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberWrite'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/teams/{team_id}/members/{user_id}:
+    patch:
+      summary: Patch Member
+      operationId: patch_member_api_v1_teams__team_id__members__user_id__patch
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Member
+      operationId: delete_member_api_v1_teams__team_id__members__user_id__delete
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/invitations:
+    post:
+      summary: Create Invitation
+      operationId: create_invitation_api_v1_orgs__org_id__invitations_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/invitations/{invitation_id}:
+    delete:
+      summary: Delete Invitation
+      operationId: delete_invitation_api_v1_invitations__invitation_id__delete
+      parameters:
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invitation Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/invitations/{invitation_id}/accept:
+    post:
+      summary: Accept Invitation
+      operationId: accept_invitation_api_v1_invitations__invitation_id__accept_post
+      parameters:
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invitation Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationAccept'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/teams/{team_id}/projects:
+    get:
+      summary: List Projects
+      operationId: list_projects_api_v1_teams__team_id__projects_get
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Create Project
+      operationId: create_project_api_v1_teams__team_id__projects_post
+      parameters:
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Team Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects/{project_id}:
+    patch:
+      summary: Patch Project
+      operationId: patch_project_api_v1_projects__project_id__patch
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Project Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Project
+      operationId: delete_project_api_v1_projects__project_id__delete
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Project Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects/{project_id}/keys:
+    get:
+      summary: List Keys
+      operationId: list_keys_api_v1_projects__project_id__keys_get
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Create Key
+      operationId: create_key_api_v1_projects__project_id__keys_post
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Project Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/keys/{key_id}/revoke:
+    post:
+      summary: Revoke Key
+      operationId: revoke_key_api_v1_keys__key_id__revoke_post
+      parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Key Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/credentials:
+    get:
+      summary: List Credentials
+      operationId: list_credentials_api_v1_orgs__org_id__credentials_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Create Credential
+      operationId: create_credential_api_v1_orgs__org_id__credentials_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/credentials/{credential_id}:
+    delete:
+      summary: Delete Credential
+      operationId: delete_credential_api_v1_credentials__credential_id__delete
+      parameters:
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/deployments:
+    get:
+      summary: List Deployments
+      operationId: list_deployments_api_v1_orgs__org_id__deployments_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Create Deployment
+      operationId: create_deployment_api_v1_orgs__org_id__deployments_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/deployments/{deployment_id}:
+    patch:
+      summary: Patch Deployment
+      operationId: patch_deployment_api_v1_deployments__deployment_id__patch
+      parameters:
+      - name: deployment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Deployment Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Deployment
+      operationId: delete_deployment_api_v1_deployments__deployment_id__delete
+      parameters:
+      - name: deployment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Deployment Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/routes:
+    get:
+      summary: List Routes
+      operationId: list_routes_api_v1_orgs__org_id__routes_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects/{project_id}/routes/{model}:
+    put:
+      summary: Put Route
+      operationId: put_route_api_v1_projects__project_id__routes__model__put
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Project Id
+      - name: model
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Model
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutePut'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/budgets:
+    get:
+      summary: List Budgets
+      operationId: list_budgets_api_v1_budgets_get
+      parameters:
+      - name: scope_type
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Type
+      - name: scope_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      summary: Put Budget
+      operationId: put_budget_api_v1_budgets_put
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetPut'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Budget
+      operationId: delete_budget_api_v1_budgets_delete
+      parameters:
+      - name: scope_type
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Type
+      - name: scope_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Id
+      - name: period
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Period
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/rate-limits:
+    get:
+      summary: List Limits
+      operationId: list_limits_api_v1_rate_limits_get
+      parameters:
+      - name: scope_type
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Type
+      - name: scope_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      summary: Put Limit
+      operationId: put_limit_api_v1_rate_limits_put
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RateLimitPut'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Limit
+      operationId: delete_limit_api_v1_rate_limits_delete
+      parameters:
+      - name: scope_type
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Type
+      - name: scope_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Scope Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/prices:
+    get:
+      summary: List Prices
+      operationId: list_prices_api_v1_orgs__org_id__prices_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      summary: Put Price
+      operationId: put_price_api_v1_orgs__org_id__prices_put
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PricePut'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/admin-keys:
+    post:
+      summary: Create Admin Key
+      operationId: create_admin_key_api_v1_orgs__org_id__admin_keys_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminKeyCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      summary: List Admin Keys
+      operationId: list_admin_keys_api_v1_orgs__org_id__admin_keys_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin-keys/{key_id}/revoke:
+    post:
+      summary: Revoke Admin Key
+      operationId: revoke_admin_key_api_v1_admin_keys__key_id__revoke_post
+      parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Key Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/usage:
+    get:
+      summary: Usage
+      operationId: usage_api_v1_orgs__org_id__usage_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/audit:
+    get:
+      summary: Audit
+      operationId: audit_api_v1_orgs__org_id__audit_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/requests:
+    get:
+      summary: Requests
+      operationId: requests_api_v1_orgs__org_id__requests_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/memberships:
+    post:
+      summary: Write Membership
+      operationId: write_membership_api_v1_orgs__org_id__memberships_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MembershipWrite'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/memberships/{user_id}:
+    delete:
+      summary: Delete Membership
+      operationId: delete_membership_api_v1_orgs__org_id__memberships__user_id__delete
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    AdminKeyCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+      type: object
+      required:
+      - name
+      title: AdminKeyCreate
+    BudgetPut:
+      properties:
+        scope_type:
+          type: string
+          enum:
+          - org
+          - team
+          - project
+          - key
+          title: Scope Type
+        scope_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Scope Id
+        period:
+          type: string
+          enum:
+          - day
+          - month
+          title: Period
+        amount_micro_usd:
+          type: integer
+          minimum: 0.0
+          title: Amount Micro Usd
+      type: object
+      required:
+      - scope_type
+      - scope_id
+      - period
+      - amount_micro_usd
+      title: BudgetPut
+    CredentialCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        provider:
+          type: string
+          enum:
+          - openai
+          - anthropic
+          - openai_compatible
+          - anthropic_compatible
+          title: Provider
+        base_url:
+          type: string
+          maxLength: 2048
+          minLength: 1
+          title: Base Url
+        secret:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Secret
+        anthropic_version_default:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Anthropic Version Default
+      type: object
+      required:
+      - name
+      - provider
+      - base_url
+      - secret
+      title: CredentialCreate
+    DeploymentCreate:
+      properties:
+        credential_id:
+          type: string
+          format: uuid
+          title: Credential Id
+        provider_model:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Provider Model
+        capability:
+          type: string
+          enum:
+          - text.chat
+          - text.completions
+          - text.embeddings
+          - text.count_tokens
+          - image.generate
+          - image.edit
+          - video.generate
+          - vision.ocr
+          - audio.transcribe
+          - audio.speech
+          title: Capability
+      type: object
+      required:
+      - credential_id
+      - provider_model
+      - capability
+      title: DeploymentCreate
+    DeploymentPatch:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+      type: object
+      required:
+      - enabled
+      title: DeploymentPatch
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    Health:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+      type: object
+      required:
+      - status
+      title: Health
+    InvitationAccept:
+      properties:
+        token:
+          type: string
+          maxLength: 512
+          minLength: 1
+          title: Token
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        password:
+          type: string
+          maxLength: 1024
+          minLength: 12
+          title: Password
+      type: object
+      required:
+      - token
+      - name
+      - password
+      title: InvitationAccept
+    InvitationCreate:
+      properties:
+        email:
+          type: string
+          maxLength: 320
+          minLength: 3
+          title: Email
+        org_role:
+          type: string
+          enum:
+          - member
+          - admin
+          - billing
+          title: Org Role
+        team_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Team Id
+        team_role:
+          anyOf:
+          - type: string
+            enum:
+            - team_admin
+            - developer
+            - viewer
+          - type: 'null'
+          title: Team Role
+      type: object
+      required:
+      - email
+      - org_role
+      title: InvitationCreate
+    KeyCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        model_allowlist:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Model Allowlist
+      type: object
+      required:
+      - name
+      title: KeyCreate
+    LoginBody:
+      properties:
+        email:
+          type: string
+          maxLength: 320
+          minLength: 3
+          title: Email
+        password:
+          type: string
+          maxLength: 1024
+          minLength: 1
+          title: Password
+      type: object
+      required:
+      - email
+      - password
+      title: LoginBody
+    MemberPatch:
+      properties:
+        role:
+          type: string
+          enum:
+          - team_admin
+          - developer
+          - viewer
+          title: Role
+      type: object
+      required:
+      - role
+      title: MemberPatch
+    MemberWrite:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+        role:
+          type: string
+          enum:
+          - team_admin
+          - developer
+          - viewer
+          title: Role
+      type: object
+      required:
+      - user_id
+      - role
+      title: MemberWrite
+    MembershipWrite:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+        role:
+          type: string
+          enum:
+          - owner
+          - admin
+          - billing
+          - member
+          title: Role
+      type: object
+      required:
+      - user_id
+      - role
+      title: MembershipWrite
+    NameBody:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+      type: object
+      required:
+      - name
+      title: NameBody
+    PasswordBody:
+      properties:
+        current_password:
+          type: string
+          maxLength: 1024
+          minLength: 1
+          title: Current Password
+        new_password:
+          type: string
+          maxLength: 1024
+          minLength: 12
+          title: New Password
+      type: object
+      required:
+      - current_password
+      - new_password
+      title: PasswordBody
+    PricePut:
+      properties:
+        provider:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Provider
+        provider_model:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Provider Model
+        capability:
+          type: string
+          enum:
+          - text.chat
+          - text.completions
+          - text.embeddings
+          - text.count_tokens
+          - image.generate
+          - image.edit
+          - video.generate
+          - vision.ocr
+          - audio.transcribe
+          - audio.speech
+          title: Capability
+        input_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Input Micro Usd Per Mtok
+        output_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Output Micro Usd Per Mtok
+        cache_read_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Cache Read Micro Usd Per Mtok
+        cache_write_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Cache Write Micro Usd Per Mtok
+      type: object
+      required:
+      - provider
+      - provider_model
+      - capability
+      title: PricePut
+    ProjectCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        slug:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Slug
+        environment:
+          type: string
+          enum:
+          - production
+          - development
+          title: Environment
+      type: object
+      required:
+      - name
+      - slug
+      - environment
+      title: ProjectCreate
+    ProjectPatch:
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Name
+        slug:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+          - type: 'null'
+          title: Slug
+        ip_allowlist:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Ip Allowlist
+        environment:
+          anyOf:
+          - type: string
+            enum:
+            - production
+            - development
+          - type: 'null'
+          title: Environment
+      type: object
+      title: ProjectPatch
+    RateLimitPut:
+      properties:
+        scope_type:
+          type: string
+          enum:
+          - org
+          - team
+          - project
+          - key
+          title: Scope Type
+        scope_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Scope Id
+        rpm:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Rpm
+        tpm:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Tpm
+        max_concurrent:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Max Concurrent
+      type: object
+      required:
+      - scope_type
+      - scope_id
+      title: RateLimitPut
+    RoutePut:
+      properties:
+        capability:
+          type: string
+          enum:
+          - text.chat
+          - text.completions
+          - text.embeddings
+          - text.count_tokens
+          - image.generate
+          - image.edit
+          - video.generate
+          - vision.ocr
+          - audio.transcribe
+          - audio.speech
+          title: Capability
+        strategy:
+          type: string
+          enum:
+          - priority
+          - weighted
+          title: Strategy
+        max_attempts:
+          type: integer
+          maximum: 3.0
+          minimum: 1.0
+          title: Max Attempts
+        per_try_timeout_ms:
+          type: integer
+          maximum: 600000.0
+          minimum: 1.0
+          title: Per Try Timeout Ms
+        total_timeout_ms:
+          type: integer
+          maximum: 600000.0
+          minimum: 1.0
+          title: Total Timeout Ms
+        targets:
+          items:
+            $ref: '#/components/schemas/RouteTargetBody'
+          type: array
+          maxItems: 8
+          minItems: 1
+          title: Targets
+      type: object
+      required:
+      - capability
+      - strategy
+      - max_attempts
+      - per_try_timeout_ms
+      - total_timeout_ms
+      - targets
+      title: RoutePut
+    RouteTargetBody:
+      properties:
+        position:
+          type: integer
+          maximum: 7.0
+          minimum: 0.0
+          title: Position
+        deployment_id:
+          type: string
+          format: uuid
+          title: Deployment Id
+        weight:
+          type: integer
+          maximum: 1000.0
+          minimum: 0.0
+          title: Weight
+      type: object
+      required:
+      - position
+      - deployment_id
+      - weight
+      title: RouteTargetBody
+    TeamCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        slug:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Slug
+      type: object
+      required:
+      - name
+      - slug
+      title: TeamCreate
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

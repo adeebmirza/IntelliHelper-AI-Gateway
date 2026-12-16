@@ -36,7 +36,9 @@ def test_unknown_key_is_ignored_by_the_model_and_rejected_by_the_schema() -> Non
     assert snapshot.revision == 1
 
 
-def test_checked_in_openapi_lists_health_only() -> None:
+def test_checked_in_openapi_matches_the_app() -> None:
+    from ih_control.main import app
+
     document = yaml.safe_load(OPENAPI.read_text(encoding="utf-8"))
-    assert set(document["paths"]) == {"/healthz", "/api/v1/healthz"}
+    assert document == app.openapi()
     assert "/internal/snapshot" not in document["paths"]

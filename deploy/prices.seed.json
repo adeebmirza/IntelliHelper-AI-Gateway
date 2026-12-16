@@ -1,1 +1,29 @@
-[]
+[
+  {
+    "provider": "openai",
+    "provider_model": "gpt-4.1-mini",
+    "capability": "text.chat",
+    "input_micro_usd_per_mtok": 150000,
+    "output_micro_usd_per_mtok": 600000,
+    "cache_read_micro_usd_per_mtok": 0,
+    "cache_write_micro_usd_per_mtok": 0
+  },
+  {
+    "provider": "openai",
+    "provider_model": "text-embedding-3-small",
+    "capability": "text.embeddings",
+    "input_micro_usd_per_mtok": 20000,
+    "output_micro_usd_per_mtok": 0,
+    "cache_read_micro_usd_per_mtok": 0,
+    "cache_write_micro_usd_per_mtok": 0
+  },
+  {
+    "provider": "anthropic",
+    "provider_model": "claude-placeholder",
+    "capability": "text.chat",
+    "input_micro_usd_per_mtok": 300000,
+    "output_micro_usd_per_mtok": 1500000,
+    "cache_read_micro_usd_per_mtok": 30000,
+    "cache_write_micro_usd_per_mtok": 375000
+  }
+]
