@@ -5,6 +5,8 @@ services/control/.venv/
 *.egg-info/
 apps/console/node_modules/
 apps/console/dist/
+apps/console/test-results/
+apps/console/playwright-report/
 deploy/secrets/
 **/*.pem
 __pycache__/

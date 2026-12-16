@@ -58,6 +58,7 @@ services:
       IH_REDIS_TLS_INSECURE: "1"
       IH_BOOTSTRAP_ADMIN_EMAIL: ${IH_BOOTSTRAP_ADMIN_EMAIL:?set IH_BOOTSTRAP_ADMIN_EMAIL}
       IH_INTERNAL_TOKEN: ${IH_INTERNAL_TOKEN:?set IH_INTERNAL_TOKEN}
+      IH_DEV_INSECURE_COOKIES: ${IH_DEV_INSECURE_COOKIES:-0}
     volumes:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
       - ih-bootstrap:/var/lib/ih

@@ -12,6 +12,7 @@ class Settings:
         "bootstrap_password_path",
         "bootstrap_team_name",
         "compiler_enabled",
+        "console_dist",
         "database_url",
         "dev_insecure_cookies",
         "internal_token",
@@ -43,6 +44,7 @@ class Settings:
         prices_seed: str | Path | None = None,
         snapshot_path: str | Path | None = None,
         snapshot_schema: str | Path | None = None,
+        console_dist: str | Path | None = None,
         compiler_enabled: bool = True,
         quiet_period_s: float = 0.2,
     ) -> None:
@@ -63,6 +65,7 @@ class Settings:
         self.snapshot_schema = (
             Path(snapshot_schema) if snapshot_schema else default_snapshot_schema()
         )
+        self.console_dist = Path(console_dist) if console_dist else None
         self.compiler_enabled = compiler_enabled
         self.quiet_period_s = quiet_period_s
 
@@ -121,5 +124,6 @@ def settings_from_env() -> Settings:
         dev_insecure_cookies=_env_flag("IH_DEV_INSECURE_COOKIES"),
         internal_token=os.environ.get("IH_INTERNAL_TOKEN"),
         snapshot_path=os.environ.get("IH_SNAPSHOT_PATH"),
+        console_dist=os.environ.get("IH_CONSOLE_DIST"),
         compiler_enabled=os.environ.get("IH_COMPILER", "1") != "0",
     )

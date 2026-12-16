@@ -72,6 +72,53 @@ jobs:
           cache-dependency-path: apps/console/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      - run: npx vitest run
+
+  e2e:
+    runs-on: ubuntu-latest
+    env:
+      IH_POSTGRES_PASSWORD: ih-postgres-password
+      IH_REDIS_PASSWORD: ih-redis-password
+      IH_BOOTSTRAP_ADMIN_EMAIL: owner@example.com
+      IH_INTERNAL_TOKEN: 0123456789abcdef0123456789abcdef
+      IH_DEV_INSECURE_COOKIES: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/console/package-lock.json
+      - working-directory: apps/console
+        run: npm ci
+      - working-directory: apps/console
+        run: npx playwright install --with-deps chromium
+      - name: Start the control plane
+        run: |
+          mkdir -p deploy/secrets
+          openssl rand -base64 32 > deploy/secrets/ih_master_key
+          chmod 600 deploy/secrets/ih_master_key
+          docker compose -f deploy/compose.yaml up -d --build postgres redis ih-control
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -f deploy/compose.yaml logs ih-control
+          exit 1
+      - name: Read the bootstrap password
+        run: |
+          docker compose -f deploy/compose.yaml exec -T ih-control \
+            cat /var/lib/ih/bootstrap-password | tr -d '\n' > "$RUNNER_TEMP/bootstrap-password"
+      - name: Run the console smoke flow
+        working-directory: apps/console
+        env:
+          IH_E2E_BASE_URL: http://127.0.0.1:8000
+          IH_E2E_EMAIL: owner@example.com
+        run: IH_E2E_PASSWORD="$(cat "$RUNNER_TEMP/bootstrap-password")" npx playwright test
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml logs ih-control
 
   schema-drift:
     runs-on: ubuntu-latest

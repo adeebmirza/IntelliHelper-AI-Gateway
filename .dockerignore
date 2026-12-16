@@ -3,4 +3,5 @@ target
 deploy/secrets
 **/*.pem
 apps/console/node_modules
+apps/console/dist
 services/control/.venv

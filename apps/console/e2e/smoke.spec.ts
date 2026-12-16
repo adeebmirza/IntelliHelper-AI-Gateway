@@ -1,0 +1,55 @@
+import { expect, test } from "@playwright/test";
+
+const email = process.env.IH_E2E_EMAIL ?? "owner@example.com";
+const password = process.env.IH_E2E_PASSWORD ?? "";
+const replacement = "smoke-password-1234";
+
+test("operate a tenant: login, team, project, key shown once, usage empty", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(page.getByRole("heading", { name: "Change your password" })).toBeVisible();
+  await page.getByLabel("Current password").fill(password);
+  await page.getByLabel("New password").fill(replacement);
+  await page.getByRole("button", { name: "Save password" }).click();
+
+  await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
+  await page.getByLabel("Name").fill("Smoke team");
+  await page.getByLabel("Slug").fill("smoke-team");
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByRole("cell", { name: "Smoke team" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Projects" }).click();
+  await page.getByLabel("Team").selectOption({ label: "Smoke team" });
+  await page.getByLabel("Name").fill("Smoke project");
+  await page.getByLabel("Slug").fill("smoke-project");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("cell", { name: "Smoke project" })).toBeVisible();
+
+  await page.getByRole("link", { name: "API keys" }).click();
+  await page.getByLabel("Project").selectOption({ label: "Smoke team / Smoke project" });
+  await page.getByLabel("Name").fill("smoke-key");
+  await page.getByRole("button", { name: "Issue key" }).click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const token = (await dialog.locator("code").innerText()).trim();
+  expect(token).toMatch(/^ihk_test_/);
+
+  await page.getByRole("button", { name: "I have copied it" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(token);
+
+  await page.reload();
+  await expect(page.locator("body")).not.toContainText(token);
+  const stored = await page.evaluate(() =>
+    JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }),
+  );
+  expect(stored).not.toContain(token);
+
+  await page.getByRole("link", { name: "Usage" }).click();
+  await expect(page.getByText("No traffic in this range.")).toBeVisible();
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+});

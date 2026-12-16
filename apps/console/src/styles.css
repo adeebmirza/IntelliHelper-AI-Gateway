@@ -1,0 +1,161 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+  padding: 0 1rem 3rem;
+}
+
+h1 {
+  font-size: 1.25rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+}
+
+.app-header {
+  border-bottom: 1px solid currentColor;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem 0;
+}
+
+.app-nav {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.app-nav a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.session {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-left: auto;
+}
+
+.org-switcher {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.centered {
+  margin: 4rem auto;
+  max-width: 24rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+  max-width: 28rem;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+}
+
+button {
+  cursor: pointer;
+  margin-right: 0.5rem;
+}
+
+table {
+  border-collapse: collapse;
+  margin: 1rem 0;
+  width: 100%;
+}
+
+caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.25rem;
+}
+
+th,
+td {
+  border-bottom: 1px solid rgba(128, 128, 128, 0.5);
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+}
+
+.state {
+  margin: 1rem 0;
+}
+
+.state.error {
+  border-left: 3px solid currentColor;
+  padding-left: 0.75rem;
+}
+
+.skeleton {
+  background: rgba(128, 128, 128, 0.25);
+  height: 1rem;
+  margin-bottom: 0.5rem;
+  border-radius: 0.25rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid currentColor;
+  padding: 1.5rem;
+  max-width: 32rem;
+}
+
+.token {
+  display: block;
+  word-break: break-all;
+  padding: 0.5rem;
+  border: 1px solid currentColor;
+  margin-bottom: 1rem;
+}
+
+.target {
+  border-left: 2px solid rgba(128, 128, 128, 0.5);
+  padding-left: 0.75rem;
+  margin-bottom: 0.75rem;
+}

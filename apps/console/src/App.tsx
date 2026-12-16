@@ -1,8 +1,76 @@
+import type { ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+
+import { Layout } from "./components/Layout";
+import { ErrorBanner, Loading } from "./components/States";
+import { ChangePasswordPage } from "./pages/ChangePasswordPage";
+import { KeysPage } from "./pages/KeysPage";
+import { LimitsPage } from "./pages/LimitsPage";
+import { LoginPage } from "./pages/LoginPage";
+import { ProjectsPage } from "./pages/ProjectsPage";
+import { ProvidersPage } from "./pages/ProvidersPage";
+import { RoutesPage } from "./pages/RoutesPage";
+import { TeamsPage } from "./pages/TeamsPage";
+import { UsagePage } from "./pages/UsagePage";
+import { SessionProvider, useSession } from "./session";
+
+function RequireSession({ children }: { children: ReactNode }) {
+  const { status, me, error, refresh } = useSession();
+  const location = useLocation();
+
+  if (status === "loading") {
+    return <Loading />;
+  }
+  if (status === "error") {
+    return (
+      <ErrorBanner
+        message={error ?? "The console could not load."}
+        onRetry={() => void refresh()}
+      />
+    );
+  }
+  if (status === "anonymous" || !me) {
+    return <Navigate to="/login" replace />;
+  }
+  if (me.must_change_password && location.pathname !== "/password") {
+    return <Navigate to="/password" replace />;
+  }
+  return <>{children}</>;
+}
+
 export function App() {
   return (
-    <main>
-      <h1>IntelliHelper Gateway</h1>
-      <p>Console placeholder. No pages in this phase.</p>
-    </main>
+    <SessionProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/password"
+            element={
+              <RequireSession>
+                <ChangePasswordPage />
+              </RequireSession>
+            }
+          />
+          <Route
+            element={
+              <RequireSession>
+                <Layout />
+              </RequireSession>
+            }
+          >
+            <Route index element={<Navigate to="/teams" replace />} />
+            <Route path="teams" element={<TeamsPage />} />
+            <Route path="projects" element={<ProjectsPage />} />
+            <Route path="keys" element={<KeysPage />} />
+            <Route path="providers" element={<ProvidersPage />} />
+            <Route path="routes" element={<RoutesPage />} />
+            <Route path="limits" element={<LimitsPage />} />
+            <Route path="usage" element={<UsagePage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/teams" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </SessionProvider>
   );
 }
