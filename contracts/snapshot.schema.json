@@ -1,0 +1,258 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_major",
+    "schema_minor",
+    "revision",
+    "compiled_at",
+    "organizations",
+    "teams",
+    "projects",
+    "keys",
+    "credentials",
+    "deployments",
+    "routes",
+    "limits",
+    "prices"
+  ],
+  "properties": {
+    "schema_major": { "type": "integer", "enum": [1] },
+    "schema_minor": { "type": "integer", "minimum": 0 },
+    "revision": { "type": "integer", "minimum": 0 },
+    "compiled_at": { "type": "string", "format": "date-time" },
+    "organizations": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Organization" }
+    },
+    "teams": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Team" }
+    },
+    "projects": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Project" }
+    },
+    "keys": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/VirtualKey" }
+    },
+    "credentials": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Credential" }
+    },
+    "deployments": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Deployment" }
+    },
+    "routes": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Route" }
+    },
+    "limits": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Limit" }
+    },
+    "prices": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/Price" }
+    }
+  },
+  "definitions": {
+    "Organization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "request_body_retention"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "request_body_retention": { "type": "string", "enum": ["off", "redacted"] }
+      }
+    },
+    "Team": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "org_id"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "org_id": { "type": "string", "format": "uuid" }
+      }
+    },
+    "Project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "org_id", "team_id", "environment", "ip_allowlist"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "org_id": { "type": "string", "format": "uuid" },
+        "team_id": { "type": "string", "format": "uuid" },
+        "environment": { "type": "string", "enum": ["production", "development"] },
+        "ip_allowlist": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "VirtualKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id_b64",
+        "org_id",
+        "team_id",
+        "project_id",
+        "prefix",
+        "secret_hash_b64",
+        "model_allowlist",
+        "expires_at"
+      ],
+      "properties": {
+        "key_id_b64": { "type": "string", "pattern": "^[A-Za-z0-9+/]{22}==$" },
+        "org_id": { "type": "string", "format": "uuid" },
+        "team_id": { "type": "string", "format": "uuid" },
+        "project_id": { "type": "string", "format": "uuid" },
+        "prefix": { "type": "string", "enum": ["ihk_live_", "ihk_test_"] },
+        "secret_hash_b64": { "type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$" },
+        "model_allowlist": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "Credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "org_id",
+        "provider",
+        "base_url",
+        "server_name",
+        "pinned_addr",
+        "secret",
+        "anthropic_version_default"
+      ],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "org_id": { "type": "string", "format": "uuid" },
+        "provider": {
+          "type": "string",
+          "enum": ["openai", "anthropic", "openai_compatible", "anthropic_compatible"]
+        },
+        "base_url": { "type": "string" },
+        "server_name": { "type": "string" },
+        "pinned_addr": { "type": "string" },
+        "secret": { "type": "string" },
+        "anthropic_version_default": { "type": ["string", "null"] }
+      }
+    },
+    "Deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "org_id", "credential_id", "provider_model", "capability", "family"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "org_id": { "type": "string", "format": "uuid" },
+        "credential_id": { "type": "string", "format": "uuid" },
+        "provider_model": { "type": "string" },
+        "capability": { "$ref": "#/definitions/Capability" },
+        "family": { "type": "string", "enum": ["openai", "anthropic"] }
+      }
+    },
+    "RouteTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position", "deployment_id", "weight"],
+      "properties": {
+        "position": { "type": "integer", "minimum": 0, "maximum": 7 },
+        "deployment_id": { "type": "string", "format": "uuid" },
+        "weight": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "Route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "public_model",
+        "capability",
+        "strategy",
+        "max_attempts",
+        "per_try_timeout_ms",
+        "total_timeout_ms",
+        "targets"
+      ],
+      "properties": {
+        "project_id": { "type": "string", "format": "uuid" },
+        "public_model": { "type": "string" },
+        "capability": { "$ref": "#/definitions/Capability" },
+        "strategy": { "type": "string", "enum": ["priority", "weighted"] },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "per_try_timeout_ms": { "type": "integer", "minimum": 1 },
+        "total_timeout_ms": { "type": "integer", "minimum": 1 },
+        "targets": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/RouteTarget" }
+        }
+      }
+    },
+    "Limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope_type",
+        "scope_id",
+        "rpm",
+        "tpm",
+        "max_concurrent",
+        "budget_day_micro_usd",
+        "budget_month_micro_usd"
+      ],
+      "properties": {
+        "scope_type": { "type": "string", "enum": ["org", "team", "project", "key"] },
+        "scope_id": { "type": "string" },
+        "rpm": { "type": ["integer", "null"], "minimum": 0 },
+        "tpm": { "type": ["integer", "null"], "minimum": 0 },
+        "max_concurrent": { "type": ["integer", "null"], "minimum": 1 },
+        "budget_day_micro_usd": { "type": ["integer", "null"], "minimum": 0 },
+        "budget_month_micro_usd": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "Price": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "provider_model",
+        "capability",
+        "input_micro_usd_per_mtok",
+        "output_micro_usd_per_mtok",
+        "cache_read_micro_usd_per_mtok",
+        "cache_write_micro_usd_per_mtok"
+      ],
+      "properties": {
+        "provider": { "type": "string" },
+        "provider_model": { "type": "string" },
+        "capability": { "$ref": "#/definitions/Capability" },
+        "input_micro_usd_per_mtok": { "type": ["integer", "null"], "minimum": 0 },
+        "output_micro_usd_per_mtok": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_read_micro_usd_per_mtok": { "type": ["integer", "null"], "minimum": 0 },
+        "cache_write_micro_usd_per_mtok": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "Capability": {
+      "type": "string",
+      "enum": [
+        "text.chat",
+        "text.completions",
+        "text.embeddings",
+        "text.count_tokens",
+        "image.generate",
+        "image.edit",
+        "video.generate",
+        "vision.ocr",
+        "audio.transcribe",
+        "audio.speech"
+      ]
+    }
+  }
+}

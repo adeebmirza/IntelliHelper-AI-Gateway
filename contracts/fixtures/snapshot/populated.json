@@ -1,0 +1,110 @@
+{
+  "schema_major": 1,
+  "schema_minor": 0,
+  "revision": 2,
+  "compiled_at": "2026-12-16T00:00:00Z",
+  "organizations": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "request_body_retention": "off"
+    }
+  ],
+  "teams": [
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "org_id": "00000000-0000-0000-0000-000000000001"
+    }
+  ],
+  "projects": [
+    {
+      "id": "00000000-0000-0000-0000-000000000003",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "team_id": "00000000-0000-0000-0000-000000000002",
+      "environment": "production",
+      "ip_allowlist": []
+    }
+  ],
+  "keys": [
+    {
+      "key_id_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "team_id": "00000000-0000-0000-0000-000000000002",
+      "project_id": "00000000-0000-0000-0000-000000000003",
+      "prefix": "ihk_live_",
+      "secret_hash_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "model_allowlist": null,
+      "expires_at": null
+    }
+  ],
+  "credentials": [
+    {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "provider": "openai",
+      "base_url": "https://example.com/v1",
+      "server_name": "example.com",
+      "pinned_addr": "203.0.113.10:443",
+      "secret": "fixture-provider-secret",
+      "anthropic_version_default": null
+    }
+  ],
+  "deployments": [
+    {
+      "id": "00000000-0000-0000-0000-000000000005",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "credential_id": "00000000-0000-0000-0000-000000000004",
+      "provider_model": "gpt-4.1",
+      "capability": "text.chat",
+      "family": "openai"
+    }
+  ],
+  "routes": [
+    {
+      "project_id": "00000000-0000-0000-0000-000000000003",
+      "public_model": "chat",
+      "capability": "text.chat",
+      "strategy": "priority",
+      "max_attempts": 1,
+      "per_try_timeout_ms": 30000,
+      "total_timeout_ms": 60000,
+      "targets": [
+        {
+          "position": 0,
+          "deployment_id": "00000000-0000-0000-0000-000000000005",
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "limits": [
+    {
+      "scope_type": "org",
+      "scope_id": "00000000-0000-0000-0000-000000000001",
+      "rpm": 60,
+      "tpm": null,
+      "max_concurrent": 1,
+      "budget_day_micro_usd": null,
+      "budget_month_micro_usd": null
+    },
+    {
+      "scope_type": "key",
+      "scope_id": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "rpm": null,
+      "tpm": null,
+      "max_concurrent": null,
+      "budget_day_micro_usd": null,
+      "budget_month_micro_usd": null
+    }
+  ],
+  "prices": [
+    {
+      "provider": "openai",
+      "provider_model": "gpt-4.1",
+      "capability": "text.chat",
+      "input_micro_usd_per_mtok": 1,
+      "output_micro_usd_per_mtok": 2,
+      "cache_read_micro_usd_per_mtok": null,
+      "cache_write_micro_usd_per_mtok": null
+    }
+  ]
+}

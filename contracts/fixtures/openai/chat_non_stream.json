@@ -1,0 +1,1 @@
+{"id":"chatcmpl-fixture","object":"chat.completion","created":1734307200,"model":"fixture-model","choices":[{"index":0,"message":{"role":"assistant","content":"fixture reply"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}

@@ -1,0 +1,9 @@
+[package]
+name = "ih-providers-openai"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ih-core = { path = "../ih-core" }

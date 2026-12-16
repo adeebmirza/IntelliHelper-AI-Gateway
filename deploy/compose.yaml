@@ -1,0 +1,97 @@
+# Postgres, Redis (AUTH + TLS), ih-control, and ih-gateway.
+# The gateway binds 127.0.0.1:8081 inside the container for /readyz and /metrics.
+# That admin port is loopback-only and is not published. Port 8001 is not published.
+#
+# Create the master key before up. It is mode 0600 and is not committed:
+#   mkdir -p deploy/secrets
+#   openssl rand -base64 32 > deploy/secrets/ih_master_key
+#   chmod 600 deploy/secrets/ih_master_key
+# The process refuses the file unless its mode is exactly 0600.
+# A bind mount that does not preserve that mode will fail the healthcheck.
+#
+# Passwords are required and are not stored in this file:
+#   IH_POSTGRES_PASSWORD=... IH_REDIS_PASSWORD=... docker compose -f deploy/compose.yaml up
+
+name: ih
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ih
+      POSTGRES_PASSWORD: ${IH_POSTGRES_PASSWORD:?set IH_POSTGRES_PASSWORD}
+      POSTGRES_DB: ih
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ih -d ih"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    build:
+      context: ..
+      dockerfile: deploy/redis/Dockerfile
+    environment:
+      REDIS_PASSWORD: ${IH_REDIS_PASSWORD:?set IH_REDIS_PASSWORD}
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "redis-cli --tls --insecure -p 6379 -a \"$$REDIS_PASSWORD\" ping | grep -q PONG",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ih-control:
+    build:
+      context: ..
+      dockerfile: services/control/Dockerfile
+    environment:
+      IH_MASTER_KEY_FILE: /run/secrets/ih_master_key
+    volumes:
+      - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ih-gateway:
+    build:
+      context: ..
+      dockerfile: deploy/gateway.Dockerfile
+    environment:
+      IH_MASTER_KEY_FILE: /run/secrets/ih_master_key
+    volumes:
+      - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s

@@ -1,0 +1,256 @@
+//! Prometheus text on the admin port. Labels never carry a URL.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+const BUCKETS: [f64; 12] = [
+    0.0005, 0.001, 0.002, 0.005, 0.01, 0.014, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0,
+];
+
+const ROUTES: [&str; 3] = [
+    "/v1/chat/completions",
+    "/v1/messages",
+    "/v1/messages/count_tokens",
+];
+
+struct Hist {
+    buckets: [AtomicU64; 12],
+    inf: AtomicU64,
+    sum_ns: AtomicU64,
+    count: AtomicU64,
+}
+
+impl Hist {
+    fn new() -> Self {
+        Self {
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+            inf: AtomicU64::new(0),
+            sum_ns: AtomicU64::new(0),
+            count: AtomicU64::new(0),
+        }
+    }
+
+    fn observe(&self, duration: Duration) {
+        let seconds = duration.as_secs_f64();
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.sum_ns
+            .fetch_add((seconds * 1_000_000_000.0) as u64, Ordering::Relaxed);
+        for (index, edge) in BUCKETS.iter().enumerate() {
+            if seconds <= *edge {
+                self.buckets[index].fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        }
+        self.inf.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn samples(&self) -> u64 {
+        self.count.load(Ordering::Relaxed)
+    }
+
+    fn render(&self, name: &str, labels: &str, out: &mut String) {
+        let mut cumulative = 0u64;
+        for (index, edge) in BUCKETS.iter().enumerate() {
+            cumulative += self.buckets[index].load(Ordering::Relaxed);
+            out.push_str(&format!(
+                "{name}_bucket{{{labels},le=\"{edge}\"}} {cumulative}\n"
+            ));
+        }
+        cumulative += self.inf.load(Ordering::Relaxed);
+        out.push_str(&format!(
+            "{name}_bucket{{{labels},le=\"+Inf\"}} {cumulative}\n"
+        ));
+        let sum = self.sum_ns.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+        let count = self.count.load(Ordering::Relaxed);
+        out.push_str(&format!("{name}_sum{{{labels}}} {sum:.9}\n"));
+        out.push_str(&format!("{name}_count{{{labels}}} {count}\n"));
+    }
+}
+
+struct RouteHist {
+    slots: [Hist; 3],
+}
+
+impl RouteHist {
+    fn new() -> Self {
+        Self {
+            slots: std::array::from_fn(|_| Hist::new()),
+        }
+    }
+
+    fn slot(&self, route: &str) -> &Hist {
+        let index = ROUTES.iter().position(|item| *item == route).unwrap_or(0);
+        &self.slots[index]
+    }
+
+    fn observe(&self, route: &str, duration: Duration) {
+        self.slot(route).observe(duration);
+    }
+}
+
+pub struct Metrics {
+    overhead: RouteHist,
+    ttfb: RouteHist,
+    duration: Mutex<Vec<(&'static str, u16, Hist)>>,
+    inflight: AtomicUsize,
+    pool_idle: AtomicUsize,
+    deployment_id: Option<String>,
+    snapshot_revision: AtomicU64,
+    snapshot_age_ms: AtomicU64,
+}
+
+impl Metrics {
+    pub fn new(deployment_id: Option<String>) -> Self {
+        Self {
+            overhead: RouteHist::new(),
+            ttfb: RouteHist::new(),
+            duration: Mutex::new(Vec::new()),
+            inflight: AtomicUsize::new(0),
+            pool_idle: AtomicUsize::new(0),
+            deployment_id,
+            snapshot_revision: AtomicU64::new(0),
+            snapshot_age_ms: AtomicU64::new(0),
+        }
+    }
+
+    pub fn observe_overhead(&self, route: &str, duration: Duration) {
+        self.overhead.observe(route, duration);
+    }
+
+    pub fn observe_ttfb(&self, route: &str, duration: Duration) {
+        self.ttfb.observe(route, duration);
+    }
+
+    pub fn observe_duration(&self, route: &'static str, status: u16, duration: Duration) {
+        let mut rows = self.duration.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((_, _, hist)) = rows
+            .iter()
+            .find(|(label, code, _)| *label == route && *code == status)
+        {
+            hist.observe(duration);
+            return;
+        }
+        let hist = Hist::new();
+        hist.observe(duration);
+        rows.push((route, status, hist));
+    }
+
+    pub fn set_inflight(&self, value: usize) {
+        self.inflight.store(value, Ordering::Relaxed);
+    }
+
+    pub fn set_pool_idle(&self, value: usize) {
+        self.pool_idle.store(value, Ordering::Relaxed);
+    }
+
+    pub fn set_snapshot(&self, revision: u64, age: Duration) {
+        self.snapshot_revision.store(revision, Ordering::Relaxed);
+        self.snapshot_age_ms
+            .store(age.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        render_routes(
+            &mut out,
+            "ih_overhead_header_to_upstream_seconds",
+            &self.overhead,
+            |route| format!("route=\"{route}\""),
+        );
+        let upstream = self.deployment_id.as_deref().unwrap_or("none");
+        render_routes(&mut out, "ih_ttfb_seconds", &self.ttfb, |route| {
+            format!("route=\"{route}\",upstream=\"{upstream}\"")
+        });
+        let rows = self.duration.lock().unwrap_or_else(|err| err.into_inner());
+        if !rows.is_empty() {
+            out.push_str("# TYPE ih_request_duration_seconds histogram\n");
+        }
+        for (route, status, hist) in rows.iter() {
+            hist.render(
+                "ih_request_duration_seconds",
+                &format!("route=\"{route}\",status=\"{status}\""),
+                &mut out,
+            );
+        }
+        drop(rows);
+        out.push_str("# TYPE ih_inflight_requests gauge\n");
+        out.push_str(&format!(
+            "ih_inflight_requests {}\n",
+            self.inflight.load(Ordering::Relaxed)
+        ));
+        if let Some(id) = &self.deployment_id {
+            out.push_str("# TYPE ih_upstream_pool_idle gauge\n");
+            out.push_str(&format!(
+                "ih_upstream_pool_idle{{deployment_id=\"{id}\"}} {}\n",
+                self.pool_idle.load(Ordering::Relaxed)
+            ));
+        }
+        out.push_str("# TYPE ih_snapshot_revision gauge\n");
+        out.push_str(&format!(
+            "ih_snapshot_revision {}\n",
+            self.snapshot_revision.load(Ordering::Relaxed)
+        ));
+        out.push_str("# TYPE ih_snapshot_age_seconds gauge\n");
+        let age = self.snapshot_age_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+        out.push_str(&format!("ih_snapshot_age_seconds {age:.3}\n"));
+        out
+    }
+}
+
+fn render_routes(out: &mut String, name: &str, hist: &RouteHist, labels: impl Fn(&str) -> String) {
+    let mut typed = false;
+    for (route, slot) in ROUTES.iter().zip(hist.slots.iter()) {
+        if slot.samples() == 0 {
+            continue;
+        }
+        if !typed {
+            out.push_str(&format!("# TYPE {name} histogram\n"));
+            typed = true;
+        }
+        slot.render(name, &labels(route), out);
+    }
+}
+
+/// Smallest histogram `le` that covers at least 99% of samples.
+/// `None` when there are no samples. `+Inf` is `f64::INFINITY`.
+pub fn p99_upper_bound(rendered: &str, metric: &str) -> Option<f64> {
+    let mut count = 0u64;
+    let mut buckets = Vec::new();
+    for line in rendered.lines() {
+        if let Some(rest) = line.strip_prefix(&format!("{metric}_count{{")) {
+            count = rest
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("0")
+                .parse()
+                .unwrap_or(0);
+        } else if line.starts_with(&format!("{metric}_bucket{{")) {
+            let le = line
+                .split("le=\"")
+                .nth(1)
+                .and_then(|text| text.split('"').next())
+                .unwrap_or("");
+            let value = if le == "+Inf" {
+                f64::INFINITY
+            } else {
+                le.parse().unwrap_or(f64::INFINITY)
+            };
+            let cumulative = line
+                .split_whitespace()
+                .next_back()
+                .unwrap_or("0")
+                .parse()
+                .unwrap_or(0);
+            buckets.push((value, cumulative));
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let need = ((count as f64) * 0.99).ceil() as u64;
+    buckets
+        .into_iter()
+        .find(|(_, cumulative)| *cumulative >= need)
+        .map(|(le, _)| le)
+}

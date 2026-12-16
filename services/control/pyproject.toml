@@ -1,0 +1,43 @@
+[project]
+name = "ih-control"
+version = "0.0.0"
+description = "IntelliHelper gateway control plane"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2",
+    "uvicorn>=0.32",
+]
+
+[project.optional-dependencies]
+dev = [
+    "anyio>=4",
+    "datamodel-code-generator[black,isort]==0.112.0",
+    "httpx>=0.27",
+    "jsonschema>=4",
+    "pytest>=8",
+    "pyyaml>=6",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ih_control*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["ih_control", "tests"]
+extend-exclude = ["ih_control/snapshot/models.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ih_control"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

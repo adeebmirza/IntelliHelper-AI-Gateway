@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: ih-control
+  version: 0.0.0
+  description: Phase 0 public routes. /internal/snapshot is not registered on this port.
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      responses:
+        "200":
+          description: Process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /api/v1/healthz:
+    get:
+      operationId: apiHealthz
+      responses:
+        "200":
+          description: Process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok

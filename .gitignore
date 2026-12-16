@@ -1,0 +1,15 @@
+/target/
+crates/ih-core/src/snapshot_gen.rs
+services/control/ih_control/snapshot/models.py
+services/control/.venv/
+*.egg-info/
+apps/console/node_modules/
+apps/console/dist/
+deploy/secrets/
+**/*.pem
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.py[cod]
+.DS_Store

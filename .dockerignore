@@ -1,0 +1,7 @@
+.git
+target
+services/control/.venv
+apps/console/node_modules
+apps/console/dist
+deploy/secrets
+**/*.pem
