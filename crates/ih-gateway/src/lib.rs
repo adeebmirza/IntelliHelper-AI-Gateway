@@ -9,7 +9,7 @@ mod router;
 mod routes;
 mod server;
 
-pub use config::{validate_binds, BootError, Config};
+pub use config::{prepare, try_publish_bytes, validate_binds, BootError, Config, State};
 pub use metrics::p99_upper_bound;
 
 use std::sync::Arc;
@@ -20,7 +20,17 @@ pub async fn serve_with(
     admin: tokio::net::TcpListener,
     config: Config,
 ) -> io::Result<()> {
-    server::serve(public, admin, Arc::new(config.into_state())).await
+    let state = prepare(config).map_err(|err| io::Error::other(err.to_string()))?;
+    serve_state(public, admin, state).await
+}
+
+/// Serve an already prepared process. A later `try_publish_bytes` swaps the snapshot.
+pub async fn serve_state(
+    public: tokio::net::TcpListener,
+    admin: tokio::net::TcpListener,
+    state: Arc<State>,
+) -> io::Result<()> {
+    server::serve(public, admin, state).await
 }
 
 use base64::Engine;

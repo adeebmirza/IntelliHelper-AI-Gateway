@@ -5,22 +5,22 @@
 use crate::pool::Pool;
 use crate::MasterKey;
 use ih_core::{
-    Capability, Credential, CredentialProvider, Deployment, DeploymentFamily, KeyIndex,
-    Organization, OrganizationRequestBodyRetention, Project, ProjectEnvironment, Route,
-    RouteStrategy, RouteTarget, SecretString, Snapshot, SnapshotSchemaMajor, Team, CONNECT_TIMEOUT,
-    INTER_CHUNK_IDLE, POOL_IDLE_PER_DEPLOYMENT, POOL_IDLE_TIMEOUT, TOTAL_DEADLINE, TTFB_TIMEOUT,
+    compile_routes, Breaker, Capability, CompiledRoute, Credential, CredentialProvider, Deployment,
+    DeploymentFamily, KeyIndex, Organization, OrganizationRequestBodyRetention, Project,
+    ProjectEnvironment, Route, RouteStrategy, RouteTarget, SecretString, Snapshot,
+    SnapshotSchemaMajor, Team, CONNECT_TIMEOUT, INTER_CHUNK_IDLE, POOL_IDLE_PER_DEPLOYMENT,
+    POOL_IDLE_TIMEOUT, TOTAL_DEADLINE, TTFB_TIMEOUT,
 };
-use ih_providers_anthropic::AnthropicAdapter;
-use ih_providers_openai::OpenAiAdapter;
 use rustls::ClientConfig;
 use rustls::RootCertStore;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::num::NonZeroU64;
 use std::path::Path;
-use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -57,20 +57,30 @@ pub struct UpstreamTarget {
     pub api_key: SecretString,
     pub deployment_id: String,
     pub connect_timeout: Duration,
-    pub ttfb_timeout: Duration,
     pub idle_timeout: Duration,
-    pub total_timeout: Duration,
     pub tls_config: Option<Arc<ClientConfig>>,
 }
 
-pub struct State {
-    pub snapshot: Option<Arc<Snapshot>>,
-    pub upstream: Option<Arc<UpstreamTarget>>,
-    pub pool: Option<Arc<Pool>>,
-    pub gateway_key: Option<KeyHash>,
+pub struct Lane {
+    pub id: Uuid,
+    pub provider_model: String,
+    pub upstream: UpstreamTarget,
+    pub pool: Arc<Pool>,
+    pub breaker: Mutex<Breaker>,
+    pub inflight: Arc<AtomicU32>,
+    pub version_default: Option<String>,
+}
+
+pub struct Published {
+    pub snapshot: Arc<Snapshot>,
     pub keys: KeyIndex,
-    pub openai: Option<OpenAiAdapter>,
-    pub anthropic: Option<AnthropicAdapter>,
+    pub routes: Vec<CompiledRoute>,
+    pub lanes: HashMap<Uuid, Arc<Lane>>,
+}
+
+pub struct State {
+    published: RwLock<Option<Arc<Published>>>,
+    pub gateway_key: Option<KeyHash>,
     pub metrics: Arc<crate::metrics::Metrics>,
     pub inflight: Arc<AtomicUsize>,
     #[allow(dead_code)]
@@ -82,7 +92,6 @@ pub struct Config {
     pub admin_bind: SocketAddr,
     pub gateway_key: Option<KeyHash>,
     pub snapshot: Option<Snapshot>,
-    pub upstream: Option<UpstreamTarget>,
     master: MasterKey,
 }
 
@@ -100,6 +109,7 @@ pub enum BootError {
     SnapshotIo,
     Snapshot,
     SnapshotKeys(&'static str),
+    SnapshotRoutes(&'static str),
 }
 
 impl fmt::Display for BootError {
@@ -119,6 +129,7 @@ impl fmt::Display for BootError {
             Self::SnapshotIo => f.write_str("IH_SNAPSHOT_PATH could not be read"),
             Self::Snapshot => f.write_str("IH_SNAPSHOT_PATH is not a snapshot"),
             Self::SnapshotKeys(msg) => write!(f, "IH_SNAPSHOT_PATH keys are invalid: {msg}"),
+            Self::SnapshotRoutes(msg) => write!(f, "IH_SNAPSHOT_PATH routes are invalid: {msg}"),
         }
     }
 }
@@ -235,30 +246,63 @@ pub fn synthetic_upstream(
     let project = Uuid::from_u128(3);
     let credential_id = Uuid::from_u128(4);
     let deployment_id = Uuid::from_u128(5);
+    let anthropic_credential = Uuid::from_u128(6);
+    let anthropic_chat = Uuid::from_u128(7);
+    let anthropic_count = Uuid::from_u128(8);
     let compiled_at = chrono::DateTime::parse_from_rfc3339("2026-12-16T00:00:00Z")
         .expect("fixed timestamp")
         .with_timezone(&chrono::Utc);
     let snapshot = Snapshot {
         compiled_at,
-        credentials: vec![Credential {
-            // Shipped on the credential. The Anthropic adapter reads the field.
-            anthropic_version_default: Some("2023-06-01".to_string()),
-            base_url: base_url.to_string(),
-            id: credential_id,
-            org_id: org,
-            pinned_addr: pinned.to_string(),
-            provider: CredentialProvider::OpenaiCompatible,
-            secret: SecretString::new(api_key.to_string()),
-            server_name: origin.host.clone(),
-        }],
-        deployments: vec![Deployment {
-            capability: Capability::TextChat,
-            credential_id,
-            family: DeploymentFamily::Openai,
-            id: deployment_id,
-            org_id: org,
-            provider_model: "upstream".to_string(),
-        }],
+        credentials: vec![
+            Credential {
+                // Shipped on the credential. The Anthropic adapter reads the field.
+                anthropic_version_default: Some("2023-06-01".to_string()),
+                base_url: base_url.to_string(),
+                id: credential_id,
+                org_id: org,
+                pinned_addr: pinned.to_string(),
+                provider: CredentialProvider::OpenaiCompatible,
+                secret: SecretString::new(api_key.to_string()),
+                server_name: origin.host.clone(),
+            },
+            Credential {
+                anthropic_version_default: Some("2023-06-01".to_string()),
+                base_url: base_url.to_string(),
+                id: anthropic_credential,
+                org_id: org,
+                pinned_addr: pinned.to_string(),
+                provider: CredentialProvider::AnthropicCompatible,
+                secret: SecretString::new(api_key.to_string()),
+                server_name: origin.host.clone(),
+            },
+        ],
+        deployments: vec![
+            Deployment {
+                capability: Capability::TextChat,
+                credential_id,
+                family: DeploymentFamily::Openai,
+                id: deployment_id,
+                org_id: org,
+                provider_model: "fixture-model".to_string(),
+            },
+            Deployment {
+                capability: Capability::TextChat,
+                credential_id: anthropic_credential,
+                family: DeploymentFamily::Anthropic,
+                id: anthropic_chat,
+                org_id: org,
+                provider_model: "fixture-model".to_string(),
+            },
+            Deployment {
+                capability: ih_core::COUNT_TOKENS,
+                credential_id: anthropic_credential,
+                family: DeploymentFamily::Anthropic,
+                id: anthropic_count,
+                org_id: org,
+                provider_model: "fixture-model".to_string(),
+            },
+        ],
         keys: Vec::new(),
         limits: Vec::new(),
         organizations: vec![Organization {
@@ -274,20 +318,32 @@ pub fn synthetic_upstream(
             team_id: team,
         }],
         revision: 1,
-        routes: vec![Route {
-            capability: Capability::TextChat,
-            max_attempts: NonZeroU64::new(1).expect("1"),
-            per_try_timeout_ms: non_zero_ms(ttfb_timeout)?,
-            project_id: project,
-            public_model: "upstream".to_string(),
-            strategy: RouteStrategy::Priority,
-            targets: vec![RouteTarget {
+        routes: vec![
+            route(
+                project,
+                "fixture-model",
+                Capability::TextChat,
                 deployment_id,
-                position: 0,
-                weight: 1,
-            }],
-            total_timeout_ms: non_zero_ms(total_timeout)?,
-        }],
+                ttfb_timeout,
+                total_timeout,
+            )?,
+            route(
+                project,
+                "fixture-model",
+                Capability::TextChat,
+                anthropic_chat,
+                ttfb_timeout,
+                total_timeout,
+            )?,
+            route(
+                project,
+                "fixture-model",
+                ih_core::COUNT_TOKENS,
+                anthropic_count,
+                ttfb_timeout,
+                total_timeout,
+            )?,
+        ],
         schema_major: SnapshotSchemaMajor::try_from(1).expect("major 1"),
         schema_minor: 0,
         teams: vec![Team {
@@ -304,12 +360,34 @@ pub fn synthetic_upstream(
         api_key: SecretString::new(api_key.to_string()),
         deployment_id: deployment_id.to_string(),
         connect_timeout: CONNECT_TIMEOUT,
-        ttfb_timeout,
         idle_timeout: INTER_CHUNK_IDLE,
-        total_timeout,
         tls_config,
     };
     Ok((snapshot, upstream))
+}
+
+fn route(
+    project: Uuid,
+    model: &str,
+    capability: Capability,
+    deployment_id: Uuid,
+    per_try: Duration,
+    total: Duration,
+) -> Result<Route, BootError> {
+    Ok(Route {
+        capability,
+        max_attempts: NonZeroU64::new(1).expect("1"),
+        per_try_timeout_ms: non_zero_ms(per_try)?,
+        project_id: project,
+        public_model: model.to_string(),
+        strategy: RouteStrategy::Priority,
+        targets: vec![RouteTarget {
+            deployment_id,
+            position: 0,
+            weight: 1,
+        }],
+        total_timeout_ms: non_zero_ms(total)?,
+    })
 }
 
 fn non_zero_ms(duration: Duration) -> Result<NonZeroU64, BootError> {
@@ -345,56 +423,120 @@ fn load_plaintext_snapshot(path: &Path, dev: bool) -> Result<Snapshot, BootError
     Ok(snapshot)
 }
 
-/// Phase 3 dials the first credential's pin. Weighted targets are Phase 4.
-pub fn upstream_from_snapshot(snapshot: &Snapshot) -> Result<UpstreamTarget, BootError> {
-    let credential = snapshot
-        .credentials
-        .first()
-        .ok_or(BootError::UpstreamRequired)?;
-    let origin = parse_base_url(&credential.base_url)?;
-    if !origin.tls && !loopback_host(&origin.host) {
-        return Err(BootError::UpstreamUrl(
-            "plaintext upstream must be loopback",
+fn ensure_routes(snapshot: &Snapshot) -> Result<(), BootError> {
+    compile_routes(snapshot).map_err(|err| BootError::SnapshotRoutes(err.as_str()))?;
+    Ok(())
+}
+
+fn build_published(snapshot: Snapshot) -> Result<Published, BootError> {
+    let routes =
+        compile_routes(&snapshot).map_err(|err| BootError::SnapshotRoutes(err.as_str()))?;
+    let keys =
+        KeyIndex::from_snapshot(&snapshot).map_err(|err| BootError::SnapshotKeys(err.as_str()))?;
+    let mut shared_tls: Option<Arc<ClientConfig>> = None;
+    let mut lanes = HashMap::new();
+    for deployment in &snapshot.deployments {
+        let credential = snapshot
+            .credentials
+            .iter()
+            .find(|item| item.id == deployment.credential_id)
+            .ok_or(BootError::SnapshotRoutes(
+                "deployment credential is missing",
+            ))?;
+        let origin = parse_base_url(&credential.base_url)?;
+        if !origin.tls && !loopback_host(&origin.host) {
+            return Err(BootError::UpstreamUrl(
+                "plaintext upstream must be loopback",
+            ));
+        }
+        let pinned = credential
+            .pinned_addr
+            .parse()
+            .map_err(|_| BootError::UpstreamUrl("pinned_addr is not a socket address"))?;
+        let tls_config = if origin.tls {
+            if shared_tls.is_none() {
+                shared_tls = Some(Arc::new(rustls_config().map_err(|_| BootError::Tls)?));
+            }
+            shared_tls.clone()
+        } else {
+            None
+        };
+        let upstream = UpstreamTarget {
+            host_header: host_header(&credential.server_name, origin.port, origin.tls),
+            server_name: credential.server_name.clone(),
+            pinned,
+            tls: origin.tls,
+            base_path: origin.base_path,
+            api_key: credential.secret.clone(),
+            deployment_id: deployment.id.to_string(),
+            connect_timeout: CONNECT_TIMEOUT,
+            idle_timeout: INTER_CHUNK_IDLE,
+            tls_config,
+        };
+        let pool = Arc::new(Pool::new(
+            upstream.pinned,
+            upstream.tls,
+            upstream.server_name.clone(),
+            upstream.tls_config.clone(),
+            upstream.connect_timeout,
+            POOL_IDLE_PER_DEPLOYMENT,
+            POOL_IDLE_TIMEOUT,
         ));
+        lanes.insert(
+            deployment.id,
+            Arc::new(Lane {
+                id: deployment.id,
+                provider_model: deployment.provider_model.clone(),
+                version_default: credential.anthropic_version_default.clone(),
+                upstream,
+                pool,
+                breaker: Mutex::new(Breaker::new()),
+                inflight: Arc::new(AtomicU32::new(0)),
+            }),
+        );
     }
-    let pinned = credential
-        .pinned_addr
-        .parse()
-        .map_err(|_| BootError::UpstreamUrl("pinned_addr is not a socket address"))?;
-    let (ttfb_timeout, total_timeout) = match snapshot.routes.first() {
-        Some(route) => (
-            Duration::from_millis(route.per_try_timeout_ms.get()),
-            Duration::from_millis(route.total_timeout_ms.get()),
-        ),
-        None => (TTFB_TIMEOUT, TOTAL_DEADLINE),
-    };
-    if ttfb_timeout.as_millis() == 0 || total_timeout.as_millis() == 0 {
-        return Err(BootError::Timeout);
-    }
-    let tls_config = if origin.tls {
-        Some(Arc::new(rustls_config().map_err(|_| BootError::Tls)?))
-    } else {
-        None
-    };
-    let deployment_id = snapshot
-        .deployments
-        .first()
-        .map(|deployment| deployment.id.to_string())
-        .unwrap_or_else(|| "none".to_string());
-    Ok(UpstreamTarget {
-        host_header: host_header(&origin.host, origin.port, origin.tls),
-        server_name: credential.server_name.clone(),
-        pinned,
-        tls: origin.tls,
-        base_path: origin.base_path,
-        api_key: credential.secret.clone(),
-        deployment_id,
-        connect_timeout: CONNECT_TIMEOUT,
-        ttfb_timeout,
-        idle_timeout: INTER_CHUNK_IDLE,
-        total_timeout,
-        tls_config,
+    Ok(Published {
+        snapshot: Arc::new(snapshot),
+        keys,
+        routes,
+        lanes,
     })
+}
+
+fn min_deployment(published: &Published) -> Option<String> {
+    published.lanes.keys().min().map(|id| id.to_string())
+}
+
+impl State {
+    pub(crate) fn published(&self) -> Option<Arc<Published>> {
+        self.published
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
+    pub fn try_publish(&self, snapshot: Snapshot) -> Result<(), BootError> {
+        let built = Arc::new(build_published(snapshot)?);
+        self.metrics.set_deployment(min_deployment(&built));
+        let mut slot = self
+            .published
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        *slot = Some(built);
+        Ok(())
+    }
+}
+
+pub fn prepare(config: Config) -> Result<Arc<State>, BootError> {
+    Ok(Arc::new(config.into_state()?))
+}
+
+pub fn try_publish_bytes(state: &State, bytes: &[u8]) -> Result<(), BootError> {
+    let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(|_| BootError::Snapshot)?;
+    if !snapshot_is_known(&snapshot) {
+        return Err(BootError::Snapshot);
+    }
+    state.try_publish(snapshot)
 }
 
 fn loopback_host(host: &str) -> bool {
@@ -421,7 +563,6 @@ impl Config {
             admin_bind: "127.0.0.1:0".parse().expect("loopback"),
             gateway_key: None,
             snapshot: None,
-            upstream: None,
             master,
         }
     }
@@ -435,14 +576,13 @@ impl Config {
         total_timeout: Duration,
         gateway_key: Option<&str>,
     ) -> Result<Self, BootError> {
-        let (snapshot, upstream) =
-            synthetic_upstream(base_url, api_key, ttfb_timeout, total_timeout)?;
+        let (snapshot, _) = synthetic_upstream(base_url, api_key, ttfb_timeout, total_timeout)?;
+        ensure_routes(&snapshot)?;
         Ok(Self {
             public_bind: "127.0.0.1:0".parse().expect("loopback"),
             admin_bind: "127.0.0.1:0".parse().expect("loopback"),
             gateway_key: gateway_key.map(KeyHash::new),
             snapshot: Some(snapshot),
-            upstream: Some(upstream),
             master,
         })
     }
@@ -450,13 +590,12 @@ impl Config {
     /// Plaintext snapshot. `path` must be mode `0600`. Virtual keys come from the file.
     pub fn dev_file(master: MasterKey, path: &Path) -> Result<Self, BootError> {
         let snapshot = load_plaintext_snapshot(path, true)?;
-        let upstream = upstream_from_snapshot(&snapshot)?;
+        ensure_routes(&snapshot)?;
         Ok(Self {
             public_bind: "127.0.0.1:0".parse().expect("loopback"),
             admin_bind: "127.0.0.1:0".parse().expect("loopback"),
             gateway_key: None,
             snapshot: Some(snapshot),
-            upstream: Some(upstream),
             master,
         })
     }
@@ -469,11 +608,11 @@ impl Config {
         let snapshot_path = std::env::var("IH_SNAPSHOT_PATH")
             .ok()
             .filter(|value| !value.is_empty());
-        let (snapshot, upstream, gateway_key) = if let Some(path) = snapshot_path {
+        let (snapshot, gateway_key) = if let Some(path) = snapshot_path {
             let dev = std::env::var("IH_SNAPSHOT_DEV").ok().as_deref() == Some("1");
             let snapshot = load_plaintext_snapshot(Path::new(&path), dev)?;
-            let upstream = upstream_from_snapshot(&snapshot)?;
-            (Some(snapshot), Some(upstream), None)
+            ensure_routes(&snapshot)?;
+            (Some(snapshot), None)
         } else if bench_open {
             let base_url =
                 std::env::var("IH_UPSTREAM_BASE_URL").map_err(|_| BootError::UpstreamRequired)?;
@@ -484,68 +623,36 @@ impl Config {
             }
             let ttfb = env_duration("IH_PER_TRY_TIMEOUT_MS", TTFB_TIMEOUT)?;
             let total = env_duration("IH_TOTAL_TIMEOUT_MS", TOTAL_DEADLINE)?;
-            let built = synthetic_upstream(&base_url, &api_key, ttfb, total)?;
-            (Some(built.0), Some(built.1), None)
+            let (snapshot, _) = synthetic_upstream(&base_url, &api_key, ttfb, total)?;
+            ensure_routes(&snapshot)?;
+            (Some(snapshot), None)
         } else {
             let gateway_key =
                 select_gateway_key(false, std::env::var("IH_GATEWAY_KEY").ok().as_deref());
-            (None, None, gateway_key)
+            (None, gateway_key)
         };
         Ok(Self {
             public_bind,
             admin_bind,
             gateway_key,
             snapshot,
-            upstream,
             master,
         })
     }
 
-    pub(crate) fn into_state(self) -> State {
-        let deployment = self
-            .upstream
-            .as_ref()
-            .map(|upstream| upstream.deployment_id.clone());
-        let pool = self.upstream.as_ref().map(|upstream| {
-            Arc::new(Pool::new(
-                upstream.pinned,
-                upstream.tls,
-                upstream.server_name.clone(),
-                upstream.tls_config.clone(),
-                upstream.connect_timeout,
-                POOL_IDLE_PER_DEPLOYMENT,
-                POOL_IDLE_TIMEOUT,
-            ))
-        });
-        let version = self.snapshot.as_ref().and_then(|snapshot| {
-            snapshot
-                .credentials
-                .first()
-                .and_then(|credential| credential.anthropic_version_default.clone())
-        });
-        let (openai, anthropic) = match &self.upstream {
-            Some(upstream) => (
-                Some(OpenAiAdapter::new(upstream.api_key.clone())),
-                Some(AnthropicAdapter::new(upstream.api_key.clone(), version)),
-            ),
-            None => (None, None),
+    pub(crate) fn into_state(self) -> Result<State, BootError> {
+        let published = match self.snapshot {
+            Some(snapshot) => Some(Arc::new(build_published(snapshot)?)),
+            None => None,
         };
-        let keys = match &self.snapshot {
-            Some(snapshot) => KeyIndex::from_snapshot(snapshot).expect("snapshot keys"),
-            None => KeyIndex::empty(),
-        };
-        State {
-            snapshot: self.snapshot.map(Arc::new),
-            upstream: self.upstream.map(Arc::new),
-            pool,
+        let deployment = published.as_ref().and_then(|item| min_deployment(item));
+        Ok(State {
+            published: RwLock::new(published),
             gateway_key: self.gateway_key,
-            keys,
-            openai,
-            anthropic,
             metrics: Arc::new(crate::metrics::Metrics::new(deployment)),
             inflight: Arc::new(AtomicUsize::new(0)),
             master: self.master,
-        }
+        })
     }
 }
 

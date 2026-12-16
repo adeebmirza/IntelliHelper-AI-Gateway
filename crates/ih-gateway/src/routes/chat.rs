@@ -1,21 +1,28 @@
 //! Forward chat, messages, count_tokens, and embeddings.
-//! The scanned body is forwarded unchanged.
+//! The scanned body is forwarded. The model token is rebuilt when the
+//! provider model differs.
 
-use crate::body::{access_log, spawn_stream, Done, Inflight, RespBody};
-use crate::config::{presented_secret, snapshot_is_known, State};
-use crate::pool::{request_head, UpstreamError};
+use crate::body::{access_log, spawn_stream, DeploymentPermit, Done, Inflight, RespBody};
+use crate::config::{presented_secret, snapshot_is_known, Lane, Published, State};
+use crate::pool::{release_complete, request_head, BodyMode, Buffered, UpstreamError};
 use crate::router::error_response;
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::{HeaderMap, Request, Response};
 use ih_core::{
-    anthropic_upstream_sse_error, model_access, openai_upstream_sse_error, route_error, scan,
-    AuthenticatedKey, ErrorBody, HeaderValue, ModelAccess, ProtocolFamily, ProviderAdapter,
-    ProviderError, RouteError, ScanError, CHAT_BODY_MAX, EMBEDDINGS_BODY_MAX, MAX_INFLIGHT,
+    anthropic_upstream_sse_error, choose, classify_status, find_route, model_access,
+    openai_upstream_sse_error, route_error, scan, splice_model, start_another, AttemptClass,
+    AuthenticatedKey, BreakerState, DeploymentFamily, ErrorBody, HeaderValue, ModelAccess, Pick,
+    ProtocolFamily, ProviderAdapter, ProviderError, RouteError, ScanError, TargetGate,
+    CHAT_BODY_MAX, DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX, MAX_INFLIGHT,
 };
+use ih_providers_anthropic::AnthropicAdapter;
+use ih_providers_openai::OpenAiAdapter;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 const ALLOW: &[&str] = &[
     "content-type",
@@ -24,6 +31,38 @@ const ALLOW: &[&str] = &[
     "anthropic-beta",
 ];
 
+struct ProbeGuard {
+    lane: Arc<Lane>,
+    active: bool,
+}
+
+impl ProbeGuard {
+    fn settle(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for ProbeGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.lane
+                .breaker
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .cancel_probe();
+        }
+    }
+}
+
+struct Saved429 {
+    headers: Vec<(String, String)>,
+    body: Bytes,
+    retry_after: Option<u64>,
+    overhead: Duration,
+    ttfb: Duration,
+    deployment_id: String,
+}
+
 pub async fn forward(
     request: Request<Incoming>,
     state: Arc<State>,
@@ -31,107 +70,93 @@ pub async fn forward(
     capability: ih_core::Capability,
 ) -> Response<RespBody> {
     let started = Instant::now();
-    let route = route_label(family, capability);
+    let route_name = route_label(family, capability);
     let (parts, body) = request.into_parts();
     let request_id = request_id(&parts.headers);
-    let deployment = state
-        .upstream
-        .as_ref()
-        .map(|upstream| upstream.deployment_id.clone());
-    let authed = match admit(&state, &parts.headers, family) {
+    let published = state.published();
+    let early_deployment = deployment_label(published.as_deref());
+    let authed = match admit(&state, published.as_deref(), &parts.headers, family) {
         Ok(key) => key,
         Err(err) => {
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
                 started,
                 err,
                 None,
             );
         }
     };
-    let body_limit = body_max(capability);
 
-    let Some(snapshot) = &state.snapshot else {
+    let Some(published) = published else {
         return fail(
             &state,
             &request_id,
             None,
-            route,
+            route_name,
             started,
             route_error(family, RouteError::GatewayNotReady),
             None,
         );
     };
-    if !snapshot_is_known(snapshot) {
+    if !snapshot_is_known(&published.snapshot) {
         return fail(
             &state,
             &request_id,
-            deployment.as_deref(),
-            route,
+            early_deployment.as_deref(),
+            route_name,
             started,
             route_error(family, RouteError::GatewayNotReady),
             None,
         );
     }
-    let (Some(upstream), Some(pool)) = (&state.upstream, &state.pool) else {
-        return fail(
-            &state,
-            &request_id,
-            deployment.as_deref(),
-            route,
-            started,
-            route_error(family, RouteError::GatewayNotReady),
-            None,
-        );
-    };
+    remember(&state, &published);
 
     if encoding_rejected(&parts.headers) {
         return fail(
             &state,
             &request_id,
-            deployment.as_deref(),
-            route,
+            early_deployment.as_deref(),
+            route_name,
             started,
             route_error(family, RouteError::UnsupportedEncoding),
             None,
         );
     }
+    let body_limit = body_max(capability);
     if content_length_too_big(&parts.headers, body_limit) {
         return fail(
             &state,
             &request_id,
-            deployment.as_deref(),
-            route,
+            early_deployment.as_deref(),
+            route_name,
             started,
             route_error(family, RouteError::RequestTooLarge),
             None,
         );
     }
-
     let Some(inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT)
     else {
         return fail(
             &state,
             &request_id,
-            deployment.as_deref(),
-            route,
+            early_deployment.as_deref(),
+            route_name,
             started,
             route_error(family, RouteError::Overloaded),
             None,
         );
     };
-
     let bytes = match read_body(body, body_limit).await {
         Ok(bytes) => bytes,
         Err(ReadFail::TooLarge) => {
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
                 started,
                 route_error(family, RouteError::RequestTooLarge),
                 Some(inflight),
@@ -141,8 +166,8 @@ pub async fn forward(
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
                 started,
                 route_error(family, RouteError::InvalidJson),
                 Some(inflight),
@@ -159,39 +184,28 @@ pub async fn forward(
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
                 started,
                 route_error(family, kind),
                 Some(inflight),
             );
         }
     };
+    let Some(model) = scanned.model else {
+        return fail(
+            &state,
+            &request_id,
+            early_deployment.as_deref(),
+            route_name,
+            started,
+            route_error(family, RouteError::WrongType("model")),
+            Some(inflight),
+        );
+    };
     if let Some(key) = &authed {
-        let Some(snapshot) = state.snapshot.as_ref() else {
-            return fail(
-                &state,
-                &request_id,
-                deployment.as_deref(),
-                route,
-                started,
-                route_error(family, RouteError::GatewayNotReady),
-                Some(inflight),
-            );
-        };
-        let Some(model) = scanned.model else {
-            return fail(
-                &state,
-                &request_id,
-                deployment.as_deref(),
-                route,
-                started,
-                route_error(family, RouteError::WrongType("model")),
-                Some(inflight),
-            );
-        };
         let kind = match model_access(
-            &snapshot.routes,
+            &published.snapshot.routes,
             key.project_id,
             key.allowlist.as_deref(),
             model,
@@ -204,179 +218,755 @@ pub async fn forward(
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
                 started,
                 route_error(family, kind),
                 Some(inflight),
             );
         }
     }
-
-    let mut call = ih_core::PreparedCall {
-        method: ih_core::Method::POST,
-        path_and_query: upstream.base_path.clone(),
-        server_name: upstream.server_name.clone(),
-        pinned: upstream.pinned,
-        headers: allowlisted(&parts.headers),
-        content_length: bytes.len() as u64,
-        body: bytes,
-        timeouts: ih_core::Timeouts {
-            connect: upstream.connect_timeout,
-            headers: upstream.ttfb_timeout,
-            idle: upstream.idle_timeout,
-            total_deadline: started + upstream.total_timeout,
-        },
-        family,
+    let project = authed.as_ref().map(|key| key.project_id);
+    let Some(route) = find_route(
+        &published.routes,
+        project,
+        model,
         capability,
-    };
-    let prepared = match family {
-        ProtocolFamily::Openai => state
-            .openai
-            .as_ref()
-            .map(|adapter| adapter.prepare(&mut call)),
-        ProtocolFamily::Anthropic => state
-            .anthropic
-            .as_ref()
-            .map(|adapter| adapter.prepare(&mut call)),
-    };
-    let Some(result) = prepared else {
+        as_deployment(family),
+    ) else {
         return fail(
             &state,
             &request_id,
-            deployment.as_deref(),
-            route,
+            early_deployment.as_deref(),
+            route_name,
             started,
-            route_error(family, RouteError::GatewayNotReady),
+            route_error(family, RouteError::ModelNotFound),
             Some(inflight),
         );
     };
-    if let Err(err) = result {
-        let kind = match err {
-            ProviderError::Unsupported => RouteError::NotImplemented,
-            ProviderError::Header => RouteError::InvalidJson,
-        };
-        return fail(
-            &state,
-            &request_id,
-            deployment.as_deref(),
-            route,
-            started,
-            route_error(family, kind),
-            Some(inflight),
-        );
-    }
-    if call.pinned != upstream.pinned || call.server_name != upstream.server_name {
-        return fail(
-            &state,
-            &request_id,
-            deployment.as_deref(),
-            route,
-            started,
-            route_error(family, RouteError::UpstreamConnect),
-            Some(inflight),
-        );
-    }
-    if call
-        .path_and_query
-        .bytes()
-        .any(|byte| byte == b'\r' || byte == b'\n' || byte == b' ')
-    {
-        return fail(
-            &state,
-            &request_id,
-            deployment.as_deref(),
-            route,
-            started,
-            route_error(family, RouteError::InvalidJson),
-            Some(inflight),
-        );
-    }
 
-    let headers = header_pairs(&call.headers);
-    let head = request_head(
-        upstream,
-        call.method.as_str(),
-        &call.path_and_query,
-        &headers,
-        call.body.len(),
-    );
-    let opened = match pool.send(upstream, &head, &call.body, started).await {
-        Ok(opened) => opened,
-        Err(UpstreamError::Timeout) => {
+    let model_owned = model.to_string();
+    let model_span = scanned.model_span.clone();
+    let deadline = started + route.total;
+    let max_attempts = route.max_attempts;
+    let per_try = route.per_try;
+    let strategy = route.strategy;
+    let targets = route.targets.clone();
+    let mut attempts = 0u8;
+    let mut blocked = Vec::new();
+    let mut skip_cap = Vec::new();
+    let mut skip_probe = Vec::new();
+    let mut after_position = None;
+    let mut previous_retry = false;
+    let mut give_up = RouteError::Overloaded;
+    let mut saved_429: Option<Saved429> = None;
+    let mut rng = rng_seed();
+
+    loop {
+        if attempts > 0
+            && deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(1)
+        {
+            if let Some(saved) = saved_429.take() {
+                return commit_full(
+                    &state,
+                    &published,
+                    route_name,
+                    &request_id,
+                    started,
+                    saved.deployment_id,
+                    saved.overhead,
+                    saved.ttfb,
+                    429,
+                    &saved.headers,
+                    clamp_retry_after(saved.retry_after, deadline),
+                    saved.body,
+                    inflight,
+                );
+            }
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
                 started,
-                route_error(family, RouteError::UpstreamTimeout),
+                route_error(family, give_up),
                 Some(inflight),
-            )
+            );
         }
-        Err(UpstreamError::Io) => {
+        let gates = target_gates(&published, &targets, &blocked, &skip_cap, &skip_probe);
+        let pick = choose(
+            strategy,
+            &targets,
+            &gates,
+            after_position,
+            xorshift(&mut rng),
+        );
+        let (index, force) = match pick {
+            Pick::Use(index) => (index, false),
+            Pick::Force(index) => (index, true),
+            Pick::None => {
+                if let Some(saved) = saved_429.take() {
+                    return commit_full(
+                        &state,
+                        &published,
+                        route_name,
+                        &request_id,
+                        started,
+                        saved.deployment_id,
+                        saved.overhead,
+                        saved.ttfb,
+                        429,
+                        &saved.headers,
+                        clamp_retry_after(saved.retry_after, deadline),
+                        saved.body,
+                        inflight,
+                    );
+                }
+                let kind = if attempts == 0 {
+                    RouteError::Overloaded
+                } else {
+                    give_up
+                };
+                return fail(
+                    &state,
+                    &request_id,
+                    early_deployment.as_deref(),
+                    route_name,
+                    started,
+                    route_error(family, kind),
+                    Some(inflight),
+                );
+            }
+        };
+        let target = &targets[index];
+        let Some(lane) = published.lanes.get(&target.deployment_id).cloned() else {
             return fail(
                 &state,
                 &request_id,
-                deployment.as_deref(),
-                route,
+                early_deployment.as_deref(),
+                route_name,
+                started,
+                route_error(family, RouteError::GatewayNotReady),
+                Some(inflight),
+            );
+        };
+        let mut guard = None;
+        {
+            let mut breaker = lane.breaker.lock().unwrap_or_else(|err| err.into_inner());
+            let now = Instant::now();
+            let open_state = breaker.state(now);
+            if breaker.probe_busy() && (force || open_state != BreakerState::Closed) {
+                skip_probe.push(lane.id);
+                continue;
+            }
+            if force || open_state == BreakerState::HalfOpen {
+                breaker.begin_probe();
+                guard = Some(ProbeGuard {
+                    lane: Arc::clone(&lane),
+                    active: true,
+                });
+            }
+        }
+        let Some(permit) = DeploymentPermit::try_acquire(&lane.inflight, DEPLOYMENT_INFLIGHT)
+        else {
+            drop(guard);
+            skip_cap.push(lane.id);
+            continue;
+        };
+        if force {
+            state.metrics.add_circuit_forced();
+        }
+        if attempts > 0 && previous_retry {
+            let cap = if attempts == 1 { 20 } else { 50 };
+            let pause = xorshift(&mut rng) % (cap + 1);
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+            if deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(1) {
+                drop(permit);
+                drop(guard);
+                if let Some(saved) = saved_429.take() {
+                    return commit_full(
+                        &state,
+                        &published,
+                        route_name,
+                        &request_id,
+                        started,
+                        saved.deployment_id,
+                        saved.overhead,
+                        saved.ttfb,
+                        429,
+                        &saved.headers,
+                        clamp_retry_after(saved.retry_after, deadline),
+                        saved.body,
+                        inflight,
+                    );
+                }
+                return fail(
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, give_up),
+                    Some(inflight),
+                );
+            }
+        }
+        let upstream_body = if lane.provider_model == model_owned {
+            bytes.clone()
+        } else {
+            let Some(span) = model_span.clone() else {
+                return fail(
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::InvalidJson),
+                    Some(inflight),
+                );
+            };
+            Bytes::from(splice_model(&bytes, span, &lane.provider_model))
+        };
+        let mut call = ih_core::PreparedCall {
+            method: ih_core::Method::POST,
+            path_and_query: lane.upstream.base_path.clone(),
+            server_name: lane.upstream.server_name.clone(),
+            pinned: lane.upstream.pinned,
+            headers: allowlisted(&parts.headers),
+            content_length: upstream_body.len() as u64,
+            body: upstream_body,
+            timeouts: ih_core::Timeouts {
+                connect: lane.upstream.connect_timeout,
+                headers: per_try,
+                idle: lane.upstream.idle_timeout,
+                total_deadline: deadline,
+            },
+            family,
+            capability,
+        };
+        let prepared = match family {
+            ProtocolFamily::Openai => {
+                OpenAiAdapter::new(lane.upstream.api_key.clone()).prepare(&mut call)
+            }
+            ProtocolFamily::Anthropic => {
+                AnthropicAdapter::new(lane.upstream.api_key.clone(), lane.version_default.clone())
+                    .prepare(&mut call)
+            }
+        };
+        if let Err(err) = prepared {
+            let kind = match err {
+                ProviderError::Unsupported => RouteError::NotImplemented,
+                ProviderError::Header => RouteError::InvalidJson,
+            };
+            return fail(
+                &state,
+                &request_id,
+                Some(&lane.upstream.deployment_id),
+                route_name,
+                started,
+                route_error(family, kind),
+                Some(inflight),
+            );
+        }
+        if call.pinned != lane.upstream.pinned || call.server_name != lane.upstream.server_name {
+            return fail(
+                &state,
+                &request_id,
+                Some(&lane.upstream.deployment_id),
+                route_name,
                 started,
                 route_error(family, RouteError::UpstreamConnect),
                 Some(inflight),
-            )
+            );
         }
-    };
+        if call
+            .path_and_query
+            .bytes()
+            .any(|byte| byte == b'\r' || byte == b'\n' || byte == b' ')
+        {
+            return fail(
+                &state,
+                &request_id,
+                Some(&lane.upstream.deployment_id),
+                route_name,
+                started,
+                route_error(family, RouteError::InvalidJson),
+                Some(inflight),
+            );
+        }
+        let headers = header_pairs(&call.headers);
+        let head = request_head(
+            &lane.upstream,
+            call.method.as_str(),
+            &call.path_and_query,
+            &headers,
+            call.body.len(),
+        );
+        attempts = attempts.saturating_add(1);
+        let mut opened = match lane
+            .pool
+            .send(&head, &call.body, started, per_try, deadline)
+            .await
+        {
+            Ok(opened) => opened,
+            Err(UpstreamError::Timeout) => {
+                breaker_fail(&lane, &mut guard);
+                give_up = RouteError::UpstreamTimeout;
+                if start_another(
+                    attempts,
+                    max_attempts,
+                    deadline.saturating_duration_since(Instant::now()),
+                    AttemptClass::Retry,
+                    false,
+                    true,
+                ) {
+                    after_position = Some(target.position);
+                    previous_retry = true;
+                    continue;
+                }
+                return fail(
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::UpstreamTimeout),
+                    Some(inflight),
+                );
+            }
+            Err(UpstreamError::Io) => {
+                breaker_fail(&lane, &mut guard);
+                give_up = RouteError::UpstreamConnect;
+                if start_another(
+                    attempts,
+                    max_attempts,
+                    deadline.saturating_duration_since(Instant::now()),
+                    AttemptClass::Retry,
+                    false,
+                    true,
+                ) {
+                    after_position = Some(target.position);
+                    previous_retry = true;
+                    continue;
+                }
+                return fail(
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::UpstreamConnect),
+                    Some(inflight),
+                );
+            }
+        };
 
-    state.metrics.observe_overhead(route, opened.overhead);
-    state.metrics.observe_ttfb(route, opened.ttfb);
-    state.metrics.set_pool_idle(pool.idle_count());
-    remember_snapshot(&state);
+        let status = opened.status;
+        let class = classify_status(status);
+        let mut conn = match opened.conn {
+            Some(conn) => conn,
+            None => {
+                return fail(
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::UpstreamConnect),
+                    Some(inflight),
+                );
+            }
+        };
+        if class == AttemptClass::Commit {
+            breaker_succeed(&lane, &mut guard);
+            if matches!(opened.mode, BodyMode::Length(0)) {
+                release_complete(&lane.pool, conn, opened.reusable);
+                return commit_full(
+                    &state,
+                    &published,
+                    route_name,
+                    &request_id,
+                    started,
+                    lane.upstream.deployment_id.clone(),
+                    opened.overhead,
+                    opened.ttfb,
+                    status,
+                    &opened.headers,
+                    None,
+                    Bytes::new(),
+                    inflight,
+                );
+            }
+            note_upstream(&state, &published, route_name, opened.overhead, opened.ttfb);
+            let stream = spawn_stream(
+                conn,
+                Arc::clone(&lane.pool),
+                opened.mode,
+                opened.reusable,
+                lane.upstream.idle_timeout,
+                deadline,
+                Bytes::new(),
+                Done {
+                    status,
+                    started,
+                    request_id: request_id.clone(),
+                    deployment_id: Some(lane.upstream.deployment_id.clone()),
+                    route: route_name,
+                    stream_error: stream_error(family),
+                    metrics: Arc::clone(&state.metrics),
+                    inflight: Some(inflight),
+                    deployment: Some(permit),
+                },
+            );
+            return upstream_response(status, &opened.headers, &request_id, None, stream);
+        }
 
-    let status = opened.status;
+        let known_overflow =
+            matches!(opened.mode, BodyMode::Length(len) if len > ERROR_BODY_MAX as u64);
+        if known_overflow {
+            if class == AttemptClass::Retry {
+                breaker_fail(&lane, &mut guard);
+            } else {
+                breaker_succeed(&lane, &mut guard);
+            }
+            note_upstream(&state, &published, route_name, opened.overhead, opened.ttfb);
+            let retry_after = if class == AttemptClass::Fallback429 {
+                clamp_retry_after(retry_after_value(&opened.headers), deadline)
+            } else {
+                None
+            };
+            let stream = spawn_stream(
+                conn,
+                Arc::clone(&lane.pool),
+                opened.mode,
+                opened.reusable,
+                lane.upstream.idle_timeout,
+                deadline,
+                Bytes::new(),
+                Done {
+                    status,
+                    started,
+                    request_id: request_id.clone(),
+                    deployment_id: Some(lane.upstream.deployment_id.clone()),
+                    route: route_name,
+                    stream_error: stream_error(family),
+                    metrics: Arc::clone(&state.metrics),
+                    inflight: Some(inflight),
+                    deployment: Some(permit),
+                },
+            );
+            return upstream_response(status, &opened.headers, &request_id, retry_after, stream);
+        }
+
+        if class == AttemptClass::Retry {
+            breaker_fail(&lane, &mut guard);
+        } else {
+            breaker_succeed(&lane, &mut guard);
+        }
+        let buffered = conn
+            .buffer_error(
+                &mut opened.mode,
+                ERROR_BODY_MAX,
+                lane.upstream.idle_timeout,
+                deadline,
+            )
+            .await;
+        match buffered {
+            Err(_) => {
+                drop(conn);
+                give_up = RouteError::UpstreamConnect;
+                if start_another(
+                    attempts,
+                    max_attempts,
+                    deadline.saturating_duration_since(Instant::now()),
+                    AttemptClass::Retry,
+                    false,
+                    true,
+                ) {
+                    after_position = Some(target.position);
+                    previous_retry = class == AttemptClass::Retry;
+                    if class == AttemptClass::Fallback429 {
+                        blocked.push(lane.id);
+                        previous_retry = false;
+                    }
+                    continue;
+                }
+                return fail(
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::UpstreamConnect),
+                    Some(inflight),
+                );
+            }
+            Ok(Buffered::Overflow(prefix)) => {
+                note_upstream(&state, &published, route_name, opened.overhead, opened.ttfb);
+                let retry_after = if class == AttemptClass::Fallback429 {
+                    clamp_retry_after(retry_after_value(&opened.headers), deadline)
+                } else {
+                    None
+                };
+                let stream = spawn_stream(
+                    conn,
+                    Arc::clone(&lane.pool),
+                    opened.mode,
+                    opened.reusable,
+                    lane.upstream.idle_timeout,
+                    deadline,
+                    prefix,
+                    Done {
+                        status,
+                        started,
+                        request_id: request_id.clone(),
+                        deployment_id: Some(lane.upstream.deployment_id.clone()),
+                        route: route_name,
+                        stream_error: stream_error(family),
+                        metrics: Arc::clone(&state.metrics),
+                        inflight: Some(inflight),
+                        deployment: Some(permit),
+                    },
+                );
+                return upstream_response(
+                    status,
+                    &opened.headers,
+                    &request_id,
+                    retry_after,
+                    stream,
+                );
+            }
+            Ok(Buffered::Fits(body)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let another = if class == AttemptClass::Fallback429 {
+                    blocked.push(lane.id);
+                    let gates =
+                        target_gates(&published, &targets, &blocked, &skip_cap, &skip_probe);
+                    !matches!(
+                        choose(
+                            strategy,
+                            &targets,
+                            &gates,
+                            after_position,
+                            xorshift(&mut rng)
+                        ),
+                        Pick::None
+                    )
+                } else {
+                    true
+                };
+                if start_another(attempts, max_attempts, remaining, class, false, another) {
+                    drop(conn);
+                    if class == AttemptClass::Retry {
+                        after_position = Some(target.position);
+                        previous_retry = true;
+                        give_up = RouteError::UpstreamTimeout;
+                    } else {
+                        previous_retry = false;
+                        saved_429 = Some(Saved429 {
+                            headers: opened.headers.clone(),
+                            body: body.clone(),
+                            retry_after: retry_after_value(&opened.headers),
+                            overhead: opened.overhead,
+                            ttfb: opened.ttfb,
+                            deployment_id: lane.upstream.deployment_id.clone(),
+                        });
+                    }
+                    continue;
+                }
+                if class == AttemptClass::Fallback429 {
+                    blocked.pop();
+                }
+                release_complete(&lane.pool, conn, opened.reusable);
+                let retry_after = if class == AttemptClass::Fallback429 {
+                    clamp_retry_after(retry_after_value(&opened.headers), deadline)
+                } else {
+                    None
+                };
+                return commit_full(
+                    &state,
+                    &published,
+                    route_name,
+                    &request_id,
+                    started,
+                    lane.upstream.deployment_id.clone(),
+                    opened.overhead,
+                    opened.ttfb,
+                    status,
+                    &opened.headers,
+                    retry_after,
+                    body,
+                    inflight,
+                );
+            }
+        }
+    }
+}
+
+fn breaker_fail(lane: &Lane, guard: &mut Option<ProbeGuard>) {
+    lane.breaker
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .fail(Instant::now());
+    if let Some(guard) = guard.as_mut() {
+        guard.settle();
+    }
+}
+
+fn breaker_succeed(lane: &Lane, guard: &mut Option<ProbeGuard>) {
+    lane.breaker
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .succeed(Instant::now());
+    if let Some(guard) = guard.as_mut() {
+        guard.settle();
+    }
+}
+
+fn target_gates(
+    published: &Published,
+    targets: &[ih_core::CompiledTarget],
+    blocked: &[Uuid],
+    skip_cap: &[Uuid],
+    skip_probe: &[Uuid],
+) -> Vec<TargetGate> {
+    let now = Instant::now();
+    targets
+        .iter()
+        .map(|target| {
+            let Some(lane) = published.lanes.get(&target.deployment_id) else {
+                return TargetGate {
+                    blocked: true,
+                    open: false,
+                    probe_busy: false,
+                    at_cap: true,
+                };
+            };
+            let breaker = lane.breaker.lock().unwrap_or_else(|err| err.into_inner());
+            let state = breaker.state(now);
+            let probe = breaker.probe_busy() || skip_probe.contains(&lane.id);
+            TargetGate {
+                blocked: blocked.contains(&lane.id),
+                open: state == BreakerState::Open,
+                probe_busy: probe && state != BreakerState::Closed,
+                at_cap: skip_cap.contains(&lane.id)
+                    || lane.inflight.load(Ordering::Relaxed) >= DEPLOYMENT_INFLIGHT,
+            }
+        })
+        .collect()
+}
+
+fn deployment_label(published: Option<&Published>) -> Option<String> {
+    published.and_then(|item| item.lanes.keys().min().map(|id| id.to_string()))
+}
+
+fn as_deployment(family: ProtocolFamily) -> DeploymentFamily {
+    match family {
+        ProtocolFamily::Openai => DeploymentFamily::Openai,
+        ProtocolFamily::Anthropic => DeploymentFamily::Anthropic,
+    }
+}
+
+fn note_upstream(
+    state: &State,
+    published: &Published,
+    route: &str,
+    overhead: Duration,
+    ttfb: Duration,
+) {
+    state.metrics.observe_overhead(route, overhead);
+    state.metrics.observe_ttfb(route, ttfb);
+    let idle = published
+        .lanes
+        .values()
+        .map(|lane| lane.pool.idle_count())
+        .sum();
+    state.metrics.set_pool_idle(idle);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_full(
+    state: &State,
+    published: &Published,
+    route: &'static str,
+    request_id: &str,
+    started: Instant,
+    deployment_id: String,
+    overhead: Duration,
+    ttfb: Duration,
+    status: u16,
+    headers: &[(String, String)],
+    retry_after: Option<u64>,
+    body: Bytes,
+    inflight: Inflight,
+) -> Response<RespBody> {
+    note_upstream(state, published, route, overhead, ttfb);
+    state
+        .metrics
+        .observe_duration(route, status, started.elapsed());
+    access_log(request_id, Some(&deployment_id), status, started.elapsed());
+    drop(inflight);
+    upstream_response(
+        status,
+        headers,
+        request_id,
+        retry_after,
+        RespBody::full(body),
+    )
+}
+
+fn upstream_response(
+    status: u16,
+    headers: &[(String, String)],
+    request_id: &str,
+    retry_after: Option<u64>,
+    body: RespBody,
+) -> Response<RespBody> {
     let mut builder = Response::builder()
         .status(status)
-        .header("x-request-id", &request_id);
-    for (name, value) in &opened.headers {
+        .header("x-request-id", request_id);
+    for (name, value) in headers {
         if hop_by_hop(name) || name == "content-length" {
+            continue;
+        }
+        if retry_after.is_some() && name == "retry-after" {
             continue;
         }
         builder = builder.header(name, value);
     }
-    let Some(conn) = opened.conn else {
-        state
-            .metrics
-            .observe_duration(route, status, started.elapsed());
-        access_log(
-            &request_id,
-            deployment.as_deref(),
-            status,
-            started.elapsed(),
-        );
-        drop(inflight);
-        return builder
-            .body(RespBody::full(Bytes::new()))
-            .expect("response");
-    };
-
-    let body = spawn_stream(
-        conn,
-        Arc::clone(pool),
-        opened.mode,
-        opened.reusable,
-        upstream.idle_timeout,
-        started + upstream.total_timeout,
-        Done {
-            status,
-            started,
-            request_id: request_id.clone(),
-            deployment_id: deployment,
-            route,
-            stream_error: stream_error(family),
-            metrics: Arc::clone(&state.metrics),
-            inflight: Some(inflight),
-        },
-    );
+    if let Some(seconds) = retry_after {
+        builder = builder.header("retry-after", seconds.to_string());
+    }
     builder.body(body).expect("response")
+}
+
+fn retry_after_value(headers: &[(String, String)]) -> Option<u64> {
+    headers
+        .iter()
+        .find(|(name, _)| name == "retry-after")
+        .and_then(|(_, value)| value.parse().ok())
+}
+
+fn clamp_retry_after(value: Option<u64>, deadline: Instant) -> Option<u64> {
+    value.map(|seconds| seconds.min(deadline.saturating_duration_since(Instant::now()).as_secs()))
+}
+
+fn xorshift(state: &mut u64) -> u64 {
+    let mut x = *state;
+    if x == 0 {
+        x = 0x9E37_79B9_7F4A_7C15;
+    }
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+fn rng_seed() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(0x1234_5678_9ABC_DEF0);
+    SEQ.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed)
+        ^ u64::from(std::process::id()).wrapping_shl(32)
 }
 
 fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'static str {
@@ -392,20 +982,23 @@ fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'sta
 
 pub(crate) fn admit(
     state: &State,
+    published: Option<&Published>,
     headers: &HeaderMap,
     family: ProtocolFamily,
 ) -> Result<Option<AuthenticatedKey>, ErrorBody> {
-    if state.keys.enforces() {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or(Duration::ZERO)
-            .as_secs() as i64;
-        return match presented_secret(headers)
-            .and_then(|token| state.keys.authenticate(&token, now))
-        {
-            Some(key) => Ok(Some(key)),
-            None => Err(route_error(family, RouteError::InvalidApiKey)),
-        };
+    if let Some(published) = published {
+        if published.keys.enforces() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or(Duration::ZERO)
+                .as_secs() as i64;
+            return match presented_secret(headers)
+                .and_then(|token| published.keys.authenticate(&token, now))
+            {
+                Some(key) => Ok(Some(key)),
+                None => Err(route_error(family, RouteError::InvalidApiKey)),
+            };
+        }
     }
     if let Some(key) = &state.gateway_key {
         return match presented_secret(headers) {
@@ -431,18 +1024,15 @@ fn stream_error(family: ProtocolFamily) -> &'static [u8] {
     }
 }
 
-fn remember_snapshot(state: &State) {
-    let Some(snapshot) = &state.snapshot else {
-        return;
-    };
+fn remember(state: &State, published: &Published) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_secs() as i64;
-    let age = now.saturating_sub(snapshot.compiled_at.timestamp());
+    let age = now.saturating_sub(published.snapshot.compiled_at.timestamp());
     state
         .metrics
-        .set_snapshot(snapshot.revision, Duration::from_secs(age as u64));
+        .set_snapshot(published.snapshot.revision, Duration::from_secs(age as u64));
 }
 
 fn fail(
@@ -451,7 +1041,7 @@ fn fail(
     deployment_id: Option<&str>,
     route: &'static str,
     started: Instant,
-    err: ih_core::ErrorBody,
+    err: ErrorBody,
     inflight: Option<Inflight>,
 ) -> Response<RespBody> {
     state
@@ -495,7 +1085,7 @@ pub fn request_id(headers: &HeaderMap) -> String {
             return value.to_string();
         }
     }
-    uuid::Uuid::now_v7().to_string()
+    Uuid::now_v7().to_string()
 }
 
 fn encoding_rejected(headers: &HeaderMap) -> bool {

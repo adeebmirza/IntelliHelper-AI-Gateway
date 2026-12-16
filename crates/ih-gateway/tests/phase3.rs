@@ -92,24 +92,54 @@ fn write_snapshot(mock_addr: SocketAddr) -> PathBuf {
       "expires_at": "2000-01-01T00:00:00Z"
     }}
   ],
-  "credentials": [{{
-    "id": "00000000-0000-0000-0000-000000000004",
-    "org_id": "00000000-0000-0000-0000-000000000001",
-    "provider": "openai_compatible",
-    "base_url": "http://{mock_addr}/v1",
-    "server_name": "127.0.0.1",
-    "pinned_addr": "{mock_addr}",
-    "secret": "upstream-key",
-    "anthropic_version_default": "2023-06-01"
-  }}],
-  "deployments": [{{
-    "id": "00000000-0000-0000-0000-000000000005",
-    "org_id": "00000000-0000-0000-0000-000000000001",
-    "credential_id": "00000000-0000-0000-0000-000000000004",
-    "provider_model": "fixture-model",
-    "capability": "text.chat",
-    "family": "openai"
-  }}],
+  "credentials": [
+    {{
+      "id": "00000000-0000-0000-0000-000000000004",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "provider": "openai_compatible",
+      "base_url": "http://{mock_addr}/v1",
+      "server_name": "127.0.0.1",
+      "pinned_addr": "{mock_addr}",
+      "secret": "upstream-key",
+      "anthropic_version_default": "2023-06-01"
+    }},
+    {{
+      "id": "00000000-0000-0000-0000-000000000006",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "provider": "anthropic_compatible",
+      "base_url": "http://{mock_addr}/v1",
+      "server_name": "127.0.0.1",
+      "pinned_addr": "{mock_addr}",
+      "secret": "upstream-key",
+      "anthropic_version_default": "2023-06-01"
+    }}
+  ],
+  "deployments": [
+    {{
+      "id": "00000000-0000-0000-0000-000000000005",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "credential_id": "00000000-0000-0000-0000-000000000004",
+      "provider_model": "fixture-model",
+      "capability": "text.chat",
+      "family": "openai"
+    }},
+    {{
+      "id": "00000000-0000-0000-0000-000000000007",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "credential_id": "00000000-0000-0000-0000-000000000006",
+      "provider_model": "fixture-model",
+      "capability": "text.chat",
+      "family": "anthropic"
+    }},
+    {{
+      "id": "00000000-0000-0000-0000-000000000008",
+      "org_id": "00000000-0000-0000-0000-000000000001",
+      "credential_id": "00000000-0000-0000-0000-000000000004",
+      "provider_model": "fixture-model",
+      "capability": "text.embeddings",
+      "family": "openai"
+    }}
+  ],
   "routes": [
     {{
       "project_id": "00000000-0000-0000-0000-000000000003",
@@ -123,13 +153,33 @@ fn write_snapshot(mock_addr: SocketAddr) -> PathBuf {
     }},
     {{
       "project_id": "00000000-0000-0000-0000-000000000003",
+      "public_model": "fixture-model",
+      "capability": "text.chat",
+      "strategy": "priority",
+      "max_attempts": 1,
+      "per_try_timeout_ms": 30000,
+      "total_timeout_ms": 60000,
+      "targets": [{{"position": 0, "deployment_id": "00000000-0000-0000-0000-000000000007", "weight": 1}}]
+    }},
+    {{
+      "project_id": "00000000-0000-0000-0000-000000000003",
+      "public_model": "fixture-model",
+      "capability": "text.embeddings",
+      "strategy": "priority",
+      "max_attempts": 1,
+      "per_try_timeout_ms": 30000,
+      "total_timeout_ms": 60000,
+      "targets": [{{"position": 0, "deployment_id": "00000000-0000-0000-0000-000000000008", "weight": 1}}]
+    }},
+    {{
+      "project_id": "00000000-0000-0000-0000-000000000003",
       "public_model": "other-model",
       "capability": "text.embeddings",
       "strategy": "priority",
       "max_attempts": 1,
       "per_try_timeout_ms": 30000,
       "total_timeout_ms": 60000,
-      "targets": [{{"position": 0, "deployment_id": "00000000-0000-0000-0000-000000000005", "weight": 1}}]
+      "targets": [{{"position": 0, "deployment_id": "00000000-0000-0000-0000-000000000008", "weight": 1}}]
     }}
   ],
   "limits": [],

@@ -30,18 +30,33 @@ pub async fn dispatch(
         (_, Method::GET, "/healthz") => json(StatusCode::OK, br#"{"status":"ok"}"#),
         (Port::Admin, Method::GET, "/readyz") => ready(&state),
         (Port::Admin, Method::GET, "/metrics") => {
-            if let Some(snapshot) = &state.snapshot {
+            if let Some(published) = state.published() {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or(Duration::ZERO)
                     .as_secs() as i64;
-                let age = now.saturating_sub(snapshot.compiled_at.timestamp());
+                let age = now.saturating_sub(published.snapshot.compiled_at.timestamp());
                 state
                     .metrics
-                    .set_snapshot(snapshot.revision, Duration::from_secs(age as u64));
-            }
-            if let Some(pool) = &state.pool {
-                state.metrics.set_pool_idle(pool.idle_count());
+                    .set_snapshot(published.snapshot.revision, Duration::from_secs(age as u64));
+                let idle = published
+                    .lanes
+                    .values()
+                    .map(|lane| lane.pool.idle_count())
+                    .sum();
+                state.metrics.set_pool_idle(idle);
+                let mut open = Vec::new();
+                for lane in published.lanes.values() {
+                    let value = {
+                        let breaker = lane.breaker.lock().unwrap_or_else(|err| err.into_inner());
+                        u64::from(
+                            breaker.state(std::time::Instant::now()) == ih_core::BreakerState::Open,
+                        )
+                    };
+                    open.push((lane.id.to_string(), value));
+                }
+                open.sort();
+                state.metrics.set_circuit_open(open);
             }
             Response::builder()
                 .status(StatusCode::OK)
@@ -82,8 +97,8 @@ async fn public(request: Request<Incoming>, state: Arc<State>) -> Response<RespB
 }
 
 fn ready(state: &State) -> Response<RespBody> {
-    match &state.snapshot {
-        Some(snapshot) if snapshot_is_known(snapshot) => {
+    match state.published() {
+        Some(published) if snapshot_is_known(&published.snapshot) => {
             json(StatusCode::OK, br#"{"status":"ok"}"#)
         }
         _ => error_response(&gateway_not_ready(), "ready"),

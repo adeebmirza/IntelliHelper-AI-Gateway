@@ -8,6 +8,7 @@ mod dispatch;
 mod keys;
 mod limits;
 mod provider;
+mod routing;
 mod scan;
 mod secret;
 mod snapshot_gen;
@@ -26,14 +27,19 @@ pub use keys::{
     hashes_equal, key_id_b64, secret_hash_b64, AuthenticatedKey, KeyIndex, KeyIndexError,
 };
 pub use limits::{
-    CHAT_BODY_MAX, CLIENT_BUFFER_BYTES, CONNECT_TIMEOUT, EMBEDDINGS_BODY_MAX, HEADER_READ_TIMEOUT,
-    INTER_CHUNK_IDLE, MAX_HEADER_BYTES, MAX_INFLIGHT, POOL_IDLE_PER_DEPLOYMENT, POOL_IDLE_TIMEOUT,
-    TOTAL_DEADLINE, TTFB_TIMEOUT, UPSTREAM_HTTP,
+    CHAT_BODY_MAX, CLIENT_BUFFER_BYTES, CONNECT_TIMEOUT, DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX,
+    ERROR_BODY_MAX, HEADER_READ_TIMEOUT, INTER_CHUNK_IDLE, MAX_HEADER_BYTES, MAX_INFLIGHT,
+    POOL_IDLE_PER_DEPLOYMENT, POOL_IDLE_TIMEOUT, TOTAL_DEADLINE, TTFB_TIMEOUT, UPSTREAM_HTTP,
 };
 pub use provider::{
     Bytes, EmptyUsage, HeaderMap, HeaderValue, Method, PreparedCall, ProtocolFamily,
     ProviderAdapter, ProviderError, ProviderKind, Timeouts, Usage, UsageParser, UsageSource,
     COUNT_TOKENS,
+};
+pub use routing::{
+    choose, classify_status, compile_routes, credential_family, find_route, splice_model,
+    start_another, status_line_commits, AttemptClass, Breaker, BreakerState, CompileError,
+    CompiledRoute, CompiledTarget, Pick, TargetGate, MAX_ATTEMPTS,
 };
 pub use scan::{scan, Scan, ScanError};
 pub use secret::SecretString;

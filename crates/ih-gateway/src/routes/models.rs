@@ -34,11 +34,11 @@ pub async fn serve(
     let path = request.uri().path().to_string();
     let (parts, _) = request.into_parts();
     let request_id = request_id(&parts.headers);
-    let deployment = state
-        .upstream
+    let published = state.published();
+    let deployment = published
         .as_ref()
-        .map(|upstream| upstream.deployment_id.clone());
-    let authed = match admit(&state, &parts.headers, family) {
+        .and_then(|item| item.lanes.keys().min().map(|id| id.to_string()));
+    let authed = match admit(&state, published.as_deref(), &parts.headers, family) {
         Ok(key) => key,
         Err(err) => {
             return finish(
@@ -51,7 +51,7 @@ pub async fn serve(
             )
         }
     };
-    let Some(snapshot) = state.snapshot.as_ref() else {
+    let Some(published) = published else {
         let err = route_error(family, RouteError::GatewayNotReady);
         return finish(
             &state,
@@ -62,6 +62,7 @@ pub async fn serve(
             err,
         );
     };
+    let snapshot = &published.snapshot;
     if !snapshot_is_known(snapshot) {
         let err = route_error(family, RouteError::GatewayNotReady);
         return finish(

@@ -400,6 +400,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
+    /// Other tests allocate on their own threads. Only the watched thread counts.
+    static WATCH: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" {
+        fn pthread_self() -> usize;
+    }
 
     struct Counting;
 
@@ -407,7 +413,10 @@ mod tests {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             let ptr = System.alloc(layout);
             if !ptr.is_null() {
-                ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
+                let watch = WATCH.load(Ordering::Relaxed);
+                if watch != 0 && pthread_self() == watch {
+                    ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
+                }
             }
             ptr
         }
@@ -466,6 +475,7 @@ mod tests {
         body.extend(std::iter::repeat_n(b'z', 100 * 1024));
         body.extend_from_slice(br#""}],"stream":false}"#);
         let mut best = usize::MAX;
+        WATCH.store(unsafe { pthread_self() }, Ordering::Relaxed);
         for _ in 0..8 {
             let before = ALLOCATED.load(Ordering::SeqCst);
             let scanned = scan(&body).unwrap();
@@ -477,6 +487,7 @@ mod tests {
             assert_eq!(model, "fixture-model");
             best = best.min(after.saturating_sub(before));
         }
+        WATCH.store(0, Ordering::Relaxed);
         assert!(
             best < 8 * 1024,
             "scan allocated {best} bytes for a 100KB message"

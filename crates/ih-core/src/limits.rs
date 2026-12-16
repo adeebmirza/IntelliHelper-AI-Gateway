@@ -28,5 +28,11 @@ pub const TOTAL_DEADLINE: Duration = Duration::from_secs(600);
 pub const POOL_IDLE_PER_DEPLOYMENT: usize = 32;
 pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// HTTP/1.1 until Phase 4. HTTP/2 follows when it is not what makes the latency gate late.
+/// v1 pool. See `docs/adr/0004-http1-pool.md`. HTTP/2 is not in this pool.
 pub const UPSTREAM_HTTP: &str = "http/1.1";
+
+/// Retryable upstream error bodies are buffered only up to this size.
+pub const ERROR_BODY_MAX: usize = 256 * 1024;
+
+/// In-flight upstream requests per deployment, per process.
+pub const DEPLOYMENT_INFLIGHT: u32 = 256;

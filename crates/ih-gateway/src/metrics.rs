@@ -96,7 +96,9 @@ pub struct Metrics {
     duration: Mutex<Vec<(&'static str, u16, Hist)>>,
     inflight: AtomicUsize,
     pool_idle: AtomicUsize,
-    deployment_id: Option<String>,
+    deployment_id: Mutex<Option<String>>,
+    circuit_open: Mutex<Vec<(String, u64)>>,
+    circuit_forced: AtomicU64,
     snapshot_revision: AtomicU64,
     snapshot_age_ms: AtomicU64,
 }
@@ -109,10 +111,30 @@ impl Metrics {
             duration: Mutex::new(Vec::new()),
             inflight: AtomicUsize::new(0),
             pool_idle: AtomicUsize::new(0),
-            deployment_id,
+            deployment_id: Mutex::new(deployment_id),
+            circuit_open: Mutex::new(Vec::new()),
+            circuit_forced: AtomicU64::new(0),
             snapshot_revision: AtomicU64::new(0),
             snapshot_age_ms: AtomicU64::new(0),
         }
+    }
+
+    pub fn set_deployment(&self, deployment_id: Option<String>) {
+        *self
+            .deployment_id
+            .lock()
+            .unwrap_or_else(|err| err.into_inner()) = deployment_id;
+    }
+
+    pub fn add_circuit_forced(&self) {
+        self.circuit_forced.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn set_circuit_open(&self, rows: Vec<(String, u64)>) {
+        *self
+            .circuit_open
+            .lock()
+            .unwrap_or_else(|err| err.into_inner()) = rows;
     }
 
     pub fn observe_overhead(&self, route: &str, duration: Duration) {
@@ -159,10 +181,15 @@ impl Metrics {
             &self.overhead,
             |route| format!("route=\"{route}\""),
         );
-        let upstream = self.deployment_id.as_deref().unwrap_or("none");
+        let deployment = self
+            .deployment_id
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let upstream = deployment.as_deref().unwrap_or("none");
         render_routes(&mut out, "ih_ttfb_seconds", &self.ttfb, |route| {
             format!("route=\"{route}\",upstream=\"{upstream}\"")
         });
+        drop(deployment);
         let rows = self.duration.lock().unwrap_or_else(|err| err.into_inner());
         if !rows.is_empty() {
             out.push_str("# TYPE ih_request_duration_seconds histogram\n");
@@ -180,7 +207,12 @@ impl Metrics {
             "ih_inflight_requests {}\n",
             self.inflight.load(Ordering::Relaxed)
         ));
-        if let Some(id) = &self.deployment_id {
+        let idle_id = self
+            .deployment_id
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone();
+        if let Some(id) = idle_id {
             out.push_str("# TYPE ih_upstream_pool_idle gauge\n");
             out.push_str(&format!(
                 "ih_upstream_pool_idle{{deployment_id=\"{id}\"}} {}\n",
@@ -195,6 +227,22 @@ impl Metrics {
         out.push_str("# TYPE ih_snapshot_age_seconds gauge\n");
         let age = self.snapshot_age_ms.load(Ordering::Relaxed) as f64 / 1000.0;
         out.push_str(&format!("ih_snapshot_age_seconds {age:.3}\n"));
+        out.push_str("# TYPE ih_circuit_open gauge\n");
+        let open = self
+            .circuit_open
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        for (id, value) in open.iter() {
+            out.push_str(&format!(
+                "ih_circuit_open{{deployment_id=\"{id}\"}} {value}\n"
+            ));
+        }
+        drop(open);
+        out.push_str("# TYPE ih_circuit_forced_total counter\n");
+        out.push_str(&format!(
+            "ih_circuit_forced_total {}\n",
+            self.circuit_forced.load(Ordering::Relaxed)
+        ));
         out
     }
 }

@@ -350,14 +350,14 @@ async fn batches_are_501_and_models_follow_the_version_header() {
     assert_eq!(status, 200);
     let text = String::from_utf8(body).unwrap();
     assert!(text.contains("\"object\":\"list\""));
-    assert!(text.contains("\"id\":\"upstream\""));
+    assert!(text.contains("\"id\":\"fixture-model\""));
     assert!(text.contains("\"owned_by\":\"intellihelper\""));
     assert!(!text.contains("display_name"));
 
     let (status, body) = exchange(
         stack.public,
         "GET",
-        "/v1/models/fixture-model",
+        "/v1/models/missing-model",
         &[("anthropic-version", "2023-06-01")],
         b"",
     )
@@ -371,7 +371,7 @@ async fn batches_are_501_and_models_follow_the_version_header() {
     let (status, body) = exchange(
         stack.public,
         "GET",
-        "/v1/models/upstream",
+        "/v1/models/fixture-model",
         &[("anthropic-version", "2023-06-01")],
         b"",
     )
@@ -379,7 +379,7 @@ async fn batches_are_501_and_models_follow_the_version_header() {
     assert_eq!(status, 200);
     let text = String::from_utf8(body).unwrap();
     assert!(text.contains("\"type\":\"model\""));
-    assert!(text.contains("\"display_name\":\"upstream\""));
+    assert!(text.contains("\"display_name\":\"fixture-model\""));
     assert!(!text.contains("owned_by"));
     assert_eq!(stack.mock.connection_count(), 0);
 }

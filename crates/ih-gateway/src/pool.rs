@@ -1,5 +1,5 @@
 //! One HTTP/1.1 pool per deployment. The socket dials `pinned` and never
-//! resolves DNS. HTTP/2 is deferred to Phase 4; this pool is HTTP/1.1 only.
+//! resolves DNS. See `docs/adr/0004-http1-pool.md`.
 
 use crate::config::UpstreamTarget;
 use bytes::Bytes;
@@ -51,10 +51,16 @@ impl Conn {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum BodyMode {
     Length(u64),
     Chunked,
     Close,
+}
+
+pub enum Buffered {
+    Fits(Bytes),
+    Overflow(Bytes),
 }
 
 pub struct OpenUpstream {
@@ -103,38 +109,21 @@ impl Pool {
 
     pub async fn send(
         self: &Arc<Self>,
-        target: &UpstreamTarget,
         header_block: &[u8],
         body: &[u8],
         started: Instant,
+        ttfb_timeout: Duration,
+        deadline: Instant,
     ) -> Result<OpenUpstream, UpstreamError> {
-        let deadline = started + target.total_timeout;
         let mut conn = self.checkout().await?;
         let overhead = write_request(&mut conn, header_block, body, started, deadline).await?;
-        let header_wait = target
-            .ttfb_timeout
-            .min(deadline.saturating_duration_since(Instant::now()));
+        let header_wait = ttfb_timeout.min(deadline.saturating_duration_since(Instant::now()));
         let parsed = match timeout(header_wait, conn.read_head()).await {
             Ok(Ok(parsed)) => parsed,
             Ok(Err(_)) => return Err(UpstreamError::Io),
             Err(_) => return Err(UpstreamError::Timeout),
         };
         let ttfb = started.elapsed();
-        if matches!(parsed.mode, BodyMode::Length(0)) {
-            let reusable = parsed.reusable && conn.buf_empty();
-            if reusable {
-                self.release(conn);
-            }
-            return Ok(OpenUpstream {
-                status: parsed.status,
-                headers: parsed.headers,
-                overhead,
-                ttfb,
-                conn: None,
-                mode: parsed.mode,
-                reusable,
-            });
-        }
         Ok(OpenUpstream {
             status: parsed.status,
             headers: parsed.headers,
@@ -303,6 +292,40 @@ impl Conn {
         }
     }
 
+    /// Read a retryable error body until `cap` or EOF.
+    /// One read can pass the cap by a single chunk. The caller commits on `Overflow`.
+    pub async fn buffer_error(
+        &mut self,
+        mode: &mut BodyMode,
+        cap: usize,
+        idle: Duration,
+        deadline: Instant,
+    ) -> Result<Buffered, UpstreamError> {
+        if let BodyMode::Length(len) = *mode {
+            if len > cap as u64 {
+                return Ok(Buffered::Overflow(Bytes::new()));
+            }
+        }
+        let mut got = Vec::new();
+        loop {
+            if Instant::now() >= deadline {
+                return Err(UpstreamError::Timeout);
+            }
+            let wait = idle.min(deadline.saturating_duration_since(Instant::now()));
+            match timeout(wait, self.next_data(mode)).await {
+                Err(_) => return Err(UpstreamError::Timeout),
+                Ok(Err(_)) => return Err(UpstreamError::Io),
+                Ok(Ok(None)) => return Ok(Buffered::Fits(Bytes::from(got))),
+                Ok(Ok(Some(chunk))) => {
+                    got.extend_from_slice(&chunk);
+                    if got.len() > cap {
+                        return Ok(Buffered::Overflow(Bytes::from(got)));
+                    }
+                }
+            }
+        }
+    }
+
     pub async fn next_data(&mut self, mode: &mut BodyMode) -> io::Result<Option<Bytes>> {
         match mode {
             BodyMode::Length(0) => Ok(None),
@@ -447,6 +470,13 @@ fn find_sep(buf: &[u8]) -> Option<usize> {
 
 fn find_crlf(buf: &[u8]) -> Option<usize> {
     buf.windows(2).position(|window| window == b"\r\n")
+}
+
+/// Pool a connection only after its body was fully consumed.
+pub fn release_complete(pool: &Pool, conn: Conn, reusable: bool) {
+    if reusable && conn.buf_empty() {
+        pool.release(conn);
+    }
 }
 
 pub fn request_head(

@@ -19,6 +19,9 @@ pub enum Script {
     AfterChunk { first: Bytes, rest: Bytes },
     /// First connection uses `first_status`. Later connections use 200 and `body`.
     StatusThenOk { first_status: u16, body: Bytes },
+    /// First connection reads the request and waits until the client drops.
+    /// Later connections write 200 and `body`.
+    StallFirst { body: Bytes },
     /// Headers, then write until the client goes away.
     Drip,
     /// One chunk, flushed, then a TCP reset.
@@ -115,6 +118,14 @@ async fn handle(
             Script::StatusThenOk { first_status, body } => {
                 let status = if index == 0 { *first_status } else { 200 };
                 write_fixed(&mut stream, status, body).await?;
+            }
+            Script::StallFirst { body } => {
+                if index == 0 {
+                    let mut buf = [0u8; 1];
+                    let _ = stream.read(&mut buf).await;
+                    return Ok(());
+                }
+                write_fixed(&mut stream, 200, body).await?;
             }
             Script::StallHeaders => {
                 let mut buf = [0u8; 1];

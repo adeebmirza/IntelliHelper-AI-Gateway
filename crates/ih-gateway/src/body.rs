@@ -8,7 +8,7 @@ use http_body::Frame;
 use http_body_util::Full;
 use hyper::body::Body;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -53,6 +53,36 @@ impl Drop for Inflight {
     }
 }
 
+/// Held until the upstream body finishes, including a streamed response.
+pub struct DeploymentPermit {
+    count: Arc<AtomicU32>,
+}
+
+impl DeploymentPermit {
+    pub fn try_acquire(count: &Arc<AtomicU32>, limit: u32) -> Option<Self> {
+        loop {
+            let current = count.load(Ordering::Relaxed);
+            if current >= limit {
+                return None;
+            }
+            if count
+                .compare_exchange(current, current + 1, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Some(Self {
+                    count: Arc::clone(count),
+                });
+            }
+        }
+    }
+}
+
+impl Drop for DeploymentPermit {
+    fn drop(&mut self) {
+        self.count.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub struct Done {
     pub status: u16,
     pub started: Instant,
@@ -62,6 +92,7 @@ pub struct Done {
     pub stream_error: &'static [u8],
     pub metrics: Arc<Metrics>,
     pub inflight: Option<Inflight>,
+    pub deployment: Option<DeploymentPermit>,
 }
 
 enum Inner {
@@ -95,6 +126,7 @@ impl Drop for ChanBody {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_stream(
     conn: Conn,
     pool: Arc<Pool>,
@@ -102,14 +134,18 @@ pub fn spawn_stream(
     reusable: bool,
     idle: Duration,
     deadline: Instant,
+    prefix: Bytes,
     done: Done,
 ) -> RespBody {
     let exact_length = match &mode {
-        BodyMode::Length(length) => Some(*length),
+        BodyMode::Length(length) => Some(*length + prefix.len() as u64),
         BodyMode::Chunked | BodyMode::Close => None,
     };
     let (tx, rx) = mpsc::channel(4);
     let task = tokio::spawn(async move {
+        if !prefix.is_empty() && tx.send(prefix).await.is_err() {
+            return;
+        }
         let limit = PumpLimit {
             idle,
             deadline,
@@ -124,6 +160,7 @@ pub fn spawn_stream(
             done.status,
             done.started.elapsed(),
         );
+        drop(done.deployment);
         drop(done.inflight);
     });
     RespBody {
