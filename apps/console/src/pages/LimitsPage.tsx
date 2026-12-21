@@ -1,13 +1,37 @@
 import { useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "../api";
+import { errorMessage } from "../lib/api/errors";
+import {
+  useBudgetsQuery,
+  useDeleteBudgetMutation,
+  usePutBudgetMutation,
+  useRateLimitsQuery,
+  useScopeCatalogQuery,
+} from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
 import { RateLimitForm } from "../components/RateLimitForm";
-import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
-import { loadScopeCatalog } from "../data";
+import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import type { Period, ScopeType } from "../types";
-import { useAsync } from "../useAsync";
+
+import { Button } from "../ui-kit/components/ui/button";
+import { Input } from "../ui-kit/components/ui/input";
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import {
+  TypographyH2,
+  TypographyH3,
+  TypographyH4,
+} from "../ui-kit/components/ui/typography";
 
 interface ScopeOption {
   id: string;
@@ -23,12 +47,8 @@ export function LimitsPage() {
   const [period, setPeriod] = useState<Period>("day");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const catalog = useAsync(
-    () => (orgId ? loadScopeCatalog(orgId) : Promise.resolve({ teams: [], projects: [], keys: [] })),
-    [orgId],
-  );
+  const catalog = queryView(useScopeCatalogQuery(orgId));
 
   const options: ScopeOption[] = [];
   if (orgId && scopeType === "org") {
@@ -68,15 +88,10 @@ export function LimitsPage() {
   const active = options.find((option) => option.id === scopeId) ?? options[0] ?? null;
   const activeScopeId = active?.id ?? "";
 
-  const limits = useAsync(
-    () =>
-      activeScopeId ? api.rateLimits(scopeType, activeScopeId) : Promise.resolve([]),
-    [scopeType, activeScopeId],
-  );
-  const budgets = useAsync(
-    () => (activeScopeId ? api.budgets(scopeType, activeScopeId) : Promise.resolve([])),
-    [scopeType, activeScopeId],
-  );
+  const limits = queryView(useRateLimitsQuery(scopeType, activeScopeId));
+  const budgets = queryView(useBudgetsQuery(scopeType, activeScopeId));
+  const putBudget = usePutBudgetMutation(scopeType, activeScopeId);
+  const deleteBudget = useDeleteBudgetMutation(scopeType, activeScopeId);
 
   const scope = { orgId: orgId ?? "", teamId: active?.teamId, environment: active?.environment };
   const canWriteLimits = Boolean(
@@ -89,45 +104,32 @@ export function LimitsPage() {
     if (!activeScopeId) {
       return;
     }
-    setSubmitting(true);
     setError(null);
-    try {
-      await api.putBudget({
-        scope_type: scopeType,
-        scope_id: activeScopeId,
-        period,
-        amount_micro_usd: Number(amount),
-      });
-      setAmount("");
-      budgets.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
+    putBudget.mutate(
+      { period, amount_micro_usd: Number(amount) },
+      {
+        onSuccess: () => setAmount(""),
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
   }
 
-  async function removeBudget(target: Period) {
+  function removeBudget(target: Period) {
     if (!activeScopeId) {
       return;
     }
     setError(null);
-    try {
-      await api.deleteBudget(scopeType, activeScopeId, target);
-      budgets.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    deleteBudget.mutate(target, { onError: (err) => setError(errorMessage(err)) });
   }
 
   return (
-    <section>
-      <h2>Limits</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Limits</TypographyH2>
       {catalog.loading ? <Loading /> : null}
       {catalog.error ? <ErrorBanner message={catalog.error} onRetry={catalog.reload} /> : null}
 
       <Field id="limit-scope-type" label="Scope">
-        <select
+        <NativeSelect
           id="limit-scope-type"
           value={scopeType}
           onChange={(event) => {
@@ -139,11 +141,11 @@ export function LimitsPage() {
           <option value="team">Team</option>
           <option value="project">Project</option>
           <option value="key">Key</option>
-        </select>
+        </NativeSelect>
       </Field>
       {options.length > 0 ? (
         <Field id="limit-scope" label="Target">
-          <select
+          <NativeSelect
             id="limit-scope"
             value={activeScopeId}
             onChange={(event) => setScopeId(event.target.value)}
@@ -153,7 +155,7 @@ export function LimitsPage() {
                 {option.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </Field>
       ) : (
         <EmptyState>Nothing to limit at this scope yet.</EmptyState>
@@ -161,7 +163,7 @@ export function LimitsPage() {
 
       {activeScopeId ? (
         <>
-          <h3>Rate limits</h3>
+          <TypographyH3 className="text-xl">Rate limits</TypographyH3>
           {limits.loading ? <Loading rows={2} /> : null}
           {limits.error ? <ErrorBanner message={limits.error} onRetry={limits.reload} /> : null}
           {!limits.loading && !limits.error && limits.data?.length === 0 ? (
@@ -175,58 +177,58 @@ export function LimitsPage() {
             onChanged={limits.reload}
           />
 
-          <h3>Budgets</h3>
+          <TypographyH3 className="text-xl">Budgets</TypographyH3>
           {budgets.loading ? <Loading rows={2} /> : null}
           {budgets.error ? <ErrorBanner message={budgets.error} onRetry={budgets.reload} /> : null}
           {!budgets.loading && !budgets.error && budgets.data?.length === 0 ? (
             <EmptyState>No budget. Spend is not capped.</EmptyState>
           ) : null}
           {budgets.data && budgets.data.length > 0 ? (
-            <table>
-              <caption>Budgets for this scope</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Period</th>
-                  <th scope="col">Amount (micro-USD)</th>
-                  <th scope="col">Action</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table>
+              <TableCaption>Budgets for this scope</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Period</TableHead>
+                  <TableHead scope="col">Amount (micro-USD)</TableHead>
+                  <TableHead scope="col">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {budgets.data.map((budget) => (
-                  <tr key={budget.period}>
-                    <td>{budget.period}</td>
-                    <td>{budget.amount_micro_usd}</td>
-                    <td>
+                  <TableRow key={budget.period}>
+                    <TableCell>{budget.period}</TableCell>
+                    <TableCell>{budget.amount_micro_usd}</TableCell>
+                    <TableCell>
                       {canWriteBudgets ? (
-                        <button
+                        <Button
                           type="button"
-                          onClick={() => void removeBudget(budget.period as Period)}
+                          onClick={() => removeBudget(budget.period as Period)}
                         >
                           Delete
-                        </button>
+                        </Button>
                       ) : null}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           ) : null}
 
           {canWriteBudgets ? (
-            <form onSubmit={(event) => void saveBudget(event)}>
-              <h4>Set a budget</h4>
+            <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void saveBudget(event)}>
+              <TypographyH4 className="text-base">Set a budget</TypographyH4>
               <Field id="budget-period" label="Period" hint="UTC.">
-                <select
+                <NativeSelect
                   id="budget-period"
                   value={period}
                   onChange={(event) => setPeriod(event.target.value as Period)}
                 >
                   <option value="day">day</option>
                   <option value="month">month</option>
-                </select>
+                </NativeSelect>
               </Field>
               <Field id="budget-amount" label="Amount (micro-USD)">
-                <input
+                <Input
                   id="budget-amount"
                   type="number"
                   min={0}
@@ -236,13 +238,11 @@ export function LimitsPage() {
                 />
               </Field>
               {error ? (
-                <p className="state error" role="alert">
-                  {error}
-                </p>
+                <FormError>{error}</FormError>
               ) : null}
-              <button type="submit" disabled={submitting}>
+              <Button type="submit" disabled={putBudget.isPending} variant="primary">
                 Save budget
-              </button>
+              </Button>
             </form>
           ) : null}
         </>

@@ -2,8 +2,11 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { api, errorMessage } from "../api";
-import { Field } from "../components/States";
+import { Field, FormError } from "../components/States";
 import { useSession } from "../session";
+import { Button } from "../ui-kit/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
+import { PasswordInput } from "../ui-kit/components/ui/password-input";
 
 export function ChangePasswordPage() {
   const { refresh } = useSession();
@@ -31,40 +34,42 @@ export function ChangePasswordPage() {
   }
 
   return (
-    <main className="centered">
-      <h1>Change your password</h1>
-      <p>The first sign-in uses a generated password. Replace it before you continue.</p>
-      <form onSubmit={(event) => void submit(event)}>
-        <Field id="current-password" label="Current password">
-          <input
-            id="current-password"
-            type="password"
-            autoComplete="current-password"
-            value={current}
-            onChange={(event) => setCurrent(event.target.value)}
-            required
-          />
-        </Field>
-        <Field id="new-password" label="New password" hint="At least 12 characters.">
-          <input
-            id="new-password"
-            type="password"
-            autoComplete="new-password"
-            minLength={12}
-            value={next}
-            onChange={(event) => setNext(event.target.value)}
-            required
-          />
-        </Field>
-        {error ? (
-          <p className="state error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <button type="submit" disabled={submitting}>
-          Save password
-        </button>
-      </form>
+    <main className="flex min-h-svh items-center justify-center bg-background p-6">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>Change your password</CardTitle>
+          <CardDescription>
+            The first sign-in uses a generated password. Replace it before you continue.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+            <Field id="current-password" label="Current password">
+              <PasswordInput
+                id="current-password"
+                autoComplete="current-password"
+                value={current}
+                onChange={(event) => setCurrent(event.target.value)}
+                required
+              />
+            </Field>
+            <Field id="new-password" label="New password" hint="At least 12 characters.">
+              <PasswordInput
+                id="new-password"
+                autoComplete="new-password"
+                minLength={12}
+                value={next}
+                onChange={(event) => setNext(event.target.value)}
+                required
+              />
+            </Field>
+            {error ? <FormError>{error}</FormError> : null}
+            <Button type="submit" variant="primary" disabled={submitting}>
+              Save password
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </main>
   );
 }

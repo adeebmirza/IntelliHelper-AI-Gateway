@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuditPage } from "../src/pages/AuditPage";
-import { SessionProvider } from "../src/session";
+import { renderWithSession } from "./query";
 import type { Me, Org } from "../src/types";
 
 const me: Me = {
@@ -74,11 +74,7 @@ afterEach(() => {
 describe("audit page", () => {
   it("renders events and queries the audit endpoint", async () => {
     const user = userEvent.setup();
-    render(
-      <SessionProvider>
-        <AuditPage />
-      </SessionProvider>,
-    );
+    renderWithSession(<AuditPage />);
 
     expect(await screen.findByRole("cell", { name: "key.create" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "virtual_key" })).toBeInTheDocument();

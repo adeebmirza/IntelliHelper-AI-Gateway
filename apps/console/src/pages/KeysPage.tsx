@@ -1,13 +1,35 @@
 import { useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "../api";
+import { errorMessage } from "../lib/api/errors";
+import {
+  useCreateKeyMutation,
+  useKeysQuery,
+  useRevokeKeyMutation,
+  useTeamsWithProjectsQuery,
+} from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
 import { ShowOnceModal } from "../components/ShowOnceModal";
-import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
-import { loadTeamsWithProjects } from "../data";
+import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import type { Project } from "../types";
-import { useAsync } from "../useAsync";
+
+import { Button } from "../ui-kit/components/ui/button";
+import { Input } from "../ui-kit/components/ui/input";
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import {
+  TypographyH2,
+  TypographyH3,
+} from "../ui-kit/components/ui/typography";
 
 interface ProjectOption {
   project: Project;
@@ -21,13 +43,9 @@ export function KeysPage() {
   const [expiresOn, setExpiresOn] = useState("");
   const [allowlist, setAllowlist] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const [issued, setIssued] = useState<string | null>(null);
 
-  const teams = useAsync(
-    () => (orgId ? loadTeamsWithProjects(orgId) : Promise.resolve([])),
-    [orgId],
-  );
+  const teams = queryView(useTeamsWithProjectsQuery(orgId));
   const options: ProjectOption[] = (teams.data ?? []).flatMap((entry) =>
     entry.projects.map((project) => ({
       project,
@@ -36,10 +54,9 @@ export function KeysPage() {
   );
   const selected = options.find((option) => option.project.id === projectId) ?? null;
 
-  const keys = useAsync(
-    () => (projectId ? api.keys(projectId) : Promise.resolve([])),
-    [projectId],
-  );
+  const keys = queryView(useKeysQuery(projectId));
+  const createKey = useCreateKeyMutation(projectId);
+  const revokeKey = useRevokeKeyMutation(projectId);
 
   const canCreate = Boolean(
     me &&
@@ -63,43 +80,37 @@ export function KeysPage() {
     if (!projectId) {
       return;
     }
-    setSubmitting(true);
     setError(null);
-    try {
-      const models = allowlist
-        .split(",")
-        .map((model) => model.trim())
-        .filter((model) => model.length > 0);
-      const created = await api.createKey(projectId, {
+    const models = allowlist
+      .split(",")
+      .map((model) => model.trim())
+      .filter((model) => model.length > 0);
+    createKey.mutate(
+      {
         name,
         expires_at: expiresOn ? new Date(`${expiresOn}T00:00:00Z`).toISOString() : null,
         model_allowlist: models.length > 0 ? models : null,
-      });
-      setName("");
-      setExpiresOn("");
-      setAllowlist("");
-      setIssued(created.token);
-      keys.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
+      },
+      {
+        onSuccess: (created) => {
+          setName("");
+          setExpiresOn("");
+          setAllowlist("");
+          setIssued(created.token);
+        },
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
   }
 
-  async function revoke(keyId: string) {
+  function revoke(keyId: string) {
     setError(null);
-    try {
-      await api.revokeKey(keyId);
-      keys.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    revokeKey.mutate(keyId, { onError: (err) => setError(errorMessage(err)) });
   }
 
   return (
-    <section>
-      <h2>API keys</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">API keys</TypographyH2>
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && options.length === 0 ? (
@@ -108,7 +119,7 @@ export function KeysPage() {
 
       {options.length > 0 ? (
         <Field id="key-project" label="Project">
-          <select
+          <NativeSelect
             id="key-project"
             value={projectId}
             onChange={(event) => setProjectId(event.target.value)}
@@ -119,7 +130,7 @@ export function KeysPage() {
                 {option.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </Field>
       ) : null}
 
@@ -131,42 +142,42 @@ export function KeysPage() {
             <EmptyState>No keys.</EmptyState>
           ) : null}
           {keys.data && keys.data.length > 0 ? (
-            <table>
-              <caption>Keys in this project</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Prefix</th>
-                  <th scope="col">Created</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Action</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table>
+              <TableCaption>Keys in this project</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Name</TableHead>
+                  <TableHead scope="col">Prefix</TableHead>
+                  <TableHead scope="col">Created</TableHead>
+                  <TableHead scope="col">Status</TableHead>
+                  <TableHead scope="col">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {keys.data.map((key) => (
-                  <tr key={key.id}>
-                    <td>{key.name}</td>
-                    <td>{key.prefix}</td>
-                    <td>{key.created_at}</td>
-                    <td>{key.revoked_at ? `revoked ${key.revoked_at}` : "active"}</td>
-                    <td>
+                  <TableRow key={key.id}>
+                    <TableCell>{key.name}</TableCell>
+                    <TableCell>{key.prefix}</TableCell>
+                    <TableCell>{key.created_at}</TableCell>
+                    <TableCell>{key.revoked_at ? `revoked ${key.revoked_at}` : "active"}</TableCell>
+                    <TableCell>
                       {key.revoked_at ? null : (
-                        <button type="button" onClick={() => void revoke(key.id)}>
+                        <Button type="button" onClick={() => revoke(key.id)}>
                           Revoke
-                        </button>
+                        </Button>
                       )}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           ) : null}
 
           {canCreate ? (
-            <form onSubmit={(event) => void create(event)}>
-              <h3>Issue a key</h3>
+            <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
+              <TypographyH3 className="text-xl">Issue a key</TypographyH3>
               <Field id="key-name" label="Name">
-                <input
+                <Input
                   id="key-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -174,7 +185,7 @@ export function KeysPage() {
                 />
               </Field>
               <Field id="key-expires" label="Expires on" hint="Optional. UTC date.">
-                <input
+                <Input
                   id="key-expires"
                   type="date"
                   value={expiresOn}
@@ -186,20 +197,18 @@ export function KeysPage() {
                 label="Model allowlist"
                 hint="Optional. Comma-separated model names."
               >
-                <input
+                <Input
                   id="key-allowlist"
                   value={allowlist}
                   onChange={(event) => setAllowlist(event.target.value)}
                 />
               </Field>
               {error ? (
-                <p className="state error" role="alert">
-                  {error}
-                </p>
+                <FormError>{error}</FormError>
               ) : null}
-              <button type="submit" disabled={submitting}>
+              <Button type="submit" disabled={createKey.isPending} variant="primary">
                 Issue key
-              </button>
+              </Button>
             </form>
           ) : null}
         </>

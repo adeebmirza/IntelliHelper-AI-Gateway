@@ -1,0 +1,120 @@
+@layer theme {
+  /* Light — paper SaaS: near-white stage, violet CTAs, pastel accents */
+  :root[data-theme="aurora"] {
+    --background: oklch(0.985 0.006 286);
+    --foreground: oklch(0.23 0.028 280);
+    --surface: oklch(1 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.23 0.028 280);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.23 0.028 280);
+    --primary: oklch(0.55 0.23 292);
+    --primary-foreground: oklch(0.99 0 0);
+    --secondary: oklch(0.96 0.012 292);
+    --secondary-foreground: oklch(0.28 0.04 286);
+    --muted: oklch(0.965 0.008 286);
+    --muted-foreground: oklch(0.42 0.02 280);
+    --accent: oklch(0.58 0.21 292);
+    --accent-foreground: oklch(0.99 0 0);
+    --destructive: oklch(0.55 0.2 25);
+    --destructive-foreground: oklch(0.99 0 0);
+    --border: oklch(0.91 0.01 286);
+    --input: oklch(0.93 0.01 286);
+    --ring: oklch(0.55 0.23 292 / 0.45);
+    --shadow-color: oklch(0.4 0.04 280);
+
+    --glass-blur: 0px;
+    --glass-saturation: 100%;
+    --glass-blur-heavy: 0px;
+    --glass-border: oklch(0.91 0.01 286);
+    --glass-highlight: oklch(1 0 0);
+    --glass-shadow: 0 1px 2px oklch(0.4 0.04 280 / 0.05), 0 10px 28px oklch(0.4 0.04 280 / 0.04);
+    --glass-shadow-hover: 0 1px 2px oklch(0.4 0.04 280 / 0.06), 0 12px 32px oklch(0.4 0.04 280 / 0.06);
+    --glass-shadow-pressed: inset 0 1px 2px oklch(0.4 0.04 280 / 0.06);
+    --glass-inset: none;
+    --glass-shimmer: transparent;
+
+    --button-filled-bg: var(--primary);
+    --button-filled-text: var(--primary-foreground);
+    --button-filled-border: transparent;
+    --button-filled-text-shadow: none;
+
+    --button-destructive-bg: var(--destructive);
+    --button-destructive-text: var(--destructive-foreground);
+    --button-destructive-border: transparent;
+
+    --button-tonal-bg: var(--secondary);
+    --button-tonal-text: var(--secondary-foreground);
+    --button-tonal-border: var(--border);
+
+    --button-outline-bg: var(--surface);
+    --button-outline-text: var(--foreground);
+    --button-outline-border: var(--border);
+
+    --button-ghost-text: var(--foreground);
+    --button-ghost-hover-bg: var(--muted);
+
+    --mesh-1: oklch(0.82 0.08 292 / 0.22);
+    --mesh-2: oklch(0.86 0.06 240 / 0.18);
+    --mesh-3: oklch(0.88 0.05 320 / 0.16);
+  }
+
+  :root[data-theme="aurora"].dark {
+    --background: oklch(0.18 0.03 280);
+    --foreground: oklch(0.96 0.01 286);
+    --surface: oklch(0.22 0.03 280);
+    --card: oklch(0.23 0.03 280);
+    --card-foreground: oklch(0.96 0.01 286);
+    --popover: oklch(0.22 0.03 280);
+    --popover-foreground: oklch(0.96 0.01 286);
+    --primary: oklch(0.72 0.16 292);
+    --primary-foreground: oklch(0.16 0.04 292);
+    --secondary: oklch(0.28 0.03 280);
+    --secondary-foreground: oklch(0.94 0.01 286);
+    --muted: oklch(0.26 0.03 280);
+    --muted-foreground: oklch(0.72 0.02 280);
+    --accent: oklch(0.74 0.16 292);
+    --accent-foreground: oklch(0.16 0.04 292);
+    --destructive: oklch(0.64 0.18 25);
+    --destructive-foreground: oklch(0.99 0 0);
+    --border: oklch(0.34 0.03 280 / 0.7);
+    --input: oklch(0.3 0.03 280 / 0.8);
+    --ring: oklch(0.72 0.16 292 / 0.5);
+    --shadow-color: oklch(0.08 0.02 280);
+
+    --glass-blur: 0px;
+    --glass-saturation: 100%;
+    --glass-blur-heavy: 0px;
+    --glass-border: oklch(0.36 0.03 280 / 0.75);
+    --glass-highlight: oklch(1 0 0 / 0.06);
+    --glass-shadow: 0 8px 28px oklch(0 0 0 / 0.28);
+    --glass-shadow-hover: 0 12px 36px oklch(0 0 0 / 0.34);
+    --glass-shadow-pressed: inset 0 1px 3px oklch(0 0 0 / 0.28);
+    --glass-inset: none;
+    --glass-shimmer: transparent;
+
+    --button-filled-bg: var(--primary);
+    --button-filled-text: var(--primary-foreground);
+    --button-filled-border: transparent;
+    --button-filled-text-shadow: none;
+
+    --button-destructive-bg: var(--destructive);
+    --button-destructive-text: var(--destructive-foreground);
+    --button-destructive-border: transparent;
+
+    --button-tonal-bg: var(--secondary);
+    --button-tonal-text: var(--secondary-foreground);
+    --button-tonal-border: var(--border);
+
+    --button-outline-bg: var(--surface);
+    --button-outline-text: var(--foreground);
+    --button-outline-border: var(--border);
+
+    --button-ghost-text: var(--foreground);
+    --button-ghost-hover-bg: var(--muted);
+
+    --mesh-1: oklch(0.4 0.1 292 / 0.35);
+    --mesh-2: oklch(0.35 0.08 240 / 0.28);
+    --mesh-3: oklch(0.38 0.1 320 / 0.24);
+  }
+}

@@ -1,0 +1,121 @@
+@layer theme {
+  /* Light — Plum #381932 on Milk #FFF3E6. Paper surfaces, ink for type and CTAs. */
+  :root[data-theme="plum"] {
+    --background: #FFF3E6;
+    --foreground: #381932;
+    --surface: oklch(0.980 0.011 69.8);
+    --card: oklch(0.976 0.008 69.8);
+    --card-foreground: #381932;
+    --popover: oklch(0.976 0.008 69.8);
+    --popover-foreground: #381932;
+    --primary: #381932;
+    --primary-foreground: #FFF3E6;
+    --secondary: oklch(0.942 0.018 69.8);
+    --secondary-foreground: #381932;
+    --muted: oklch(0.954 0.015 69.8);
+    --muted-foreground: oklch(0.338 0.031 334.9);
+    --accent: oklch(0.323 0.056 334.9);
+    --accent-foreground: #FFF3E6;
+    --destructive: oklch(0.550 0.200 25.0);
+    --destructive-foreground: oklch(0.99 0 0);
+    --border: oklch(0.900 0.018 69.8);
+    --input: oklch(0.930 0.016 69.8);
+    --ring: oklch(0.268 0.062 334.9 / 0.45);
+    --shadow-color: #381932;
+
+    --glass-blur: 0px;
+    --glass-saturation: 100%;
+    --glass-blur-heavy: 0px;
+    --glass-border: oklch(0.900 0.018 69.8);
+    --glass-highlight: oklch(0.980 0.011 69.8);
+    --glass-shadow: 0 1px 2px oklch(0.268 0.062 334.9 / 0.05), 0 10px 28px oklch(0.268 0.062 334.9 / 0.04);
+    --glass-shadow-hover: 0 1px 2px oklch(0.268 0.062 334.9 / 0.06), 0 12px 32px oklch(0.268 0.062 334.9 / 0.06);
+    --glass-shadow-pressed: inset 0 1px 2px oklch(0.268 0.062 334.9 / 0.06);
+    --glass-inset: none;
+    --glass-shimmer: transparent;
+
+    --button-filled-bg: var(--primary);
+    --button-filled-text: var(--primary-foreground);
+    --button-filled-border: transparent;
+    --button-filled-text-shadow: none;
+
+    --button-destructive-bg: var(--destructive);
+    --button-destructive-text: var(--destructive-foreground);
+    --button-destructive-border: transparent;
+
+    --button-tonal-bg: var(--secondary);
+    --button-tonal-text: var(--secondary-foreground);
+    --button-tonal-border: var(--border);
+
+    --button-outline-bg: var(--surface);
+    --button-outline-text: var(--foreground);
+    --button-outline-border: var(--border);
+
+    --button-ghost-text: var(--foreground);
+    --button-ghost-hover-bg: var(--muted);
+
+    --mesh-1: oklch(0.268 0.062 334.9 / 0.2);
+    --mesh-2: oklch(0.323 0.056 334.9 / 0.14);
+    --mesh-3: oklch(0.268 0.062 334.9 / 0.08);
+  }
+
+  /* Dark — plum ground, milk type. */
+  :root[data-theme="plum"].dark {
+    --background: #381932;
+    --foreground: #FFF3E6;
+    --surface: oklch(0.308 0.055 334.9);
+    --card: oklch(0.328 0.051 334.9);
+    --card-foreground: #FFF3E6;
+    --popover: oklch(0.308 0.055 334.9);
+    --popover-foreground: #FFF3E6;
+    --primary: #FFF3E6;
+    --primary-foreground: #381932;
+    --secondary: oklch(0.343 0.045 334.9);
+    --secondary-foreground: #FFF3E6;
+    --muted: oklch(0.313 0.050 334.9);
+    --muted-foreground: oklch(0.920 0.014 69.8);
+    --accent: oklch(0.940 0.018 69.8);
+    --accent-foreground: #381932;
+    --destructive: oklch(0.640 0.180 25.0);
+    --destructive-foreground: oklch(0.99 0 0);
+    --border: oklch(0.368 0.025 334.9 / 0.7);
+    --input: oklch(0.323 0.040 334.9 / 0.8);
+    --ring: oklch(0.970 0.022 69.8 / 0.5);
+    --shadow-color: #381932;
+
+    --glass-blur: 0px;
+    --glass-saturation: 100%;
+    --glass-blur-heavy: 0px;
+    --glass-border: oklch(0.368 0.025 334.9 / 0.75);
+    --glass-highlight: oklch(1 0 0 / 0.06);
+    --glass-shadow: 0 8px 28px oklch(0 0 0 / 0.28);
+    --glass-shadow-hover: 0 12px 36px oklch(0 0 0 / 0.34);
+    --glass-shadow-pressed: inset 0 1px 3px oklch(0 0 0 / 0.28);
+    --glass-inset: none;
+    --glass-shimmer: transparent;
+
+    --button-filled-bg: var(--primary);
+    --button-filled-text: var(--primary-foreground);
+    --button-filled-border: transparent;
+    --button-filled-text-shadow: none;
+
+    --button-destructive-bg: var(--destructive);
+    --button-destructive-text: var(--destructive-foreground);
+    --button-destructive-border: transparent;
+
+    --button-tonal-bg: var(--secondary);
+    --button-tonal-text: var(--secondary-foreground);
+    --button-tonal-border: var(--border);
+
+    --button-outline-bg: var(--surface);
+    --button-outline-text: var(--foreground);
+    --button-outline-border: var(--border);
+
+    --button-ghost-text: var(--foreground);
+    --button-ghost-hover-bg: var(--muted);
+
+    --mesh-1: oklch(0.970 0.022 69.8 / 0.22);
+    --mesh-2: oklch(0.970 0.022 69.8 / 0.16);
+    --mesh-3: oklch(0.970 0.022 69.8 / 0.1);
+  }
+}

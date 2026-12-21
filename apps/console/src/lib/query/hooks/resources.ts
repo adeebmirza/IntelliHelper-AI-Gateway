@@ -1,0 +1,271 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import type { Environment, Period, ScopeType } from "../../../types";
+import { rest } from "../../api/singleton";
+import { loadScopeCatalog, loadTeamsWithProjects } from "../../catalog";
+import { queryKeys } from "../../query-keys";
+import type { PutRouteBody } from "../../api/rest/routes";
+
+function enabledId(id: string | null | undefined): id is string {
+  return Boolean(id);
+}
+
+export function useTeamsQuery(orgId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.teams(orgId ?? ""),
+    enabled: enabledId(orgId),
+    queryFn: () => rest.teams(orgId as string),
+  });
+}
+
+export function useTeamMembersQuery(teamId: string) {
+  return useQuery({
+    queryKey: queryKeys.teamMembers(teamId),
+    enabled: enabledId(teamId),
+    queryFn: () => rest.teamMembers(teamId),
+  });
+}
+
+export function useCreateTeamMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; slug: string }) => rest.createTeam(orgId as string, body.name, body.slug),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.teams(orgId) });
+    },
+  });
+}
+
+export function useTeamsWithProjectsQuery(orgId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.teamsWithProjects(orgId ?? ""),
+    enabled: enabledId(orgId),
+    queryFn: () => loadTeamsWithProjects(orgId as string),
+  });
+}
+
+export function useCreateProjectMutation(teamId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; slug: string; environment: Environment }) =>
+      rest.createProject(teamId, body.name, body.slug, body.environment),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["org"] });
+    },
+  });
+}
+
+export function useScopeCatalogQuery(orgId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.scopeCatalog(orgId ?? ""),
+    enabled: enabledId(orgId) && enabled,
+    queryFn: () => loadScopeCatalog(orgId as string),
+  });
+}
+
+export function useKeysQuery(projectId: string) {
+  return useQuery({
+    queryKey: queryKeys.keys(projectId),
+    enabled: enabledId(projectId),
+    queryFn: () => rest.keys(projectId),
+  });
+}
+
+export function useCreateKeyMutation(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; expires_at: string | null; model_allowlist: string[] | null }) =>
+      rest.createKey(projectId, body),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.keys(projectId) });
+    },
+  });
+}
+
+export function useRevokeKeyMutation(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (keyId: string) => rest.revokeKey(keyId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.keys(projectId) });
+    },
+  });
+}
+
+export function useCredentialsQuery(orgId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.credentials(orgId ?? ""),
+    enabled: enabledId(orgId),
+    queryFn: () => rest.credentials(orgId as string),
+  });
+}
+
+export function useDeploymentsQuery(orgId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.deployments(orgId ?? ""),
+    enabled: enabledId(orgId),
+    queryFn: () => rest.deployments(orgId as string),
+  });
+}
+
+export function useCreateCredentialMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (
+      body: Parameters<typeof rest.createCredential>[1],
+    ) => rest.createCredential(orgId as string, body),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.credentials(orgId) });
+    },
+  });
+}
+
+export function useDeleteCredentialMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (credentialId: string) => rest.deleteCredential(credentialId),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.credentials(orgId) });
+    },
+  });
+}
+
+export function useCreateDeploymentMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Parameters<typeof rest.createDeployment>[1]) =>
+      rest.createDeployment(orgId as string, body),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+    },
+  });
+}
+
+export function useSetDeploymentEnabledMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { id: string; enabled: boolean }) => rest.setDeploymentEnabled(body.id, body.enabled),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+    },
+  });
+}
+
+export function useRoutesQuery(orgId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.routes(orgId ?? ""),
+    enabled: enabledId(orgId),
+    queryFn: () => rest.routes(orgId as string),
+  });
+}
+
+export function usePutRouteMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { projectId: string; model: string; policy: PutRouteBody }) =>
+      rest.putRoute(body.projectId, body.model, body.policy),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+    },
+  });
+}
+
+export function useRateLimitsQuery(scopeType: ScopeType, scopeId: string) {
+  return useQuery({
+    queryKey: queryKeys.rateLimits(scopeType, scopeId),
+    enabled: enabledId(scopeId),
+    queryFn: () => rest.rateLimits(scopeType, scopeId),
+  });
+}
+
+export function useBudgetsQuery(scopeType: ScopeType, scopeId: string) {
+  return useQuery({
+    queryKey: queryKeys.budgets(scopeType, scopeId),
+    enabled: enabledId(scopeId),
+    queryFn: () => rest.budgets(scopeType, scopeId),
+  });
+}
+
+export function usePutRateLimitMutation(scopeType: ScopeType, scopeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Parameters<typeof rest.putRateLimit>[0]) => rest.putRateLimit(body),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.rateLimits(scopeType, scopeId) });
+    },
+  });
+}
+
+export function useDeleteRateLimitMutation(scopeType: ScopeType, scopeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => rest.deleteRateLimit(scopeType, scopeId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.rateLimits(scopeType, scopeId) });
+    },
+  });
+}
+
+export function usePutBudgetMutation(scopeType: ScopeType, scopeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { period: Period; amount_micro_usd: number }) =>
+      rest.putBudget({
+        scope_type: scopeType,
+        scope_id: scopeId,
+        period: body.period,
+        amount_micro_usd: body.amount_micro_usd,
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.budgets(scopeType, scopeId) });
+    },
+  });
+}
+
+export function useDeleteBudgetMutation(scopeType: ScopeType, scopeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (period: Period) => rest.deleteBudget(scopeType, scopeId, period),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.budgets(scopeType, scopeId) });
+    },
+  });
+}
+
+export function useUsageQuery(orgId: string | null, projectId: string) {
+  return useQuery({
+    queryKey: queryKeys.usage(orgId ?? "", projectId),
+    enabled: enabledId(orgId),
+    queryFn: () => rest.usage(orgId as string, projectId || undefined),
+  });
+}
+
+export function useAuditQuery(orgId: string | null, action: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.audit(orgId ?? "", action),
+    enabled: enabledId(orgId) && enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      rest.audit(orgId as string, {
+        limit: 100,
+        action: action || undefined,
+        before: pageParam,
+      }),
+    getNextPageParam: (last) => last.next_before ?? undefined,
+  });
+}
+
+export function useRequestsQuery(orgId: string | null, projectId: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.requests(orgId ?? "", projectId),
+    enabled: enabledId(orgId) && enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      rest.requests(orgId as string, {
+        limit: 100,
+        project_id: projectId || undefined,
+        before: pageParam,
+      }),
+    getNextPageParam: (last) => last.next_before ?? undefined,
+  });
+}

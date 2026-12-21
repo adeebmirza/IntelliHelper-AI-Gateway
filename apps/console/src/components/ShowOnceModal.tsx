@@ -1,14 +1,38 @@
+import { Button } from "../ui-kit/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui-kit/components/ui/dialog";
+import { TypographyInlineCode } from "../ui-kit/components/ui/typography";
+
 export function ShowOnceModal({ token, onClose }: { token: string; onClose: () => void }) {
   return (
-    <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="show-once-title">
-        <h2 id="show-once-title">Copy this key now</h2>
-        <p>This is the only time the key is shown. It cannot be shown again.</p>
-        <code className="token">{token}</code>
-        <button type="button" autoFocus onClick={onClose}>
-          I have copied it
-        </button>
-      </div>
-    </div>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose();
+        }
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle id="show-once-title">Copy this key now</DialogTitle>
+          <DialogDescription>
+            This is the only time the key is shown. It cannot be shown again.
+          </DialogDescription>
+        </DialogHeader>
+        <TypographyInlineCode className="mt-4 block break-all">{token}</TypographyInlineCode>
+        <DialogFooter>
+          <Button type="button" variant="primary" autoFocus onClick={onClose}>
+            I have copied it
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

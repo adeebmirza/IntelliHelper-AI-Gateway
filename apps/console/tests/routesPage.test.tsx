@@ -1,9 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RoutesPage } from "../src/pages/RoutesPage";
-import { SessionProvider } from "../src/session";
+import { renderWithSession } from "./query";
 import type { Me, Org, Project, Route } from "../src/types";
 
 const me: Me = {
@@ -88,11 +88,7 @@ afterEach(() => {
 
 describe("routes page", () => {
   it("marks a reserved capability as not available", async () => {
-    render(
-      <SessionProvider>
-        <RoutesPage />
-      </SessionProvider>,
-    );
+    renderWithSession(<RoutesPage />);
 
     expect(await screen.findByText("Route policies")).toBeInTheDocument();
     const row = screen.getByRole("row", { name: /vision\.ocr/ });
@@ -102,11 +98,7 @@ describe("routes page", () => {
 
   it("says a reserved capability is not available in the editor", async () => {
     const user = userEvent.setup();
-    render(
-      <SessionProvider>
-        <RoutesPage />
-      </SessionProvider>,
-    );
+    renderWithSession(<RoutesPage />);
 
     const select = await screen.findByLabelText("Capability");
     await user.selectOptions(select, "image.generate");

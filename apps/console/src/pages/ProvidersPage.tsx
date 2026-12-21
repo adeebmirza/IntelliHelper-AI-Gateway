@@ -1,11 +1,38 @@
 import { useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "../api";
-import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { errorMessage } from "../lib/api/errors";
+import {
+  useCreateCredentialMutation,
+  useCreateDeploymentMutation,
+  useCredentialsQuery,
+  useDeleteCredentialMutation,
+  useDeploymentsQuery,
+  useSetDeploymentEnabledMutation,
+} from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
+import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import { CAPABILITIES, PROVIDERS, type Capability, type ProviderName } from "../types";
-import { useAsync } from "../useAsync";
+
+import { Button } from "../ui-kit/components/ui/button";
+import { Input } from "../ui-kit/components/ui/input";
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import { PasswordInput } from "../ui-kit/components/ui/password-input";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import {
+  TypographyH2,
+  TypographyH3,
+  TypographyH4,
+} from "../ui-kit/components/ui/typography";
 
 export function ProvidersPage() {
   const { me, orgId } = useSession();
@@ -15,22 +42,18 @@ export function ProvidersPage() {
   const [secret, setSecret] = useState("");
   const [anthropicVersion, setAnthropicVersion] = useState("");
   const [credentialError, setCredentialError] = useState<string | null>(null);
-  const [savingCredential, setSavingCredential] = useState(false);
 
   const [credentialId, setCredentialId] = useState("");
   const [providerModel, setProviderModel] = useState("");
   const [capability, setCapability] = useState<Capability>("text.chat");
   const [deploymentError, setDeploymentError] = useState<string | null>(null);
-  const [savingDeployment, setSavingDeployment] = useState(false);
 
-  const credentials = useAsync(
-    () => (orgId ? api.credentials(orgId) : Promise.resolve([])),
-    [orgId],
-  );
-  const deployments = useAsync(
-    () => (orgId ? api.deployments(orgId) : Promise.resolve([])),
-    [orgId],
-  );
+  const credentials = queryView(useCredentialsQuery(orgId));
+  const deployments = queryView(useDeploymentsQuery(orgId));
+  const createCredentialMutation = useCreateCredentialMutation(orgId);
+  const deleteCredential = useDeleteCredentialMutation(orgId);
+  const createDeploymentMutation = useCreateDeploymentMutation(orgId);
+  const setDeploymentEnabled = useSetDeploymentEnabledMutation(orgId);
 
   const canWriteCredentials = Boolean(
     me && orgId && allowsAnyTeam(me, "credential.create", orgId),
@@ -47,75 +70,64 @@ export function ProvidersPage() {
     if (!orgId) {
       return;
     }
-    setSavingCredential(true);
     setCredentialError(null);
-    try {
-      await api.createCredential(orgId, {
+    createCredentialMutation.mutate(
+      {
         name,
         provider,
         base_url: baseUrl,
         secret,
         anthropic_version_default: anthropicVersion.trim() ? anthropicVersion.trim() : null,
-      });
-      setName("");
-      setBaseUrl("");
-      setSecret("");
-      setAnthropicVersion("");
-      credentials.reload();
-    } catch (err) {
-      setCredentialError(errorMessage(err));
-    } finally {
-      setSavingCredential(false);
-    }
+      },
+      {
+        onSuccess: () => {
+          setName("");
+          setBaseUrl("");
+          setSecret("");
+          setAnthropicVersion("");
+        },
+        onError: (err) => setCredentialError(errorMessage(err)),
+      },
+    );
   }
 
-  async function removeCredential(id: string) {
+  function removeCredential(id: string) {
     setCredentialError(null);
-    try {
-      await api.deleteCredential(id);
-      credentials.reload();
-    } catch (err) {
-      setCredentialError(errorMessage(err));
-    }
+    deleteCredential.mutate(id, { onError: (err) => setCredentialError(errorMessage(err)) });
   }
 
-  async function createDeployment(event: FormEvent) {
+  function createDeployment(event: FormEvent) {
     event.preventDefault();
     if (!orgId) {
       return;
     }
-    setSavingDeployment(true);
     setDeploymentError(null);
-    try {
-      await api.createDeployment(orgId, {
+    createDeploymentMutation.mutate(
+      {
         credential_id: credentialId,
         provider_model: providerModel,
         capability,
-      });
-      setProviderModel("");
-      deployments.reload();
-    } catch (err) {
-      setDeploymentError(errorMessage(err));
-    } finally {
-      setSavingDeployment(false);
-    }
+      },
+      {
+        onSuccess: () => setProviderModel(""),
+        onError: (err) => setDeploymentError(errorMessage(err)),
+      },
+    );
   }
 
-  async function toggleDeployment(id: string, enabled: boolean) {
+  function toggleDeployment(id: string, enabled: boolean) {
     setDeploymentError(null);
-    try {
-      await api.setDeploymentEnabled(id, enabled);
-      deployments.reload();
-    } catch (err) {
-      setDeploymentError(errorMessage(err));
-    }
+    setDeploymentEnabled.mutate(
+      { id, enabled },
+      { onError: (err) => setDeploymentError(errorMessage(err)) },
+    );
   }
 
   return (
-    <section>
-      <h2>Providers</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Providers</TypographyH2>
 
-      <h3>Credentials</h3>
+      <TypographyH3 className="text-xl">Credentials</TypographyH3>
       {credentials.loading ? <Loading /> : null}
       {credentials.error ? (
         <ErrorBanner message={credentials.error} onRetry={credentials.reload} />
@@ -124,40 +136,40 @@ export function ProvidersPage() {
         <EmptyState>Add a provider.</EmptyState>
       ) : null}
       {credentials.data && credentials.data.length > 0 ? (
-        <table>
-          <caption>Provider credentials</caption>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Provider</th>
-              <th scope="col">Base URL</th>
-              <th scope="col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableCaption>Provider credentials</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Name</TableHead>
+              <TableHead scope="col">Provider</TableHead>
+              <TableHead scope="col">Base URL</TableHead>
+              <TableHead scope="col">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {credentials.data.map((credential) => (
-              <tr key={credential.id}>
-                <td>{credential.name}</td>
-                <td>{credential.provider}</td>
-                <td>{credential.base_url}</td>
-                <td>
+              <TableRow key={credential.id}>
+                <TableCell>{credential.name}</TableCell>
+                <TableCell>{credential.provider}</TableCell>
+                <TableCell>{credential.base_url}</TableCell>
+                <TableCell>
                   {canWriteCredentials ? (
-                    <button type="button" onClick={() => void removeCredential(credential.id)}>
+                    <Button type="button" onClick={() => removeCredential(credential.id)}>
                       Delete
-                    </button>
+                    </Button>
                   ) : null}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       ) : null}
 
       {canWriteCredentials ? (
-        <form onSubmit={(event) => void createCredential(event)}>
-          <h4>Add a credential</h4>
+        <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void createCredential(event)}>
+          <TypographyH4 className="text-base">Add a credential</TypographyH4>
           <Field id="credential-name" label="Name">
-            <input
+            <Input
               id="credential-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
@@ -165,7 +177,7 @@ export function ProvidersPage() {
             />
           </Field>
           <Field id="credential-provider" label="Provider">
-            <select
+            <NativeSelect
               id="credential-provider"
               value={provider}
               onChange={(event) => setProvider(event.target.value as ProviderName)}
@@ -175,10 +187,10 @@ export function ProvidersPage() {
                   {value}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
           <Field id="credential-base-url" label="Base URL" hint="https, no userinfo, no query.">
-            <input
+            <Input
               id="credential-base-url"
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
@@ -186,9 +198,8 @@ export function ProvidersPage() {
             />
           </Field>
           <Field id="credential-secret" label="Secret" hint="Stored encrypted. Never returned.">
-            <input
+            <PasswordInput
               id="credential-secret"
-              type="password"
               autoComplete="off"
               value={secret}
               onChange={(event) => setSecret(event.target.value)}
@@ -200,24 +211,22 @@ export function ProvidersPage() {
             label="Default anthropic-version"
             hint="Optional. Anthropic deployments only."
           >
-            <input
+            <Input
               id="credential-anthropic-version"
               value={anthropicVersion}
               onChange={(event) => setAnthropicVersion(event.target.value)}
             />
           </Field>
           {credentialError ? (
-            <p className="state error" role="alert">
-              {credentialError}
-            </p>
+            <FormError>{credentialError}</FormError>
           ) : null}
-          <button type="submit" disabled={savingCredential}>
+          <Button type="submit" disabled={createCredentialMutation.isPending} variant="primary">
             Save credential
-          </button>
+          </Button>
         </form>
       ) : null}
 
-      <h3>Deployments</h3>
+      <TypographyH3 className="text-xl">Deployments</TypographyH3>
       {deployments.loading ? <Loading /> : null}
       {deployments.error ? (
         <ErrorBanner message={deployments.error} onRetry={deployments.reload} />
@@ -226,45 +235,45 @@ export function ProvidersPage() {
         <EmptyState>No deployments. Add a credential, then a deployment.</EmptyState>
       ) : null}
       {deployments.data && deployments.data.length > 0 ? (
-        <table>
-          <caption>Deployments</caption>
-          <thead>
-            <tr>
-              <th scope="col">Provider model</th>
-              <th scope="col">Capability</th>
-              <th scope="col">Credential</th>
-              <th scope="col">Enabled</th>
-              <th scope="col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableCaption>Deployments</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Provider model</TableHead>
+              <TableHead scope="col">Capability</TableHead>
+              <TableHead scope="col">Credential</TableHead>
+              <TableHead scope="col">Enabled</TableHead>
+              <TableHead scope="col">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {deployments.data.map((deployment) => (
-              <tr key={deployment.id}>
-                <td>{deployment.provider_model}</td>
-                <td>{deployment.capability}</td>
-                <td>{credentialNames.get(deployment.credential_id) ?? deployment.credential_id}</td>
-                <td>{deployment.enabled ? "yes" : "no"}</td>
-                <td>
+              <TableRow key={deployment.id}>
+                <TableCell>{deployment.provider_model}</TableCell>
+                <TableCell>{deployment.capability}</TableCell>
+                <TableCell>{credentialNames.get(deployment.credential_id) ?? deployment.credential_id}</TableCell>
+                <TableCell>{deployment.enabled ? "yes" : "no"}</TableCell>
+                <TableCell>
                   {canWriteDeployments ? (
-                    <button
+                    <Button
                       type="button"
-                      onClick={() => void toggleDeployment(deployment.id, !deployment.enabled)}
+                      onClick={() => toggleDeployment(deployment.id, !deployment.enabled)}
                     >
                       {deployment.enabled ? "Disable" : "Enable"}
-                    </button>
+                    </Button>
                   ) : null}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       ) : null}
 
       {canWriteDeployments ? (
-        <form onSubmit={(event) => void createDeployment(event)}>
-          <h4>Add a deployment</h4>
+        <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void createDeployment(event)}>
+          <TypographyH4 className="text-base">Add a deployment</TypographyH4>
           <Field id="deployment-credential" label="Credential">
-            <select
+            <NativeSelect
               id="deployment-credential"
               value={credentialId}
               onChange={(event) => setCredentialId(event.target.value)}
@@ -276,10 +285,10 @@ export function ProvidersPage() {
                   {credential.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
           <Field id="deployment-model" label="Provider model">
-            <input
+            <Input
               id="deployment-model"
               value={providerModel}
               onChange={(event) => setProviderModel(event.target.value)}
@@ -287,7 +296,7 @@ export function ProvidersPage() {
             />
           </Field>
           <Field id="deployment-capability" label="Capability">
-            <select
+            <NativeSelect
               id="deployment-capability"
               value={capability}
               onChange={(event) => setCapability(event.target.value as Capability)}
@@ -297,16 +306,14 @@ export function ProvidersPage() {
                   {value}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
           {deploymentError ? (
-            <p className="state error" role="alert">
-              {deploymentError}
-            </p>
+            <FormError>{deploymentError}</FormError>
           ) : null}
-          <button type="submit" disabled={savingDeployment || !credentialId}>
+          <Button type="submit" disabled={createDeploymentMutation.isPending || !credentialId} variant="primary">
             Save deployment
-          </button>
+          </Button>
         </form>
       ) : null}
     </section>

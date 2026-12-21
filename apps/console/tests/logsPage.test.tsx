@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LogsPage } from "../src/pages/LogsPage";
-import { SessionProvider } from "../src/session";
+import { renderWithSession } from "./query";
 import type { Me, Org } from "../src/types";
 
 const me: Me = {
@@ -65,11 +65,7 @@ afterEach(() => {
 
 describe("logs page", () => {
   it("shows the empty state and hides load older when there is no next page", async () => {
-    render(
-      <SessionProvider>
-        <LogsPage />
-      </SessionProvider>,
-    );
+    renderWithSession(<LogsPage />);
 
     expect(await screen.findByText("Logging is on, nothing recorded.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();

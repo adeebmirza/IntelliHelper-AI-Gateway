@@ -14,6 +14,7 @@ import { ProvidersPage } from "./pages/ProvidersPage";
 import { RoutesPage } from "./pages/RoutesPage";
 import { TeamsPage } from "./pages/TeamsPage";
 import { UsagePage } from "./pages/UsagePage";
+import { AppProviders } from "./app/providers";
 import { SessionProvider, useSession } from "./session";
 
 function RequireSession({ children }: { children: ReactNode }) {
@@ -42,8 +43,9 @@ function RequireSession({ children }: { children: ReactNode }) {
 
 export function App() {
   return (
-    <SessionProvider>
-      <BrowserRouter>
+    <AppProviders>
+      <SessionProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route
@@ -74,7 +76,8 @@ export function App() {
           </Route>
           <Route path="*" element={<Navigate to="/teams" replace />} />
         </Routes>
-      </BrowserRouter>
-    </SessionProvider>
+        </BrowserRouter>
+      </SessionProvider>
+    </AppProviders>
   );
 }

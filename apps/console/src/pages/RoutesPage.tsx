@@ -1,12 +1,36 @@
 import { useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "../api";
-import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
-import { loadTeamsWithProjects } from "../data";
+import { errorMessage } from "../lib/api/errors";
+import {
+  useDeploymentsQuery,
+  usePutRouteMutation,
+  useRoutesQuery,
+  useTeamsWithProjectsQuery,
+} from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
+import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import { CAPABILITIES, isReserved, type Capability, type Route, type Strategy } from "../types";
-import { useAsync } from "../useAsync";
+
+import { Button } from "../ui-kit/components/ui/button";
+import { Input } from "../ui-kit/components/ui/input";
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import {
+  TypographyH2,
+  TypographyH3,
+  TypographyH4,
+  TypographyP,
+} from "../ui-kit/components/ui/typography";
 
 interface TargetDraft {
   deployment_id: string;
@@ -24,17 +48,11 @@ export function RoutesPage() {
   const [totalTimeoutMs, setTotalTimeoutMs] = useState(60_000);
   const [targets, setTargets] = useState<TargetDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const teams = useAsync(
-    () => (orgId ? loadTeamsWithProjects(orgId) : Promise.resolve([])),
-    [orgId],
-  );
-  const routes = useAsync(() => (orgId ? api.routes(orgId) : Promise.resolve([])), [orgId]);
-  const deployments = useAsync(
-    () => (orgId ? api.deployments(orgId) : Promise.resolve([])),
-    [orgId],
-  );
+  const teams = queryView(useTeamsWithProjectsQuery(orgId));
+  const routes = queryView(useRoutesQuery(orgId));
+  const deployments = queryView(useDeploymentsQuery(orgId));
+  const putRoute = usePutRouteMutation(orgId);
 
   const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
@@ -81,77 +99,78 @@ export function RoutesPage() {
     if (!projectId || !publicModel) {
       return;
     }
-    setSubmitting(true);
     setError(null);
-    try {
-      await api.putRoute(projectId, publicModel, {
-        capability,
-        strategy,
-        max_attempts: maxAttempts,
-        per_try_timeout_ms: perTryTimeoutMs,
-        total_timeout_ms: totalTimeoutMs,
-        targets: targets.map((target, index) => ({
-          position: index,
-          deployment_id: target.deployment_id,
-          weight: target.weight,
-        })),
-      });
-      routes.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
+    putRoute.mutate(
+      {
+        projectId,
+        model: publicModel,
+        policy: {
+          capability,
+          strategy,
+          max_attempts: maxAttempts,
+          per_try_timeout_ms: perTryTimeoutMs,
+          total_timeout_ms: totalTimeoutMs,
+          targets: targets.map((target, index) => ({
+            position: index,
+            deployment_id: target.deployment_id,
+            weight: target.weight,
+          })),
+        },
+      },
+      { onError: (err) => setError(errorMessage(err)) },
+    );
   }
 
   return (
-    <section>
-      <h2>Routes</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Routes</TypographyH2>
       {routes.loading ? <Loading /> : null}
       {routes.error ? <ErrorBanner message={routes.error} onRetry={routes.reload} /> : null}
       {!routes.loading && !routes.error && routes.data?.length === 0 ? (
         <EmptyState>No routes. Requests will 404.</EmptyState>
       ) : null}
       {routes.data && routes.data.length > 0 ? (
-        <table>
-          <caption>Route policies</caption>
-          <thead>
-            <tr>
-              <th scope="col">Project</th>
-              <th scope="col">Model alias</th>
-              <th scope="col">Capability</th>
-              <th scope="col">Strategy</th>
-              <th scope="col">Targets</th>
-              <th scope="col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableCaption>Route policies</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Project</TableHead>
+              <TableHead scope="col">Model alias</TableHead>
+              <TableHead scope="col">Capability</TableHead>
+              <TableHead scope="col">Strategy</TableHead>
+              <TableHead scope="col">Targets</TableHead>
+              <TableHead scope="col">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {routes.data.map((route) => (
-              <tr key={`${route.project_id}/${route.public_model}`}>
-                <td>{projectNames.get(route.project_id) ?? route.project_id}</td>
-                <td>{route.public_model}</td>
-                <td>
+              <TableRow key={`${route.project_id}/${route.public_model}`}>
+                <TableCell>{projectNames.get(route.project_id) ?? route.project_id}</TableCell>
+                <TableCell>{route.public_model}</TableCell>
+                <TableCell>
                   {route.capability}
                   {isReserved(route.capability) ? <span> not available</span> : null}
-                </td>
-                <td>{route.strategy}</td>
-                <td>{route.targets.length}</td>
-                <td>
-                  <button type="button" onClick={() => edit(route)}>
+                </TableCell>
+                <TableCell>{route.strategy}</TableCell>
+                <TableCell>{route.targets.length}</TableCell>
+                <TableCell>
+                  <Button type="button" onClick={() => edit(route)}>
                     Edit
-                  </button>
-                </td>
-              </tr>
+                  </Button>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       ) : null}
 
-      <form onSubmit={(event) => void save(event)}>
-        <h3>Route editor</h3>
-        <p>Saving replaces the whole policy for this project and model alias.</p>
+      <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void save(event)}>
+        <TypographyH3 className="text-xl">Route editor</TypographyH3>
+        <TypographyP className="mt-0 text-sm text-muted-foreground">
+          Saving replaces the whole policy for this project and model alias.
+        </TypographyP>
         <Field id="route-project" label="Project">
-          <select
+          <NativeSelect
             id="route-project"
             value={projectId}
             onChange={(event) => setProjectId(event.target.value)}
@@ -163,10 +182,10 @@ export function RoutesPage() {
                 {project.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </Field>
         <Field id="route-model" label="Model alias" hint="The model name clients send.">
-          <input
+          <Input
             id="route-model"
             value={publicModel}
             onChange={(event) => setPublicModel(event.target.value)}
@@ -174,7 +193,7 @@ export function RoutesPage() {
           />
         </Field>
         <Field id="route-capability" label="Capability">
-          <select
+          <NativeSelect
             id="route-capability"
             value={capability}
             onChange={(event) => {
@@ -187,25 +206,25 @@ export function RoutesPage() {
                 {value}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </Field>
         {isReserved(capability) ? (
-          <p className="state">
+          <TypographyP className="mt-0 text-sm text-muted-foreground">
             Not available. The gateway answers this path with 501 until an adapter ships.
-          </p>
+          </TypographyP>
         ) : null}
         <Field id="route-strategy" label="Strategy">
-          <select
+          <NativeSelect
             id="route-strategy"
             value={strategy}
             onChange={(event) => setStrategy(event.target.value as Strategy)}
           >
             <option value="priority">priority</option>
             <option value="weighted">weighted</option>
-          </select>
+          </NativeSelect>
         </Field>
         <Field id="route-attempts" label="Max attempts" hint="Between 1 and 3.">
-          <input
+          <Input
             id="route-attempts"
             type="number"
             min={1}
@@ -215,7 +234,7 @@ export function RoutesPage() {
           />
         </Field>
         <Field id="route-per-try" label="Per-try timeout (ms)">
-          <input
+          <Input
             id="route-per-try"
             type="number"
             min={1}
@@ -224,7 +243,7 @@ export function RoutesPage() {
           />
         </Field>
         <Field id="route-total" label="Total timeout (ms)">
-          <input
+          <Input
             id="route-total"
             type="number"
             min={1}
@@ -233,14 +252,14 @@ export function RoutesPage() {
           />
         </Field>
 
-        <h4>Targets</h4>
+        <TypographyH4 className="text-base">Targets</TypographyH4>
         {available.length === 0 ? (
           <EmptyState>No enabled deployment has this capability.</EmptyState>
         ) : null}
         {targets.map((target, index) => (
-          <div className="target" key={index}>
+          <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4" key={index}>
             <Field id={`target-deployment-${index}`} label={`Target ${index + 1} deployment`}>
-              <select
+              <NativeSelect
                 id={`target-deployment-${index}`}
                 value={target.deployment_id}
                 onChange={(event) =>
@@ -257,10 +276,10 @@ export function RoutesPage() {
                     {deployment.provider_model}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </Field>
             <Field id={`target-weight-${index}`} label={`Target ${index + 1} weight`}>
-              <input
+              <Input
                 id={`target-weight-${index}`}
                 type="number"
                 min={0}
@@ -277,30 +296,28 @@ export function RoutesPage() {
                 }
               />
             </Field>
-            <button
+            <Button
               type="button"
               onClick={() => setTargets((current) => current.filter((_e, i) => i !== index))}
             >
               Remove target
-            </button>
+            </Button>
           </div>
         ))}
-        <button
+        <Button
           type="button"
           onClick={() => setTargets((current) => [...current, { deployment_id: "", weight: 1 }])}
           disabled={targets.length >= 8}
         >
           Add target
-        </button>
+        </Button>
 
         {error ? (
-          <p className="state error" role="alert">
-            {error}
-          </p>
+          <FormError>{error}</FormError>
         ) : null}
-        <button type="submit" disabled={!canWrite || submitting || targets.length === 0}>
+        <Button type="submit" disabled={!canWrite || putRoute.isPending || targets.length === 0} variant="primary">
           Save route
-        </button>
+        </Button>
       </form>
     </section>
   );

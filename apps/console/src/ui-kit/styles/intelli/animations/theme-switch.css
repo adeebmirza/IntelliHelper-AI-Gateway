@@ -1,0 +1,49 @@
+/* Color-mode reveal. The provider sets --theme-switch-* and data-theme-switch
+   only while document.startViewTransition is running. */
+
+@keyframes theme-circle-in {
+  from {
+    clip-path: circle(0px at var(--theme-switch-x) var(--theme-switch-y));
+  }
+  to {
+    clip-path: circle(var(--theme-switch-radius) at var(--theme-switch-x) var(--theme-switch-y));
+  }
+}
+
+@keyframes theme-circle-out {
+  from {
+    clip-path: circle(var(--theme-switch-radius) at var(--theme-switch-x) var(--theme-switch-y));
+  }
+  to {
+    clip-path: circle(0px at var(--theme-switch-x) var(--theme-switch-y));
+  }
+}
+
+html[data-theme-switch]::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
+html[data-theme-switch]::view-transition-old(root),
+html[data-theme-switch]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* New dark surface blooms over the light page. */
+html[data-theme-switch="dark"]::view-transition-new(root) {
+  z-index: 2;
+  animation: theme-circle-in 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Old dark surface shrinks away to reveal the light page. */
+html[data-theme-switch="light"]::view-transition-old(root) {
+  z-index: 2;
+  animation: theme-circle-out 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-switch]::view-transition-old(root),
+  html[data-theme-switch]::view-transition-new(root) {
+    animation: none;
+  }
+}

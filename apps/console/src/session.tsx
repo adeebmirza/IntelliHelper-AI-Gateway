@@ -8,7 +8,9 @@ import {
   type ReactNode,
 } from "react";
 
-import { ApiError, api, errorMessage } from "./api";
+import "./lib/api/configure";
+import { ApiError, errorMessage } from "./lib/api/errors";
+import { rest } from "./lib/api/singleton";
 import type { Me, Org } from "./types";
 
 type Status = "loading" | "anonymous" | "ready" | "error";
@@ -37,7 +39,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStatus("loading");
     setError(null);
     try {
-      const current = await api.me();
+      const current = await rest.me();
       setMe(current);
       if (current.must_change_password) {
         setOrgs([]);
@@ -45,7 +47,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setStatus("ready");
         return;
       }
-      const list = await api.orgs();
+      const list = await rest.orgs();
       setOrgs(list);
       setOrgId((previous) =>
         previous && list.some((org) => org.id === previous) ? previous : (list[0]?.id ?? null),
@@ -69,7 +71,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
-    await api.logout();
+    await rest.logout();
     setMe(null);
     setOrgs([]);
     setOrgId(null);

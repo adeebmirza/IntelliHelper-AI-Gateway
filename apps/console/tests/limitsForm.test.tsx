@@ -1,11 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { RateLimitForm } from "../src/components/RateLimitForm";
+import { renderWithQuery } from "./query";
 
 describe("rate limit form", () => {
   it("labels max concurrent as per gateway process", () => {
-    render(
+    renderWithQuery(
       <RateLimitForm
         scopeType="org"
         scopeId="org-1"

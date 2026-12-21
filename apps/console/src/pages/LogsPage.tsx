@@ -1,89 +1,56 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { api, errorMessage } from "../api";
+import { useRequestsQuery, useScopeCatalogQuery } from "../lib/query/hooks/resources";
+import { infiniteView, queryView } from "../lib/query/view";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
-import { loadScopeCatalog } from "../data";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
-import type { RequestMetadata } from "../types";
-import { useAsync } from "../useAsync";
 
-const PAGE_SIZE = 100;
+import { Button } from "../ui-kit/components/ui/button";
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import {
+  TypographyH2,
+  TypographyMuted,
+} from "../ui-kit/components/ui/typography";
 
 export function LogsPage() {
   const { me, orgId } = useSession();
   const [projectId, setProjectId] = useState("");
-  const [older, setOlder] = useState<RequestMetadata[]>([]);
-  const [nextBefore, setNextBefore] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [olderError, setOlderError] = useState<string | null>(null);
 
   const canRead = Boolean(me && orgId && allowsAnyTeam(me, "request.read", orgId));
-
-  const catalog = useAsync(
-    () =>
-      orgId && canRead
-        ? loadScopeCatalog(orgId)
-        : Promise.resolve({ teams: [], projects: [], keys: [] }),
-    [orgId, canRead],
-  );
-
-  const page = useAsync(
-    () =>
-      orgId && canRead
-        ? api.requests(orgId, { limit: PAGE_SIZE, project_id: projectId || undefined })
-        : Promise.resolve(null),
-    [orgId, canRead, projectId],
-  );
-
-  useEffect(() => {
-    setOlder([]);
-    setNextBefore(page.data?.next_before ?? null);
-    setOlderError(null);
-  }, [page.data]);
-
-  async function loadOlder() {
-    if (!orgId || !nextBefore) {
-      return;
-    }
-    setLoadingOlder(true);
-    setOlderError(null);
-    try {
-      const next = await api.requests(orgId, {
-        limit: PAGE_SIZE,
-        project_id: projectId || undefined,
-        before: nextBefore,
-      });
-      setOlder((current) => [...current, ...next.requests]);
-      setNextBefore(next.next_before);
-    } catch (err) {
-      setOlderError(errorMessage(err));
-    } finally {
-      setLoadingOlder(false);
-    }
-  }
+  const catalog = queryView(useScopeCatalogQuery(orgId, canRead));
+  const page = infiniteView(useRequestsQuery(orgId, projectId, canRead));
 
   const projects = catalog.data?.projects ?? [];
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
-  const rows = [...(page.data?.requests ?? []), ...older];
+  const rows = page.data?.pages.flatMap((entry) => entry.requests) ?? [];
 
   return (
-    <section>
-      <h2>Logs</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Logs</TypographyH2>
       {!canRead ? (
         <EmptyState>You do not have permission to read request metadata.</EmptyState>
       ) : (
         <>
-          <p className="hint">
+          <TypographyMuted className="mt-0">
             Metadata only. Request and response bodies are never shown here.
-          </p>
+          </TypographyMuted>
 
           {catalog.error ? (
             <ErrorBanner message={catalog.error} onRetry={catalog.reload} />
           ) : null}
 
           <Field id="logs-project" label="Project">
-            <select
+            <NativeSelect
               id="logs-project"
               value={projectId}
               onChange={(event) => setProjectId(event.target.value)}
@@ -94,71 +61,71 @@ export function LogsPage() {
                   {`${project.name} (${project.environment})`}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
 
           {page.loading ? <Loading rows={4} /> : null}
           {page.error ? <ErrorBanner message={page.error} onRetry={page.reload} /> : null}
-          {olderError ? (
-            <ErrorBanner message={olderError} onRetry={() => void loadOlder()} />
+          {page.olderError ? (
+            <ErrorBanner message={page.olderError} onRetry={page.loadOlder} />
           ) : null}
           {!page.loading && !page.error && rows.length === 0 ? (
             <EmptyState>Logging is on, nothing recorded.</EmptyState>
           ) : null}
 
           {rows.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <caption>Request metadata for this organization</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Time</th>
-                    <th scope="col">Request id</th>
-                    <th scope="col">Project</th>
-                    <th scope="col">Key</th>
-                    <th scope="col">Route</th>
-                    <th scope="col">Model</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">HTTP status</th>
-                    <th scope="col">Latency (ms)</th>
-                    <th scope="col">TTFB (ms)</th>
-                    <th scope="col">Stream</th>
-                    <th scope="col">Error code</th>
-                    <th scope="col">Body</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="w-full">
+              <Table>
+                <TableCaption>Request metadata for this organization</TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Time</TableHead>
+                    <TableHead scope="col">Request id</TableHead>
+                    <TableHead scope="col">Project</TableHead>
+                    <TableHead scope="col">Key</TableHead>
+                    <TableHead scope="col">Route</TableHead>
+                    <TableHead scope="col">Model</TableHead>
+                    <TableHead scope="col">Status</TableHead>
+                    <TableHead scope="col">HTTP status</TableHead>
+                    <TableHead scope="col">Latency (ms)</TableHead>
+                    <TableHead scope="col">TTFB (ms)</TableHead>
+                    <TableHead scope="col">Stream</TableHead>
+                    <TableHead scope="col">Error code</TableHead>
+                    <TableHead scope="col">Body</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {rows.map((row) => (
-                    <tr key={row.request_id}>
-                      <td>{row.created_at}</td>
-                      <td>{row.request_id}</td>
-                      <td>{projectNames.get(row.project_id) ?? row.project_id}</td>
-                      <td>{row.key_id}</td>
-                      <td>{row.route}</td>
-                      <td>{row.public_model ?? "—"}</td>
-                      <td>{row.status}</td>
-                      <td>{row.http_status ?? "—"}</td>
-                      <td>{row.latency_ms ?? "—"}</td>
-                      <td>{row.ttfb_ms ?? "—"}</td>
-                      <td>{row.stream ? "yes" : "no"}</td>
-                      <td>{row.error_code ?? "—"}</td>
-                      <td>{row.body_object_key ? "retained" : "not retained"}</td>
-                    </tr>
+                    <TableRow key={row.request_id}>
+                      <TableCell>{row.created_at}</TableCell>
+                      <TableCell>{row.request_id}</TableCell>
+                      <TableCell>{projectNames.get(row.project_id) ?? row.project_id}</TableCell>
+                      <TableCell>{row.key_id}</TableCell>
+                      <TableCell>{row.route}</TableCell>
+                      <TableCell>{row.public_model ?? "—"}</TableCell>
+                      <TableCell>{row.status}</TableCell>
+                      <TableCell>{row.http_status ?? "—"}</TableCell>
+                      <TableCell>{row.latency_ms ?? "—"}</TableCell>
+                      <TableCell>{row.ttfb_ms ?? "—"}</TableCell>
+                      <TableCell>{row.stream ? "yes" : "no"}</TableCell>
+                      <TableCell>{row.error_code ?? "—"}</TableCell>
+                      <TableCell>{row.body_object_key ? "retained" : "not retained"}</TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           ) : null}
 
-          {nextBefore ? (
-            <button
+          {page.hasOlder ? (
+            <Button
               type="button"
-              className="pager"
-              onClick={() => void loadOlder()}
-              disabled={loadingOlder}
+              variant="outline" size="sm"
+              onClick={page.loadOlder}
+              disabled={page.loadingOlder}
             >
-              {loadingOlder ? "Loading older…" : "Load older"}
-            </button>
+              {page.loadingOlder ? "Loading older…" : "Load older"}
+            </Button>
           ) : null}
         </>
       )}

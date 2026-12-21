@@ -1,11 +1,22 @@
 import { useMemo, useState } from "react";
 
-import { api } from "../api";
+import { useTeamsWithProjectsQuery, useUsageQuery } from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
-import { loadTeamsWithProjects } from "../data";
 import { useSession } from "../session";
 import type { UsageRow } from "../types";
-import { useAsync } from "../useAsync";
+
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import { TypographyH2 } from "../ui-kit/components/ui/typography";
 
 const RANGES = {
   all: { label: "All time", hours: null },
@@ -55,14 +66,8 @@ export function UsagePage() {
   const [projectId, setProjectId] = useState("");
   const [range, setRange] = useState<RangeKey>("all");
 
-  const teams = useAsync(
-    () => (orgId ? loadTeamsWithProjects(orgId) : Promise.resolve([])),
-    [orgId],
-  );
-  const usage = useAsync(
-    () => (orgId ? api.usage(orgId, projectId || undefined) : Promise.resolve({ rows: [] })),
-    [orgId, projectId],
-  );
+  const teams = queryView(useTeamsWithProjectsQuery(orgId));
+  const usage = queryView(useUsageQuery(orgId, projectId));
 
   const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
@@ -80,12 +85,12 @@ export function UsagePage() {
   const groups = useMemo(() => group(rows), [rows]);
 
   return (
-    <section>
-      <h2>Usage</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Usage</TypographyH2>
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
 
       <Field id="usage-project" label="Project">
-        <select
+        <NativeSelect
           id="usage-project"
           value={projectId}
           onChange={(event) => setProjectId(event.target.value)}
@@ -96,10 +101,10 @@ export function UsagePage() {
               {project.name}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </Field>
       <Field id="usage-range" label="Range">
-        <select
+        <NativeSelect
           id="usage-range"
           value={range}
           onChange={(event) => setRange(event.target.value as RangeKey)}
@@ -109,7 +114,7 @@ export function UsagePage() {
               {RANGES[key].label}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </Field>
 
       {usage.loading ? <Loading rows={4} /> : null}
@@ -118,33 +123,33 @@ export function UsagePage() {
         <EmptyState>No traffic in this range.</EmptyState>
       ) : null}
       {groups.length > 0 ? (
-        <table>
-          <caption>Usage by project, key, and model</caption>
-          <thead>
-            <tr>
-              <th scope="col">Project</th>
-              <th scope="col">Key</th>
-              <th scope="col">Model</th>
-              <th scope="col">Requests</th>
-              <th scope="col">Input tokens</th>
-              <th scope="col">Output tokens</th>
-              <th scope="col">Cost (micro-USD)</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableCaption>Usage by project, key, and model</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Project</TableHead>
+              <TableHead scope="col">Key</TableHead>
+              <TableHead scope="col">Model</TableHead>
+              <TableHead scope="col">Requests</TableHead>
+              <TableHead scope="col">Input tokens</TableHead>
+              <TableHead scope="col">Output tokens</TableHead>
+              <TableHead scope="col">Cost (micro-USD)</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {groups.map((entry) => (
-              <tr key={`${entry.project_id}|${entry.key_id}|${entry.public_model}`}>
-                <td>{projectNames.get(entry.project_id) ?? entry.project_id}</td>
-                <td>{entry.key_id}</td>
-                <td>{entry.public_model}</td>
-                <td>{entry.requests}</td>
-                <td>{entry.input_tokens}</td>
-                <td>{entry.output_tokens}</td>
-                <td>{entry.cost_micro_usd}</td>
-              </tr>
+              <TableRow key={`${entry.project_id}|${entry.key_id}|${entry.public_model}`}>
+                <TableCell>{projectNames.get(entry.project_id) ?? entry.project_id}</TableCell>
+                <TableCell>{entry.key_id}</TableCell>
+                <TableCell>{entry.public_model}</TableCell>
+                <TableCell>{entry.requests}</TableCell>
+                <TableCell>{entry.input_tokens}</TableCell>
+                <TableCell>{entry.output_tokens}</TableCell>
+                <TableCell>{entry.cost_micro_usd}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       ) : null}
     </section>
   );

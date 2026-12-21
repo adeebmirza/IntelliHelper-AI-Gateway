@@ -1,0 +1,21 @@
+import type { KeyIssued, KeyMeta } from "../../../types";
+import { pathId, pathKeyId } from "../ids";
+import type { RestTransport } from "./transport";
+
+export function createKeysRest({ api }: RestTransport) {
+  return {
+    keys: (projectId: string) => api<KeyMeta[]>(`/api/v1/projects/${pathId(projectId)}/keys`),
+
+    createKey: (
+      projectId: string,
+      body: { name: string; expires_at: string | null; model_allowlist: string[] | null },
+    ) =>
+      api<KeyIssued>(`/api/v1/projects/${pathId(projectId)}/keys`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    revokeKey: (keyId: string) =>
+      api<KeyMeta>(`/api/v1/keys/${pathKeyId(keyId)}/revoke`, { method: "POST" }),
+  };
+}

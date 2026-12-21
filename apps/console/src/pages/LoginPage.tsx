@@ -2,8 +2,13 @@ import { useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 
 import { api, errorMessage } from "../api";
-import { Field } from "../components/States";
+import { Field, FormError } from "../components/States";
 import { useSession } from "../session";
+import { Button } from "../ui-kit/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
+import { Input } from "../ui-kit/components/ui/input";
+import { PasswordInput } from "../ui-kit/components/ui/password-input";
+import { Separator } from "../ui-kit/components/ui/separator";
 
 export function LoginPage() {
   const { status, refresh } = useSession();
@@ -32,50 +37,55 @@ export function LoginPage() {
   }
 
   return (
-    <main className="centered">
-      <h1>IntelliHelper Gateway</h1>
-      <form onSubmit={(event) => void submit(event)}>
-        <Field id="login-email" label="Email">
-          <input
-            id="login-email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            required
-          />
-        </Field>
-        <Field id="login-password" label="Password">
-          <input
-            id="login-password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            required
-          />
-        </Field>
-        {error ? (
-          <p className="state error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <button type="submit" disabled={submitting}>
-          Sign in
-        </button>
-      </form>
-      <form method="get" action="/api/v1/auth/oidc/login">
-        <Field id="sso-org" label="Organization" hint="The slug your administrator gave you.">
-          <input
-            id="sso-org"
-            name="org"
-            value={org}
-            onChange={(event) => setOrg(event.target.value)}
-            required
-          />
-        </Field>
-        <button type="submit">Continue with SSO</button>
-      </form>
+    <main className="flex min-h-svh items-center justify-center bg-background p-6">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>IntelliHelper Gateway</CardTitle>
+          <CardDescription>Sign in to the control plane.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-6">
+          <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+            <Field id="login-email" label="Email">
+              <Input
+                id="login-email"
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+              />
+            </Field>
+            <Field id="login-password" label="Password">
+              <PasswordInput
+                id="login-password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </Field>
+            {error ? <FormError>{error}</FormError> : null}
+            <Button type="submit" variant="primary" disabled={submitting}>
+              Sign in
+            </Button>
+          </form>
+          <Separator />
+          <form className="flex flex-col gap-4" method="get" action="/api/v1/auth/oidc/login">
+            <Field id="sso-org" label="Organization" hint="The slug your administrator gave you.">
+              <Input
+                id="sso-org"
+                name="org"
+                value={org}
+                onChange={(event) => setOrg(event.target.value)}
+                required
+              />
+            </Field>
+            <Button type="submit" variant="outline">
+              Continue with SSO
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </main>
   );
 }

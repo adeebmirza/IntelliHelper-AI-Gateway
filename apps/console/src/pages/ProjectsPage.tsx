@@ -1,12 +1,29 @@
 import { useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "../api";
-import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
-import { loadTeamsWithProjects } from "../data";
+import { errorMessage } from "../lib/api/errors";
+import { useCreateProjectMutation, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
+import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import type { Environment } from "../types";
-import { useAsync } from "../useAsync";
+
+import { Button } from "../ui-kit/components/ui/button";
+import { Input } from "../ui-kit/components/ui/input";
+import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import {
+  TypographyH2,
+  TypographyH3,
+} from "../ui-kit/components/ui/typography";
 
 export function ProjectsPage() {
   const { me, orgId } = useSession();
@@ -15,12 +32,9 @@ export function ProjectsPage() {
   const [slug, setSlug] = useState("");
   const [environment, setEnvironment] = useState<Environment>("development");
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const teams = useAsync(
-    () => (orgId ? loadTeamsWithProjects(orgId) : Promise.resolve([])),
-    [orgId],
-  );
+  const teams = queryView(useTeamsWithProjectsQuery(orgId));
+  const createProject = useCreateProjectMutation(teamId);
   const selected = teams.data?.find((entry) => entry.team.id === teamId) ?? null;
   const canCreate = Boolean(
     me && orgId && teamId && allows(me, "project.create", { orgId, teamId }),
@@ -31,23 +45,22 @@ export function ProjectsPage() {
     if (!teamId) {
       return;
     }
-    setSubmitting(true);
     setError(null);
-    try {
-      await api.createProject(teamId, name, slug, environment);
-      setName("");
-      setSlug("");
-      teams.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSubmitting(false);
-    }
+    createProject.mutate(
+      { name, slug, environment },
+      {
+        onSuccess: () => {
+          setName("");
+          setSlug("");
+        },
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
   }
 
   return (
-    <section>
-      <h2>Projects</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Projects</TypographyH2>
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
@@ -56,14 +69,14 @@ export function ProjectsPage() {
 
       {teams.data && teams.data.length > 0 ? (
         <Field id="project-team" label="Team">
-          <select id="project-team" value={teamId} onChange={(event) => setTeamId(event.target.value)}>
+          <NativeSelect id="project-team" value={teamId} onChange={(event) => setTeamId(event.target.value)}>
             <option value="">Select a team</option>
             {teams.data.map((entry) => (
               <option key={entry.team.id} value={entry.team.id}>
                 {entry.team.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </Field>
       ) : null}
 
@@ -72,32 +85,32 @@ export function ProjectsPage() {
           {selected.projects.length === 0 ? (
             <EmptyState>Create a project to issue a key.</EmptyState>
           ) : (
-            <table>
-              <caption>Projects in {selected.team.name}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Slug</th>
-                  <th scope="col">Environment</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table>
+              <TableCaption>Projects in {selected.team.name}</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Name</TableHead>
+                  <TableHead scope="col">Slug</TableHead>
+                  <TableHead scope="col">Environment</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {selected.projects.map((project) => (
-                  <tr key={project.id}>
-                    <td>{project.name}</td>
-                    <td>{project.slug}</td>
-                    <td>{project.environment}</td>
-                  </tr>
+                  <TableRow key={project.id}>
+                    <TableCell>{project.name}</TableCell>
+                    <TableCell>{project.slug}</TableCell>
+                    <TableCell>{project.environment}</TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
 
           {canCreate ? (
-            <form onSubmit={(event) => void create(event)}>
-              <h3>Create a project</h3>
+            <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
+              <TypographyH3 className="text-xl">Create a project</TypographyH3>
               <Field id="project-name" label="Name">
-                <input
+                <Input
                   id="project-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -109,7 +122,7 @@ export function ProjectsPage() {
                 label="Slug"
                 hint="Lowercase letters, digits, and single hyphens."
               >
-                <input
+                <Input
                   id="project-slug"
                   value={slug}
                   onChange={(event) => setSlug(event.target.value)}
@@ -121,23 +134,21 @@ export function ProjectsPage() {
                 label="Environment"
                 hint="The environment cannot be changed after the project is created."
               >
-                <select
+                <NativeSelect
                   id="project-environment"
                   value={environment}
                   onChange={(event) => setEnvironment(event.target.value as Environment)}
                 >
                   <option value="development">development</option>
                   <option value="production">production</option>
-                </select>
+                </NativeSelect>
               </Field>
               {error ? (
-                <p className="state error" role="alert">
-                  {error}
-                </p>
+                <FormError>{error}</FormError>
               ) : null}
-              <button type="submit" disabled={submitting}>
+              <Button type="submit" disabled={createProject.isPending} variant="primary">
                 Create project
-              </button>
+              </Button>
             </form>
           ) : null}
         </>

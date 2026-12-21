@@ -1,13 +1,23 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
-import { api, errorMessage } from "../api";
+import { useAuditQuery } from "../lib/query/hooks/resources";
+import { infiniteView } from "../lib/query/view";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
-import type { AuditEvent } from "../types";
-import { useAsync } from "../useAsync";
 
-const PAGE_SIZE = 100;
+import { Button } from "../ui-kit/components/ui/button";
+import { Input } from "../ui-kit/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui-kit/components/ui/table";
+import { TypographyH2 } from "../ui-kit/components/ui/typography";
 
 function compactJson(value: Record<string, unknown>): string {
   try {
@@ -21,77 +31,39 @@ export function AuditPage() {
   const { me, orgId } = useSession();
   const [draftAction, setDraftAction] = useState("");
   const [action, setAction] = useState("");
-  const [older, setOlder] = useState<AuditEvent[]>([]);
-  const [nextBefore, setNextBefore] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [olderError, setOlderError] = useState<string | null>(null);
 
   const canRead = Boolean(me && orgId && allowsAnyTeam(me, "audit.read", orgId));
-
-  const page = useAsync(
-    () =>
-      orgId && canRead
-        ? api.audit(orgId, { limit: PAGE_SIZE, action: action || undefined })
-        : Promise.resolve(null),
-    [orgId, canRead, action],
-  );
-
-  useEffect(() => {
-    setOlder([]);
-    setNextBefore(page.data?.next_before ?? null);
-    setOlderError(null);
-  }, [page.data]);
-
-  async function loadOlder() {
-    if (!orgId || !nextBefore) {
-      return;
-    }
-    setLoadingOlder(true);
-    setOlderError(null);
-    try {
-      const next = await api.audit(orgId, {
-        limit: PAGE_SIZE,
-        action: action || undefined,
-        before: nextBefore,
-      });
-      setOlder((current) => [...current, ...next.events]);
-      setNextBefore(next.next_before);
-    } catch (err) {
-      setOlderError(errorMessage(err));
-    } finally {
-      setLoadingOlder(false);
-    }
-  }
+  const page = infiniteView(useAuditQuery(orgId, action, canRead));
 
   function applyFilter(event: FormEvent) {
     event.preventDefault();
     setAction(draftAction.trim());
   }
 
-  const rows = [...(page.data?.events ?? []), ...older];
+  const rows = page.data?.pages.flatMap((entry) => entry.events) ?? [];
 
   return (
-    <section>
-      <h2>Audit</h2>
+    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <TypographyH2 className="border-0 pb-0 text-2xl">Audit</TypographyH2>
       {!canRead ? (
         <EmptyState>You do not have permission to read the audit log.</EmptyState>
       ) : (
         <>
-          <form onSubmit={applyFilter}>
+          <form className="flex max-w-xl flex-col gap-4" onSubmit={applyFilter}>
             <Field
               id="audit-action"
               label="Action"
               hint="Optional. Exact action name, for example key.create."
             >
-              <input
+              <Input
                 id="audit-action"
                 value={draftAction}
                 onChange={(event) => setDraftAction(event.target.value)}
               />
             </Field>
-            <button type="submit">Apply</button>
+            <Button type="submit" variant="primary">Apply</Button>
             {action ? (
-              <button
+              <Button
                 type="button"
                 onClick={() => {
                   setDraftAction("");
@@ -99,62 +71,62 @@ export function AuditPage() {
                 }}
               >
                 Clear
-              </button>
+              </Button>
             ) : null}
           </form>
 
           {page.loading ? <Loading rows={4} /> : null}
           {page.error ? <ErrorBanner message={page.error} onRetry={page.reload} /> : null}
-          {olderError ? (
-            <ErrorBanner message={olderError} onRetry={() => void loadOlder()} />
+          {page.olderError ? (
+            <ErrorBanner message={page.olderError} onRetry={page.loadOlder} />
           ) : null}
           {!page.loading && !page.error && rows.length === 0 ? (
             <EmptyState>No events.</EmptyState>
           ) : null}
 
           {rows.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <caption>Control-plane changes in this organization</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Time</th>
-                    <th scope="col">Action</th>
-                    <th scope="col">Target type</th>
-                    <th scope="col">Target id</th>
-                    <th scope="col">Actor</th>
-                    <th scope="col">IP</th>
-                    <th scope="col">Metadata</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div className="w-full">
+              <Table>
+                <TableCaption>Control-plane changes in this organization</TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Time</TableHead>
+                    <TableHead scope="col">Action</TableHead>
+                    <TableHead scope="col">Target type</TableHead>
+                    <TableHead scope="col">Target id</TableHead>
+                    <TableHead scope="col">Actor</TableHead>
+                    <TableHead scope="col">IP</TableHead>
+                    <TableHead scope="col">Metadata</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {rows.map((event) => (
-                    <tr key={event.id}>
-                      <td>{event.created_at}</td>
-                      <td>{event.action}</td>
-                      <td>{event.target_type}</td>
-                      <td>{event.target_id ?? "—"}</td>
-                      <td>{event.actor_user_id ?? "—"}</td>
-                      <td>{event.ip ?? "—"}</td>
-                      <td className="metadata">
+                    <TableRow key={event.id}>
+                      <TableCell>{event.created_at}</TableCell>
+                      <TableCell>{event.action}</TableCell>
+                      <TableCell>{event.target_type}</TableCell>
+                      <TableCell>{event.target_id ?? "—"}</TableCell>
+                      <TableCell>{event.actor_user_id ?? "—"}</TableCell>
+                      <TableCell>{event.ip ?? "—"}</TableCell>
+                      <TableCell className="max-w-xs break-all font-mono text-xs">
                         {event.metadata ? compactJson(event.metadata) : "{}"}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           ) : null}
 
-          {nextBefore ? (
-            <button
+          {page.hasOlder ? (
+            <Button
               type="button"
-              className="pager"
-              onClick={() => void loadOlder()}
-              disabled={loadingOlder}
+              variant="outline" size="sm"
+              onClick={page.loadOlder}
+              disabled={page.loadingOlder}
             >
-              {loadingOlder ? "Loading older…" : "Load older"}
-            </button>
+              {page.loadingOlder ? "Loading older…" : "Load older"}
+            </Button>
           ) : null}
         </>
       )}
