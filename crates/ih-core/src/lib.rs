@@ -2,6 +2,7 @@
 //!
 //! This crate does not depend on hyper. The data-plane server lives in `ih-gateway`.
 
+mod allowlist;
 mod api_error;
 mod catalog;
 mod dispatch;
@@ -17,16 +18,18 @@ mod snapshot_gen;
 mod stream_usage;
 mod usage;
 
+pub use allowlist::{client_address, Cidr, IpAllowlist, TrustedProxies};
 pub use api_error::{
     anthropic_upstream_sse_error, gateway_not_ready, invalid_api_key, invalid_json, not_found,
     openai_upstream_sse_error, overloaded, rate_limited, request_too_large, route_error,
-    unsupported_encoding, upstream_failed, wrong_type, ErrorBody, RouteError,
+    shaped_error, shaped_rate_limited, unsupported_encoding, upstream_failed, wrong_type,
+    ErrorBody, ErrorShape, RouteError,
 };
 pub use catalog::{
     all_models, model_access, render_anthropic_list, render_anthropic_model, render_openai_list,
     render_openai_model, visible_models, ModelAccess, OWNED_BY,
 };
-pub use dispatch::{classify, Dispatch};
+pub use dispatch::{single_segment, Dispatch, ModelTarget};
 pub use envelope::{open_snapshot, seal_snapshot, SnapshotBlob};
 pub use keys::{
     hashes_equal, key_id_b64, secret_hash_b64, AuthenticatedKey, KeyIndex, KeyIndexError,

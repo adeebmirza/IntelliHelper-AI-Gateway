@@ -731,6 +731,46 @@ mod tests {
         assert!(!back.stream);
     }
 
+    #[test]
+    fn a_spill_older_than_the_window_is_discarded_rather_than_inserted() {
+        let mut pipeline = Pipeline::new(MemoryUsage::new(), [0x11; 32]);
+        pipeline
+            .store_mut()
+            .fail_with(Some(ApplyError::Unavailable));
+        let mut old = record(1, 5);
+        old.created_at_unix = 1_700_000_000 - RETENTION_SECS - 1;
+        let mut old_meta = meta(21);
+        old_meta.created_at_unix = 1_700_000_000 - RETENTION_SECS - 1;
+        assert!(pipeline
+            .apply(&[old, record(2, 7)])
+            .is_err_and(|err| err == ApplyError::Unavailable));
+        assert!(pipeline
+            .apply_meta(&[old_meta, meta(22)])
+            .is_err_and(|err| err == ApplyError::Unavailable));
+        assert_eq!(pipeline.spilled(), 2);
+        assert_eq!(pipeline.spilled_meta(), 2);
+
+        pipeline.store_mut().fail_with(None);
+        pipeline.drain(1_700_000_000).unwrap();
+        assert_eq!(pipeline.store_mut().rollup_input_tokens(), 7);
+        assert_eq!(pipeline.store_mut().meta_rows(), 1);
+        assert!(pipeline.spill().is_empty());
+    }
+
+    #[test]
+    fn a_spill_at_the_edge_of_the_window_is_still_inserted() {
+        let mut pipeline = Pipeline::new(MemoryUsage::new(), [0x11; 32]);
+        pipeline
+            .store_mut()
+            .fail_with(Some(ApplyError::Unavailable));
+        let mut edge = record(3, 5);
+        edge.created_at_unix = 1_700_000_000 - RETENTION_SECS;
+        assert!(pipeline.apply(&[edge]).is_err());
+        pipeline.store_mut().fail_with(None);
+        pipeline.drain(1_700_000_000).unwrap();
+        assert_eq!(pipeline.store_mut().rollup_input_tokens(), 5);
+    }
+
     fn meta(id: u128) -> RequestMeta {
         RequestMeta {
             request_id: Uuid::from_u128(id),

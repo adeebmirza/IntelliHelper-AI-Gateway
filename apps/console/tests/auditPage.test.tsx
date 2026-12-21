@@ -20,6 +20,7 @@ const org: Org = {
   name: "Acme",
   slug: "acme",
   request_body_retention: "off",
+  sso_required: false,
 };
 
 const events = [

@@ -31,6 +31,17 @@ from ih_control.ssrf import SsrfError, normalize_base_url
 from ih_control.tokens import b64_encode
 
 ADAPTERS = {"text.chat", "text.embeddings", "text.count_tokens"}
+# A catalog row may name a reserved capability. The gateway answers such a path
+# with 501 before any adapter, so the row is inert until an adapter lands.
+RESERVED = {
+    "image.generate",
+    "image.edit",
+    "video.generate",
+    "vision.ocr",
+    "audio.transcribe",
+    "audio.speech",
+}
+CATALOG = ADAPTERS | RESERVED
 _SCHEMA: Draft7Validator | None = None
 
 
@@ -181,7 +192,7 @@ def compile_snapshot(
         project = project_by_id.get(policy.project_id)
         if project is None:
             raise CompileError("route")
-        if policy.capability not in ADAPTERS:
+        if policy.capability not in CATALOG:
             raise CompileError("capability")
         rows = targets_by_policy.get(policy.id, [])
         if not rows:

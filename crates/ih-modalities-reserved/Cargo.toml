@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 ih-core = { path = "../ih-core" }
+
+[dev-dependencies]
+serde_json = "1"

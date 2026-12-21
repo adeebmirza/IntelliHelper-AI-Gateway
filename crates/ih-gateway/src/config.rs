@@ -79,6 +79,7 @@ pub struct Published {
     pub routes: Vec<CompiledRoute>,
     pub lanes: HashMap<Uuid, Arc<Lane>>,
     pub limits: Books,
+    pub allowlists: HashMap<Uuid, ih_core::IpAllowlist>,
 }
 
 pub struct State {
@@ -92,6 +93,7 @@ pub struct State {
     pub usage: Arc<crate::usage::UsageHub>,
     pub sample_rate: f64,
     pub tracer: crate::otel::Tracer,
+    pub trusted_proxies: ih_core::TrustedProxies,
     master: MasterKey,
 }
 
@@ -507,12 +509,23 @@ fn build_published(
             }),
         );
     }
+    let allowlists = snapshot
+        .projects
+        .iter()
+        .map(|project| {
+            (
+                project.id,
+                ih_core::IpAllowlist::parse(&project.ip_allowlist),
+            )
+        })
+        .collect();
     Ok(Published {
         limits: books_for(&snapshot, replicas, degraded),
         snapshot: Arc::new(snapshot),
         keys,
         routes,
         lanes,
+        allowlists,
     })
 }
 
@@ -717,6 +730,9 @@ impl Config {
         ));
         let sample_rate = sample_rate_from_env();
         let tracer = crate::otel::Tracer::from_env();
+        let trusted_proxies = ih_core::TrustedProxies::parse(
+            &std::env::var("IH_TRUSTED_PROXY_CIDRS").unwrap_or_default(),
+        );
         if published
             .as_ref()
             .is_some_and(|item| item.limits.degraded())
@@ -734,6 +750,7 @@ impl Config {
             usage,
             sample_rate,
             tracer,
+            trusted_proxies,
             master: self.master,
         })
     }

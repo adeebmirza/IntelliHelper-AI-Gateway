@@ -56,6 +56,7 @@ const MESSAGES: Record<string, string> = {
   conflict: "That value is already used.",
   rate_limited: "Too many attempts. Try again in a few minutes.",
   rate_limit_unavailable: "Sign-in is unavailable right now. Try again shortly.",
+  sso_required: "This organization signs in with SSO. Continue with your identity provider.",
   not_implemented: "This is not available yet.",
   not_found: "Not found.",
 };

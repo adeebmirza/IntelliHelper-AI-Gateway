@@ -18,6 +18,7 @@ class Settings:
         "internal_token",
         "master_key_file",
         "master_key_next",
+        "oidc_redirect_url",
         "prices_seed",
         "quiet_period_s",
         "redis_tls_insecure",
@@ -41,6 +42,7 @@ class Settings:
         allow_insecure_upstream: bool = False,
         dev_insecure_cookies: bool = False,
         internal_token: str | None = None,
+        oidc_redirect_url: str | None = None,
         prices_seed: str | Path | None = None,
         snapshot_path: str | Path | None = None,
         snapshot_schema: str | Path | None = None,
@@ -60,6 +62,7 @@ class Settings:
         self.allow_insecure_upstream = allow_insecure_upstream
         self.dev_insecure_cookies = dev_insecure_cookies
         self.internal_token = internal_token
+        self.oidc_redirect_url = oidc_redirect_url
         self.prices_seed = Path(prices_seed) if prices_seed else default_prices_seed()
         self.snapshot_path = Path(snapshot_path) if snapshot_path else None
         self.snapshot_schema = (
@@ -123,6 +126,7 @@ def settings_from_env() -> Settings:
         allow_insecure_upstream=_env_flag("IH_ALLOW_INSECURE_UPSTREAM"),
         dev_insecure_cookies=_env_flag("IH_DEV_INSECURE_COOKIES"),
         internal_token=os.environ.get("IH_INTERNAL_TOKEN"),
+        oidc_redirect_url=os.environ.get("IH_OIDC_REDIRECT_URL"),
         snapshot_path=os.environ.get("IH_SNAPSHOT_PATH"),
         console_dist=os.environ.get("IH_CONSOLE_DIST"),
         compiler_enabled=os.environ.get("IH_COMPILER", "1") != "0",

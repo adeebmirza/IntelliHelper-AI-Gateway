@@ -33,6 +33,7 @@ truncate table
   admin_keys,
   virtual_keys,
   invitations,
+  identity_providers,
   projects,
   team_memberships,
   teams,

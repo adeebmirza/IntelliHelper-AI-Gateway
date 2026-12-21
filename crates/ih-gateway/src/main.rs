@@ -13,9 +13,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         disable_core_dumps();
     }
     let key = ih_gateway::load_master_key_from_env()?;
-    ih_providers_openai::touch();
-    ih_providers_anthropic::touch();
-    ih_modalities_reserved::touch();
 
     let config = ih_gateway::Config::from_env(key)?;
     let public = TcpListener::bind(config.public_bind).await?;

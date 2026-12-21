@@ -49,12 +49,20 @@ class NameBody(APIModel):
 class OrgPatch(APIModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     request_body_retention: Literal["off", "redacted"] | None = None
+    sso_required: bool | None = None
 
     @model_validator(mode="after")
     def at_least_one_field(self):
-        if self.name is None and self.request_body_retention is None:
-            raise ValueError("name or request_body_retention is required")
+        if self.name is None and self.request_body_retention is None and self.sso_required is None:
+            raise ValueError("name, request_body_retention, or sso_required is required")
         return self
+
+
+class IdpPut(APIModel):
+    issuer: str = Field(min_length=1, max_length=2048)
+    client_id: str = Field(min_length=1, max_length=200)
+    client_secret: str = Field(min_length=1, max_length=4096)
+    scopes: str = Field(default="openid email profile", min_length=1, max_length=500)
 
 
 class TeamCreate(APIModel):

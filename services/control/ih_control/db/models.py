@@ -1,7 +1,8 @@
 """Postgres tables through `price_table`, plus `audit_events`.
 
-`usage_*` tables are created in Alembic `0002` and `request_metadata` in
-Alembic `0003`; neither has an ORM class because the data plane writes them.
+`usage_*` tables are created in Alembic `0002`, `request_metadata` in
+Alembic `0003`, and `identity_providers` in Alembic `0004`; none has an ORM
+class the data plane needs.
 There is no `virtual_keys.environment`; the prefix comes from
 `projects.environment`.
 """
@@ -36,6 +37,7 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(Text)
     slug: Mapped[str] = mapped_column(Text, unique=True)
     request_body_retention: Mapped[str] = mapped_column(Text, default="off")
+    sso_required: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
@@ -192,6 +194,25 @@ class AdminKey(Base):
 
     def __repr__(self) -> str:
         return "AdminKey([redacted])"
+
+
+class IdentityProvider(Base):
+    __tablename__ = "identity_providers"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), unique=True)
+    issuer: Mapped[str] = mapped_column(Text)
+    client_id: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[str] = mapped_column(Text, default="openid email profile")
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    dek_wrapped: Mapped[bytes] = mapped_column(LargeBinary)
+    dek_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    def __repr__(self) -> str:
+        return f"IdentityProvider(id={self.id})"
 
 
 class ProviderCredential(Base):

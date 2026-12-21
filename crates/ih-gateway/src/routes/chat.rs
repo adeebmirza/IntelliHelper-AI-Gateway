@@ -17,15 +17,16 @@ use hyper::{HeaderMap, Request, Response};
 use ih_core::{
     anthropic_upstream_sse_error, choose, classify_status, find_route, include_usage_edit,
     model_access, model_token, openai_upstream_sse_error, rate_limited, route_error, scan,
-    splice_edits, start_another, tpm_estimate, AttemptClass, AuthenticatedKey, BreakerState,
-    Charge, CompiledRoute, Deny, DeploymentFamily, ErrorBody, HeaderValue, LimitScopeType,
-    ModelAccess, OrganizationRequestBodyRetention, Pick, ProtocolFamily, ProviderAdapter,
-    ProviderError, RequestMeta, RouteError, Scan, ScanError, TargetGate, Usage, UsageParser,
-    UsageSource, CHAT_BODY_MAX, DEPLOYMENT_INFLIGHT, EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX,
-    MAX_INFLIGHT,
+    shaped_error, splice_edits, start_another, tpm_estimate, AttemptClass, AuthenticatedKey,
+    BreakerState, Charge, CompiledRoute, Deny, DeploymentFamily, ErrorBody, ErrorShape,
+    HeaderValue, LimitScopeType, ModelAccess, OrganizationRequestBodyRetention, Pick,
+    ProtocolFamily, ProviderAdapter, ProviderError, RequestMeta, RouteError, Scan, ScanError,
+    TargetGate, Usage, UsageParser, UsageSource, CHAT_BODY_MAX, DEPLOYMENT_INFLIGHT,
+    EMBEDDINGS_BODY_MAX, ERROR_BODY_MAX, MAX_INFLIGHT,
 };
 use ih_providers_anthropic::AnthropicAdapter;
 use ih_providers_openai::OpenAiAdapter;
+use std::net::IpAddr;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -38,6 +39,8 @@ const ALLOW: &[&str] = &[
     "anthropic-version",
     "anthropic-beta",
 ];
+
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 struct ProbeGuard {
     lane: Arc<Lane>,
@@ -167,7 +170,7 @@ fn protocol_name(family: ProtocolFamily) -> &'static str {
     }
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
@@ -244,17 +247,25 @@ pub async fn forward(
     state: Arc<State>,
     family: ProtocolFamily,
     capability: ih_core::Capability,
+    route: &'static str,
 ) -> Response<RespBody> {
     let started = Instant::now();
-    let route_name = route_label(family, capability);
+    let route_name = route;
     let (parts, body) = request.into_parts();
+    let body_limit = body_max(capability);
     let request_id = request_id(&parts.headers);
     let mut ctx = Ctx::new(&state, &request_id, family, route_name);
     let published = state.published();
     let early_deployment = deployment_label(published.as_deref());
-    let authed = match admit(&state, published.as_deref(), &parts.headers, family) {
+    let authed = match admit(
+        &state,
+        published.as_deref(),
+        &parts.headers,
+        ErrorShape::from(family),
+    ) {
         Ok(key) => key,
         Err(err) => {
+            drain(body, body_limit).await;
             return fail(
                 &mut ctx,
                 &state,
@@ -272,6 +283,7 @@ pub async fn forward(
     }
 
     let Some(published) = published else {
+        drain(body, body_limit).await;
         return fail(
             &mut ctx,
             &state,
@@ -284,6 +296,7 @@ pub async fn forward(
         );
     };
     if !snapshot_is_known(&published.snapshot) {
+        drain(body, body_limit).await;
         return fail(
             &mut ctx,
             &state,
@@ -297,7 +310,39 @@ pub async fn forward(
     }
     remember(&state, &published);
 
+    if let Some(key) = &authed {
+        let peer = parts
+            .extensions
+            .get::<crate::server::PeerAddr>()
+            .map(|item| item.0.ip());
+        let forwarded = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok());
+        if let Some(err) = allowlist_error(
+            &state,
+            &published,
+            key,
+            peer,
+            forwarded,
+            ErrorShape::from(family),
+        ) {
+            drain(body, body_limit).await;
+            return fail(
+                &mut ctx,
+                &state,
+                &request_id,
+                early_deployment.as_deref(),
+                route_name,
+                started,
+                err,
+                None,
+            );
+        }
+    }
+
     if encoding_rejected(&parts.headers) {
+        drain(body, body_limit).await;
         return fail(
             &mut ctx,
             &state,
@@ -309,7 +354,6 @@ pub async fn forward(
             None,
         );
     }
-    let body_limit = body_max(capability);
     if content_length_too_big(&parts.headers, body_limit) {
         return fail(
             &mut ctx,
@@ -324,6 +368,7 @@ pub async fn forward(
     }
     let Some(mut inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT)
     else {
+        drain(body, body_limit).await;
         return fail(
             &mut ctx,
             &state,
@@ -1466,22 +1511,11 @@ fn note_usage(
     );
 }
 
-fn route_label(family: ProtocolFamily, capability: ih_core::Capability) -> &'static str {
-    match (family, capability) {
-        (ProtocolFamily::Openai, ih_core::Capability::TextEmbeddings) => "/v1/embeddings",
-        (ProtocolFamily::Anthropic, capability) if capability == ih_core::COUNT_TOKENS => {
-            "/v1/messages/count_tokens"
-        }
-        (ProtocolFamily::Anthropic, _) => "/v1/messages",
-        _ => "/v1/chat/completions",
-    }
-}
-
 pub(crate) fn admit(
     state: &State,
     published: Option<&Published>,
     headers: &HeaderMap,
-    family: ProtocolFamily,
+    shape: ErrorShape,
 ) -> Result<Option<AuthenticatedKey>, ErrorBody> {
     if let Some(published) = published {
         if published.keys.enforces() {
@@ -1493,17 +1527,33 @@ pub(crate) fn admit(
                 .and_then(|token| published.keys.authenticate(&token, now))
             {
                 Some(key) => Ok(Some(key)),
-                None => Err(route_error(family, RouteError::InvalidApiKey)),
+                None => Err(shaped_error(shape, RouteError::InvalidApiKey)),
             };
         }
     }
     if let Some(key) = &state.gateway_key {
         return match presented_secret(headers) {
             Some(secret) if key.matches(&secret) => Ok(None),
-            _ => Err(route_error(family, RouteError::InvalidApiKey)),
+            _ => Err(shaped_error(shape, RouteError::InvalidApiKey)),
         };
     }
     Ok(None)
+}
+
+/// The project's allowlist against the address the request came from. A
+/// request with no key has no project and is not checked.
+pub(crate) fn allowlist_error(
+    state: &State,
+    published: &Published,
+    key: &AuthenticatedKey,
+    peer: Option<IpAddr>,
+    forwarded_for: Option<&str>,
+    shape: ErrorShape,
+) -> Option<ErrorBody> {
+    let allowlist = published.allowlists.get(&key.project_id)?;
+    let client =
+        peer.and_then(|peer| ih_core::client_address(peer, forwarded_for, &state.trusted_proxies));
+    (!allowlist.permits(client)).then(|| shaped_error(shape, RouteError::Forbidden))
 }
 
 fn body_max(capability: ih_core::Capability) -> usize {
@@ -1583,6 +1633,24 @@ async fn read_body(body: Incoming, limit: usize) -> Result<Bytes, ReadFail> {
         }
     }
     Ok(Bytes::from(out))
+}
+
+/// Read and discard a refused request's body. A connection closed with bytes
+/// still unread is reset, and the client may lose the response it was sent.
+/// Bounded by bytes and by time, so a client that stalls its body cannot hold
+/// the answer back.
+pub(crate) async fn drain(body: Incoming, limit: usize) {
+    let _ = tokio::time::timeout(DRAIN_TIMEOUT, discard(body, limit)).await;
+}
+
+async fn discard(mut body: Incoming, limit: usize) {
+    let mut seen = 0usize;
+    while let Some(Ok(frame)) = body.frame().await {
+        seen = seen.saturating_add(frame.data_ref().map_or(0, |data| data.len()));
+        if seen > limit {
+            return;
+        }
+    }
 }
 
 pub fn request_id(headers: &HeaderMap) -> String {

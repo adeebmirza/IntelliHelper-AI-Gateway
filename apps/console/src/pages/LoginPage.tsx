@@ -9,6 +9,7 @@ export function LoginPage() {
   const { status, refresh } = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [org, setOrg] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -62,6 +63,18 @@ export function LoginPage() {
         <button type="submit" disabled={submitting}>
           Sign in
         </button>
+      </form>
+      <form method="get" action="/api/v1/auth/oidc/login">
+        <Field id="sso-org" label="Organization" hint="The slug your administrator gave you.">
+          <input
+            id="sso-org"
+            name="org"
+            value={org}
+            onChange={(event) => setOrg(event.target.value)}
+            required
+          />
+        </Field>
+        <button type="submit">Continue with SSO</button>
       </form>
     </main>
   );

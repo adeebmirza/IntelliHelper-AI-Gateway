@@ -5,7 +5,7 @@ import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { loadTeamsWithProjects } from "../data";
 import { allows } from "../rbac";
 import { useSession } from "../session";
-import { CAPABILITIES, type Capability, type Route, type Strategy } from "../types";
+import { CAPABILITIES, isReserved, type Capability, type Route, type Strategy } from "../types";
 import { useAsync } from "../useAsync";
 
 interface TargetDraft {
@@ -130,7 +130,10 @@ export function RoutesPage() {
               <tr key={`${route.project_id}/${route.public_model}`}>
                 <td>{projectNames.get(route.project_id) ?? route.project_id}</td>
                 <td>{route.public_model}</td>
-                <td>{route.capability}</td>
+                <td>
+                  {route.capability}
+                  {isReserved(route.capability) ? <span> not available</span> : null}
+                </td>
                 <td>{route.strategy}</td>
                 <td>{route.targets.length}</td>
                 <td>
@@ -186,6 +189,11 @@ export function RoutesPage() {
             ))}
           </select>
         </Field>
+        {isReserved(capability) ? (
+          <p className="state">
+            Not available. The gateway answers this path with 501 until an adapter ships.
+          </p>
+        ) : null}
         <Field id="route-strategy" label="Strategy">
           <select
             id="route-strategy"

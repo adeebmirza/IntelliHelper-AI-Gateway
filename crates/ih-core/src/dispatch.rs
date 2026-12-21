@@ -1,69 +1,73 @@
-//! Family dispatch. The path chooses the family. `anthropic-version` chooses
-//! the models-list shape.
+//! What a route crate may answer for one request. The path tables live in the
+//! route crates; this file owns the shape of the answer and the model-id parse.
 
-use crate::provider::{ProtocolFamily, COUNT_TOKENS};
+use crate::provider::ProtocolFamily;
 use crate::Capability;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `route` is the label the metric and the access log carry for the path the
+/// crate registered. It is not a path this crate serves.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dispatch {
     Forward {
         family: ProtocolFamily,
         capability: Capability,
-    },
-    NotImplemented {
-        family: ProtocolFamily,
+        route: &'static str,
     },
     NotFound {
         family: ProtocolFamily,
     },
-    /// Catalog list. The shape follows `anthropic-version`.
+    /// Catalog list or one model. The shape follows the family that answered.
     Models {
         anthropic_shape: bool,
+        route: &'static str,
+        target: ModelTarget,
     },
-    Unknown,
 }
 
-pub fn classify(method: &str, path: &str, anthropic_version_present: bool) -> Dispatch {
-    if path == "/v1/messages/batches" || path.starts_with("/v1/messages/batches/") {
-        return Dispatch::NotImplemented {
-            family: ProtocolFamily::Anthropic,
-        };
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelTarget {
+    List,
+    One(String),
+    Bad,
+}
+
+/// The percent-decoded `{id}` of a `/collection/{id}` path. `None` when the
+/// segment is empty, holds another slash, or does not decode.
+pub fn single_segment(rest: &str) -> Option<String> {
+    if rest.is_empty() || rest.contains('/') {
+        return None;
     }
-    if path == "/v1/messages/count_tokens" && method == "POST" {
-        return Dispatch::Forward {
-            family: ProtocolFamily::Anthropic,
-            capability: COUNT_TOKENS,
-        };
+    percent_decode(rest).filter(|id| !id.is_empty())
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return None;
+            }
+            let high = from_hex(bytes[index + 1])?;
+            let low = from_hex(bytes[index + 2])?;
+            out.push((high << 4) | low);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
     }
-    if path == "/v1/messages" && method == "POST" {
-        return Dispatch::Forward {
-            family: ProtocolFamily::Anthropic,
-            capability: Capability::TextChat,
-        };
+    String::from_utf8(out).ok()
+}
+
+fn from_hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
-    if path == "/v1/messages" || path.starts_with("/v1/messages/") {
-        return Dispatch::NotFound {
-            family: ProtocolFamily::Anthropic,
-        };
-    }
-    if path == "/v1/chat/completions" && method == "POST" {
-        return Dispatch::Forward {
-            family: ProtocolFamily::Openai,
-            capability: Capability::TextChat,
-        };
-    }
-    if path == "/v1/embeddings" && method == "POST" {
-        return Dispatch::Forward {
-            family: ProtocolFamily::Openai,
-            capability: Capability::TextEmbeddings,
-        };
-    }
-    if path == "/v1/models" || path.starts_with("/v1/models/") {
-        return Dispatch::Models {
-            anthropic_shape: anthropic_version_present,
-        };
-    }
-    Dispatch::Unknown
 }
 
 #[cfg(test)]
@@ -71,112 +75,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn family_table_pins_batches_models_and_count_tokens() {
+    fn a_model_id_is_one_decoded_segment() {
         assert_eq!(
-            classify("POST", "/v1/messages/batches", false),
-            Dispatch::NotImplemented {
-                family: ProtocolFamily::Anthropic,
-            }
+            single_segment("fixture-model"),
+            Some("fixture-model".into())
         );
-        assert_eq!(
-            classify("POST", "/v1/messages/batches/abc", false),
-            Dispatch::NotImplemented {
-                family: ProtocolFamily::Anthropic,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/messages/batches", true),
-            Dispatch::NotImplemented {
-                family: ProtocolFamily::Anthropic,
-            }
-        );
-
-        let count = classify("POST", "/v1/messages/count_tokens", false);
-        assert_eq!(
-            count,
-            Dispatch::Forward {
-                family: ProtocolFamily::Anthropic,
-                capability: COUNT_TOKENS,
-            }
-        );
-        assert_ne!(
-            count,
-            Dispatch::Forward {
-                family: ProtocolFamily::Anthropic,
-                capability: Capability::TextChat,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/messages/count_tokens", false),
-            Dispatch::NotFound {
-                family: ProtocolFamily::Anthropic,
-            }
-        );
-
-        assert_eq!(
-            classify("POST", "/v1/messages", false),
-            Dispatch::Forward {
-                family: ProtocolFamily::Anthropic,
-                capability: Capability::TextChat,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/messages", true),
-            Dispatch::NotFound {
-                family: ProtocolFamily::Anthropic,
-            }
-        );
-        assert_eq!(
-            classify("POST", "/v1/messages/other", false),
-            Dispatch::NotFound {
-                family: ProtocolFamily::Anthropic,
-            }
-        );
-
-        assert_eq!(
-            classify("POST", "/v1/chat/completions", true),
-            Dispatch::Forward {
-                family: ProtocolFamily::Openai,
-                capability: Capability::TextChat,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/chat/completions", false),
-            Dispatch::Unknown
-        );
-
-        assert_eq!(
-            classify("GET", "/v1/models", false),
-            Dispatch::Models {
-                anthropic_shape: false,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/models", true),
-            Dispatch::Models {
-                anthropic_shape: true,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/models/fixture-model", true),
-            Dispatch::Models {
-                anthropic_shape: true,
-            }
-        );
-        assert_eq!(
-            classify("GET", "/v1/models/fixture-model", false),
-            Dispatch::Models {
-                anthropic_shape: false,
-            }
-        );
-        assert_eq!(classify("GET", "/v1/models-extra", true), Dispatch::Unknown);
-        assert_eq!(
-            classify("POST", "/v1/embeddings", false),
-            Dispatch::Forward {
-                family: ProtocolFamily::Openai,
-                capability: Capability::TextEmbeddings,
-            }
-        );
-        assert_eq!(classify("GET", "/v1/embeddings", false), Dispatch::Unknown);
+        assert_eq!(single_segment("a%2Fb"), Some("a/b".into()));
+        assert_eq!(single_segment(""), None);
+        assert_eq!(single_segment("a/b"), None);
+        assert_eq!(single_segment("a%2"), None);
+        assert_eq!(single_segment("a%zz"), None);
     }
 }

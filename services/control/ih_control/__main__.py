@@ -57,7 +57,9 @@ def main() -> None:
 def _start_usage_jobs(runtime) -> None:
     import datetime as dt
 
+    from ih_control.usage.objects import object_deleter
     from ih_control.usage.partitions import ensure_partitions
+    from ih_control.usage.retention import apply_retention
     from ih_control.usage.rollup import materialize_day, replace_open_windows
 
     def run() -> None:
@@ -68,9 +70,11 @@ def _start_usage_jobs(runtime) -> None:
                 ensure_partitions(db.connection(), now.date())
                 replace_open_windows(db.connection(), now)
                 materialize_day(db.connection(), now.date() - dt.timedelta(days=1))
+                apply_retention(db.connection(), now, delete_object=object_deleter())
                 db.commit()
-            except Exception:
+            except Exception as err:
                 db.rollback()
+                print(f"usage job failed: {err}", file=sys.stderr)
             finally:
                 db.close()
             threading.Event().wait(3600)

@@ -19,6 +19,7 @@ const org: Org = {
   name: "Acme",
   slug: "acme",
   request_body_retention: "off",
+  sso_required: false,
 };
 
 function json(body: unknown): Response {

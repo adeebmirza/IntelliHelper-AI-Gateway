@@ -1,5 +1,6 @@
 //! Error bodies the gateway itself generates. Success bodies are never wrapped.
 //! OpenAI routes use the OpenAI shape. Anthropic routes use the Anthropic shape.
+//! A path that belongs to neither vendor uses the neutral shape.
 
 use crate::ProtocolFamily;
 
@@ -7,6 +8,25 @@ pub struct ErrorBody {
     pub status: u16,
     pub json: Vec<u8>,
     pub retry_after: Option<u16>,
+}
+
+/// The vendor shape a gateway-generated error body takes. A reserved modality
+/// path is not an OpenAI or an Anthropic path, so it answers in the neutral
+/// shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorShape {
+    Openai,
+    Anthropic,
+    Neutral,
+}
+
+impl From<ProtocolFamily> for ErrorShape {
+    fn from(family: ProtocolFamily) -> Self {
+        match family {
+            ProtocolFamily::Openai => Self::Openai,
+            ProtocolFamily::Anthropic => Self::Anthropic,
+        }
+    }
 }
 
 fn openai(status: u16, message: &str, type_: &str, param: Option<&str>, code: &str) -> ErrorBody {
@@ -40,6 +60,19 @@ fn escape(value: &str) -> String {
         }
     }
     out
+}
+
+fn neutral(status: u16, code: &str, message: &str) -> ErrorBody {
+    let json = format!(
+        "{{\"error\":{{\"code\":\"{}\",\"message\":\"{}\"}}}}",
+        escape(code),
+        escape(message)
+    );
+    ErrorBody {
+        status,
+        json: json.into_bytes(),
+        retry_after: None,
+    }
 }
 
 pub fn invalid_json() -> ErrorBody {
@@ -103,24 +136,19 @@ pub fn gateway_not_ready() -> ErrorBody {
 }
 
 pub fn rate_limited(family: ProtocolFamily, budget: bool, retry_after: u16) -> ErrorBody {
-    let message = if budget {
-        "budget exceeded"
+    shaped_rate_limited(ErrorShape::from(family), budget, retry_after)
+}
+
+pub fn shaped_rate_limited(shape: ErrorShape, budget: bool, retry_after: u16) -> ErrorBody {
+    let (message, code) = if budget {
+        ("budget exceeded", "budget_exceeded")
     } else {
-        "rate limit exceeded"
+        ("rate limit exceeded", "rate_limit_exceeded")
     };
-    let mut body = match family {
-        ProtocolFamily::Openai => openai(
-            429,
-            message,
-            "invalid_request_error",
-            None,
-            if budget {
-                "budget_exceeded"
-            } else {
-                "rate_limit_exceeded"
-            },
-        ),
-        ProtocolFamily::Anthropic => anthropic(429, message, "rate_limit_error"),
+    let mut body = match shape {
+        ErrorShape::Openai => openai(429, message, "invalid_request_error", None, code),
+        ErrorShape::Anthropic => anthropic(429, message, "rate_limit_error"),
+        ErrorShape::Neutral => neutral(429, code, message),
     };
     body.retry_after = Some(retry_after);
     body
@@ -182,12 +210,18 @@ pub enum RouteError {
     NotImplemented,
     ModelNotAllowed,
     ModelNotFound,
+    Forbidden,
 }
 
 pub fn route_error(family: ProtocolFamily, kind: RouteError) -> ErrorBody {
-    match family {
-        ProtocolFamily::Openai => openai_kind(kind),
-        ProtocolFamily::Anthropic => anthropic_kind(kind),
+    shaped_error(ErrorShape::from(family), kind)
+}
+
+pub fn shaped_error(shape: ErrorShape, kind: RouteError) -> ErrorBody {
+    match shape {
+        ErrorShape::Openai => openai_kind(kind),
+        ErrorShape::Anthropic => anthropic_kind(kind),
+        ErrorShape::Neutral => neutral_kind(kind),
     }
 }
 
@@ -223,6 +257,13 @@ fn openai_kind(kind: RouteError) -> ErrorBody {
             "invalid_request_error",
             Some("model"),
             "model_not_found",
+        ),
+        RouteError::Forbidden => openai(
+            403,
+            "ip not allowed",
+            "invalid_request_error",
+            None,
+            "ip_not_allowed",
         ),
     }
 }
@@ -272,8 +313,46 @@ fn anthropic_kind(kind: RouteError) -> ErrorBody {
         RouteError::NotImplemented => anthropic(501, "not implemented", "not_implemented_error"),
         RouteError::ModelNotAllowed => anthropic(403, "model not allowed", "permission_error"),
         RouteError::ModelNotFound => anthropic(404, "model not found", "not_found_error"),
+        RouteError::Forbidden => anthropic(403, "ip not allowed", "permission_error"),
     };
     if retry {
+        body.retry_after = Some(1);
+    }
+    body
+}
+
+fn neutral_kind(kind: RouteError) -> ErrorBody {
+    let mut body = match kind {
+        RouteError::InvalidJson => neutral(
+            400,
+            "invalid_json",
+            "request body is not a single JSON object",
+        ),
+        RouteError::WrongType(field) => {
+            neutral(400, "invalid_type", &format!("{field} has the wrong type"))
+        }
+        RouteError::UnsupportedEncoding => neutral(
+            415,
+            "unsupported_encoding",
+            "content-encoding is not supported",
+        ),
+        RouteError::RequestTooLarge => {
+            neutral(413, "request_too_large", "request body is too large")
+        }
+        RouteError::InvalidApiKey => neutral(401, "invalid_api_key", "invalid api key"),
+        RouteError::GatewayNotReady => neutral(503, "gateway_not_ready", "snapshot is not loaded"),
+        RouteError::Overloaded => neutral(503, "overloaded", "too many requests in flight"),
+        RouteError::UpstreamTimeout => neutral(504, "upstream_timeout", "upstream timeout"),
+        RouteError::UpstreamConnect => {
+            neutral(504, "upstream_connect", "upstream connection failed")
+        }
+        RouteError::NotFound => neutral(404, "not_found", "unknown route"),
+        RouteError::NotImplemented => neutral(501, "not_implemented", "not implemented"),
+        RouteError::ModelNotAllowed => neutral(403, "model_not_allowed", "model not allowed"),
+        RouteError::ModelNotFound => neutral(404, "model_not_found", "model not found"),
+        RouteError::Forbidden => neutral(403, "ip_not_allowed", "ip not allowed"),
+    };
+    if matches!(kind, RouteError::Overloaded) {
         body.retry_after = Some(1);
     }
     body
@@ -320,6 +399,44 @@ mod tests {
         assert!(!text.contains("\"code\""));
         let limited = route_error(ProtocolFamily::Anthropic, RouteError::Overloaded);
         assert_eq!(limited.retry_after, Some(1));
+    }
+
+    #[test]
+    fn a_forbidden_address_is_403_in_both_shapes() {
+        let openai_body = route_error(ProtocolFamily::Openai, RouteError::Forbidden);
+        let text = String::from_utf8(openai_body.json).unwrap();
+        assert_eq!(openai_body.status, 403);
+        assert!(text.contains(r#""code":"ip_not_allowed""#), "{text}");
+
+        let anthropic_body = route_error(ProtocolFamily::Anthropic, RouteError::Forbidden);
+        let text = String::from_utf8(anthropic_body.json).unwrap();
+        assert_eq!(anthropic_body.status, 403);
+        assert_eq!(
+            text,
+            r#"{"type":"error","error":{"type":"permission_error","message":"ip not allowed"}}"#
+        );
+    }
+
+    #[test]
+    fn a_neutral_body_carries_a_code_and_no_vendor_fields() {
+        let body = shaped_error(ErrorShape::Neutral, RouteError::InvalidApiKey);
+        assert_eq!(body.status, 401);
+        assert_eq!(
+            String::from_utf8(body.json).unwrap(),
+            r#"{"error":{"code":"invalid_api_key","message":"invalid api key"}}"#
+        );
+        let limited = shaped_rate_limited(ErrorShape::Neutral, false, 7);
+        assert_eq!(limited.status, 429);
+        assert_eq!(limited.retry_after, Some(7));
+        assert_eq!(
+            String::from_utf8(limited.json).unwrap(),
+            r#"{"error":{"code":"rate_limit_exceeded","message":"rate limit exceeded"}}"#
+        );
+        let forbidden = shaped_error(ErrorShape::Neutral, RouteError::Forbidden);
+        assert_eq!(forbidden.status, 403);
+        assert!(String::from_utf8(forbidden.json)
+            .unwrap()
+            .contains("ip_not_allowed"));
     }
 
     #[test]

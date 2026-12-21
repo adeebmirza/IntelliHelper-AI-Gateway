@@ -23,6 +23,20 @@ export const CAPABILITIES: Capability[] = [
   "audio.speech",
 ];
 
+/** Capabilities whose only behavior is a 501 from the gateway. */
+export const RESERVED_CAPABILITIES: Capability[] = [
+  "image.generate",
+  "image.edit",
+  "video.generate",
+  "vision.ocr",
+  "audio.transcribe",
+  "audio.speech",
+];
+
+export function isReserved(capability: string): boolean {
+  return RESERVED_CAPABILITIES.some((value) => value === capability);
+}
+
 export type ProviderName = "openai" | "anthropic" | "openai_compatible" | "anthropic_compatible";
 
 export const PROVIDERS: ProviderName[] = [
@@ -62,6 +76,7 @@ export interface Org {
   name: string;
   slug: string;
   request_body_retention: string;
+  sso_required: boolean;
 }
 
 export interface Team {

@@ -1,5 +1,8 @@
 //! Prometheus text on the admin port. Labels never carry a URL.
 
+use ih_modalities_reserved as reserved;
+use ih_providers_anthropic::{COUNT_TOKENS_PATH, MESSAGES};
+use ih_providers_openai::{CHAT, EMBEDDINGS};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -8,11 +11,21 @@ const BUCKETS: [f64; 12] = [
     0.0005, 0.001, 0.002, 0.005, 0.01, 0.014, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0,
 ];
 
-const ROUTES: [&str; 4] = [
-    "/v1/chat/completions",
-    "/v1/embeddings",
-    "/v1/messages",
-    "/v1/messages/count_tokens",
+/// Every label a route crate can produce. The slot index is the position here.
+const ROUTES: &[&str] = &[
+    CHAT,
+    EMBEDDINGS,
+    MESSAGES,
+    COUNT_TOKENS_PATH,
+    reserved::OCR,
+    reserved::BATCHES,
+    reserved::VIDEOS,
+    reserved::VIDEO_JOB,
+    reserved::IMAGES_GENERATIONS,
+    reserved::IMAGES_EDITS,
+    reserved::IMAGES_VARIATIONS,
+    reserved::AUDIO_TRANSCRIPTIONS,
+    reserved::AUDIO_SPEECH,
 ];
 
 struct Hist {
@@ -70,13 +83,13 @@ impl Hist {
 }
 
 struct RouteHist {
-    slots: [Hist; 4],
+    slots: Vec<Hist>,
 }
 
 impl RouteHist {
     fn new() -> Self {
         Self {
-            slots: std::array::from_fn(|_| Hist::new()),
+            slots: ROUTES.iter().map(|_| Hist::new()).collect(),
         }
     }
 

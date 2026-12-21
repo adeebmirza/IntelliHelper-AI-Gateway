@@ -101,9 +101,15 @@ def test_replace_windows_does_not_add_a_second_time(stack) -> None:
 def test_a_missing_partition_is_not_created_by_the_apply(stack) -> None:
     _, runtime, _, org_id, team_id, project_id = _ids(stack)
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
-    name = f"usage_events_{tomorrow.strftime('%Y_%m_%d')}"
     with runtime.engine.begin() as connection:
-        ensure_partitions(connection, tomorrow.date())
+        # Partition bounds are read in the session timezone, so the day that
+        # holds this row is not the row's UTC date.
+        day = connection.execute(
+            text("select cast(date_trunc('day', cast(:when as timestamptz)) as date)"),
+            {"when": tomorrow},
+        ).scalar()
+        name = f"usage_events_{day.strftime('%Y_%m_%d')}"
+        ensure_partitions(connection, day)
         connection.execute(text(f"drop table {name}"))
         nested = connection.begin_nested()
         try:

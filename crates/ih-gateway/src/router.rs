@@ -1,15 +1,14 @@
-//! Exact method and path match. Unknown paths use the OpenAI error shape.
-//! `/v1/messages` uses the Anthropic shape.
+//! Exact method and path match. The route crates own the path tables: the
+//! reserved crate answers first, then the two provider crates. A path no crate
+//! claims is 404 in the OpenAI shape.
 
 use crate::body::RespBody;
 use crate::config::{snapshot_is_known, State};
-use crate::routes::{chat, models};
+use crate::routes::{chat, models, reserved};
 use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
-use ih_core::{
-    classify, gateway_not_ready, not_found, route_error, Dispatch, ErrorBody, RouteError,
-};
+use ih_core::{gateway_not_ready, not_found, route_error, Dispatch, ErrorBody, RouteError};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -85,21 +84,41 @@ async fn public(request: Request<Incoming>, state: Arc<State>) -> Response<RespB
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| !value.is_empty());
     let request_id = chat::request_id(request.headers());
-    match classify(method, path, anthropic_version) {
-        Dispatch::Forward { family, capability } => {
-            chat::forward(request, state, family, capability).await
-        }
-        Dispatch::NotImplemented { family } => error_response(
-            &route_error(family, RouteError::NotImplemented),
-            &request_id,
-        ),
-        Dispatch::NotFound { family } => {
+
+    if let Some(answer) = ih_modalities_reserved::route(method, path) {
+        return reserved::serve(request, state, answer).await;
+    }
+
+    // Both provider crates claim the model paths; `anthropic-version` picks
+    // the document shape. Every other path has one owner.
+    let answer = match (
+        ih_providers_openai::route(method, path),
+        ih_providers_anthropic::route(method, path),
+    ) {
+        (Some(Dispatch::Models { route, target, .. }), _)
+        | (_, Some(Dispatch::Models { route, target, .. })) => Some(Dispatch::Models {
+            anthropic_shape: anthropic_version,
+            route,
+            target,
+        }),
+        (Some(answer), _) | (None, Some(answer)) => Some(answer),
+        (None, None) => None,
+    };
+    match answer {
+        Some(Dispatch::Forward {
+            family,
+            capability,
+            route,
+        }) => chat::forward(request, state, family, capability, route).await,
+        Some(Dispatch::NotFound { family }) => {
             error_response(&route_error(family, RouteError::NotFound), &request_id)
         }
-        Dispatch::Models { anthropic_shape } => {
-            models::serve(request, state, anthropic_shape).await
-        }
-        Dispatch::Unknown => error_response(&not_found(), &request_id),
+        Some(Dispatch::Models {
+            anthropic_shape,
+            route,
+            target,
+        }) => models::serve(request, state, anthropic_shape, route, target).await,
+        None => error_response(&not_found(), &request_id),
     }
 }
 

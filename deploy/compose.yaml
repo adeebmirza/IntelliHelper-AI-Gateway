@@ -59,6 +59,16 @@ services:
       IH_BOOTSTRAP_ADMIN_EMAIL: ${IH_BOOTSTRAP_ADMIN_EMAIL:?set IH_BOOTSTRAP_ADMIN_EMAIL}
       IH_INTERNAL_TOKEN: ${IH_INTERNAL_TOKEN:?set IH_INTERNAL_TOKEN}
       IH_DEV_INSECURE_COOKIES: ${IH_DEV_INSECURE_COOKIES:-0}
+      # The redirect URI registered with the identity provider. Empty derives it
+      # from the request, which is wrong behind a proxy that rewrites the host.
+      IH_OIDC_REDIRECT_URL: ${IH_OIDC_REDIRECT_URL:-}
+      # Retention deletes a row's sealed body before the partition goes. Empty
+      # means no object store, which is only safe while no body was ever written.
+      IH_OBJECT_STORE_URL: ${IH_OBJECT_STORE_URL:-}
+      IH_OBJECT_STORE_BUCKET: ${IH_OBJECT_STORE_BUCKET:-}
+      IH_OBJECT_STORE_ACCESS_KEY: ${IH_OBJECT_STORE_ACCESS_KEY:-}
+      IH_OBJECT_STORE_SECRET_KEY: ${IH_OBJECT_STORE_SECRET_KEY:-}
+      IH_OBJECT_STORE_REGION: ${IH_OBJECT_STORE_REGION:-us-east-1}
     volumes:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
       - ih-bootstrap:/var/lib/ih
@@ -91,6 +101,9 @@ services:
       IH_INTERNAL_TOKEN: ${IH_INTERNAL_TOKEN:?set IH_INTERNAL_TOKEN}
       IH_REPLICA_COUNT: "1"
       IH_DATABASE_URL: postgresql://ih:${IH_POSTGRES_PASSWORD}@postgres:5432/ih
+      # The peers whose X-Forwarded-For is believed. Empty means a project
+      # allowlist sees the peer address and the header is ignored.
+      IH_TRUSTED_PROXY_CIDRS: ${IH_TRUSTED_PROXY_CIDRS:-}
       # Request metadata is on by default. Sampling and traces are opt-in.
       IH_REQUEST_LOG_SAMPLE: ${IH_REQUEST_LOG_SAMPLE:-1.0}
       IH_OTEL_ENDPOINT: ${IH_OTEL_ENDPOINT:-}
