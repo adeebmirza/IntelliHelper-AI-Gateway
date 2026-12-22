@@ -31,7 +31,10 @@ export function useCreateTeamMutation(orgId: string | null) {
   return useMutation({
     mutationFn: (body: { name: string; slug: string }) => rest.createTeam(orgId as string, body.name, body.slug),
     onSuccess: async () => {
-      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.teams(orgId) });
+      if (!orgId) return;
+      await client.invalidateQueries({ queryKey: queryKeys.teams(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
     },
   });
 }
