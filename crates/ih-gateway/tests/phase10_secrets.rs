@@ -228,20 +228,22 @@ fn upstream() -> Upstream {
 
 fn answer(mut stream: TcpStream, sink: &Arc<Mutex<Vec<String>>>, body: &[u8]) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut pending = Vec::new();
+    let mut chunk = [0u8; 4096];
     loop {
-        let mut head = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            match stream.read(&mut buf) {
+        let header_end = loop {
+            if let Some(offset) = pending.windows(4).position(|window| window == b"\r\n\r\n") {
+                break offset + 4;
+            }
+            match stream.read(&mut chunk) {
                 Ok(0) => return,
-                Ok(n) => head.extend_from_slice(&buf[..n]),
+                Ok(n) => pending.extend_from_slice(&chunk[..n]),
                 Err(_) => return,
             }
-            if head.windows(4).any(|window| window == b"\r\n\r\n") {
-                break;
-            }
-        }
-        let text = String::from_utf8_lossy(&head).into_owned();
+        };
+        // One read often contains the headers and the body. Bytes already
+        // past the header are part of this request, not a second read.
+        let text = String::from_utf8_lossy(&pending[..header_end]).into_owned();
         let length: usize = text
             .lines()
             .find_map(|line| {
@@ -251,11 +253,16 @@ fn answer(mut stream: TcpStream, sink: &Arc<Mutex<Vec<String>>>, body: &[u8]) {
                     .then(|| value.trim().parse().ok())?
             })
             .unwrap_or(0);
-        let mut body_bytes = vec![0u8; length];
-        if length > 0 && stream.read_exact(&mut body_bytes).is_err() {
-            return;
+        let total = header_end + length;
+        while pending.len() < total {
+            match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => pending.extend_from_slice(&chunk[..n]),
+                Err(_) => return,
+            }
         }
         sink.lock().unwrap().push(text);
+        pending.drain(..total);
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
             body.len()

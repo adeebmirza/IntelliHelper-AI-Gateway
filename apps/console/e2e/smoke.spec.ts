@@ -7,12 +7,12 @@ const replacement = "smoke-password-1234";
 test("operate a tenant: login, team, project, key shown once, usage empty", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page.getByRole("heading", { name: "Change your password" })).toBeVisible();
-  await page.getByLabel("Current password").fill(password);
-  await page.getByLabel("New password").fill(replacement);
+  await page.getByRole("textbox", { name: "Current password", exact: true }).fill(password);
+  await page.getByRole("textbox", { name: "New password", exact: true }).fill(replacement);
   await page.getByRole("button", { name: "Save password" }).click();
 
   await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible();
