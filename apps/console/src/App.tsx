@@ -7,8 +7,10 @@ import { AuditPage } from "./pages/AuditPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { KeysPage } from "./pages/KeysPage";
 import { LimitsPage } from "./pages/LimitsPage";
+import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { LogsPage } from "./pages/LogsPage";
+import { ModelsPage } from "./pages/ModelsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProvidersPage } from "./pages/ProvidersPage";
 import { RoutesPage } from "./pages/RoutesPage";
@@ -63,18 +65,19 @@ export function App() {
               </RequireSession>
             }
           >
-            <Route index element={<Navigate to="/teams" replace />} />
+            <Route index element={<HomePage />} />
             <Route path="teams" element={<TeamsPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="keys" element={<KeysPage />} />
             <Route path="providers" element={<ProvidersPage />} />
+            <Route path="models" element={<ModelsPage />} />
             <Route path="routes" element={<RoutesPage />} />
             <Route path="limits" element={<LimitsPage />} />
             <Route path="usage" element={<UsagePage />} />
             <Route path="logs" element={<LogsPage />} />
             <Route path="audit" element={<AuditPage />} />
           </Route>
-          <Route path="*" element={<Navigate to="/teams" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </BrowserRouter>
       </SessionProvider>

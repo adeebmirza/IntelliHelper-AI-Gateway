@@ -9,6 +9,7 @@ import {
   useScopeCatalogQuery,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { RateLimitForm } from "../components/RateLimitForm";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allows } from "../rbac";
@@ -27,11 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import {
-  TypographyH2,
-  TypographyH3,
-  TypographyH4,
-} from "../ui-kit/components/ui/typography";
+import { TypographyH3, TypographyH4 } from "../ui-kit/components/ui/typography";
 
 interface ScopeOption {
   id: string;
@@ -124,7 +121,10 @@ export function LimitsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Limits</TypographyH2>
+      <PageHeader
+        title="Limits"
+        description="Optional caps. With none set, requests and spend are unlimited. A limit applies to the organization, team, project, or key you pick."
+      />
       {catalog.loading ? <Loading /> : null}
       {catalog.error ? <ErrorBanner message={catalog.error} onRetry={catalog.reload} /> : null}
 

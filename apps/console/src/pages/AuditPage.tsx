@@ -2,7 +2,9 @@ import { useState, type FormEvent } from "react";
 
 import { useAuditQuery } from "../lib/query/hooks/resources";
 import { infiniteView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { formatWhen } from "../lib/format";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 
@@ -17,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import { TypographyH2 } from "../ui-kit/components/ui/typography";
+import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 function compactJson(value: Record<string, unknown>): string {
   try {
@@ -44,7 +46,10 @@ export function AuditPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Audit</TypographyH2>
+      <PageHeader
+        title="Audit"
+        description="Who changed keys, routes, providers, and limits. This is configuration history, not model traffic."
+      />
       {!canRead ? (
         <EmptyState>You do not have permission to read the audit log.</EmptyState>
       ) : (
@@ -81,7 +86,12 @@ export function AuditPage() {
             <ErrorBanner message={page.olderError} onRetry={page.loadOlder} />
           ) : null}
           {!page.loading && !page.error && rows.length === 0 ? (
-            <EmptyState>No events.</EmptyState>
+            <>
+              <EmptyState>No events.</EmptyState>
+              <TypographyMuted className="mt-0">
+                Creating a key, route, or provider writes a row here.
+              </TypographyMuted>
+            </>
           ) : null}
 
           {rows.length > 0 ? (
@@ -102,7 +112,7 @@ export function AuditPage() {
                 <TableBody>
                   {rows.map((event) => (
                     <TableRow key={event.id}>
-                      <TableCell>{event.created_at}</TableCell>
+                      <TableCell>{formatWhen(event.created_at)}</TableCell>
                       <TableCell>{event.action}</TableCell>
                       <TableCell>{event.target_type}</TableCell>
                       <TableCell>{event.target_id ?? "—"}</TableCell>

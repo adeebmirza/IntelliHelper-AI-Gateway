@@ -15,6 +15,8 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
   await page.getByLabel("New password").fill(replacement);
   await page.getByRole("button", { name: "Save password" }).click();
 
+  await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible();
+  await page.getByRole("link", { name: "Teams" }).click();
   await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
   await page.getByLabel("Name").fill("Smoke team");
   await page.getByLabel("Slug").fill("smoke-team");

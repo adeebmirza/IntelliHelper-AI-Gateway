@@ -20,6 +20,7 @@ from ih_control.api.schemas import (
     CredentialCreate,
     DeploymentCreate,
     DeploymentPatch,
+    ModelCheck,
     IdpPut,
     InvitationAccept,
     InvitationCreate,
@@ -64,6 +65,7 @@ from ih_control.db.models import (
 )
 from ih_control.db.models import Session as SessionRow
 from ih_control.ids import uuid7
+from ih_control.providers.check import probe_model
 from ih_control.snapshot.compile import CATALOG
 from ih_control.ssrf import SsrfError, normalize_base_url
 from ih_control.tokens import (
@@ -1551,22 +1553,48 @@ def create_credential(
     return _credential_json(row)
 
 
+def _drop_routes_for_deployment(db: Session, deployment_id: uuid.UUID) -> None:
+    policy_ids = set(
+        db.scalars(
+            select(RoutePolicyTarget.policy_id).where(RoutePolicyTarget.deployment_id == deployment_id)
+        ).all()
+    )
+    if not policy_ids:
+        return
+    db.execute(delete(RoutePolicyTarget).where(RoutePolicyTarget.deployment_id == deployment_id))
+    db.flush()
+    for policy_id in policy_ids:
+        left = db.scalar(
+            select(func.count())
+            .select_from(RoutePolicyTarget)
+            .where(RoutePolicyTarget.policy_id == policy_id)
+        )
+        if not left:
+            db.execute(delete(RoutePolicy).where(RoutePolicy.id == policy_id))
+    db.flush()
+
+
 @router.delete("/credentials/{credential_id}", status_code=204)
 def delete_credential(
     credential_id: uuid.UUID,
     request: Request,
     actor: Actor = Depends(require_actor),
     db: Session = Depends(get_db),
+    cascade: bool = Query(default=False),
 ):
     row = db.get(ProviderCredential, credential_id)
     if row is None:
         _forbid()
     _need(actor, "credential.delete", row.org_id)
-    referenced = db.scalar(
-        select(func.count()).select_from(Deployment).where(Deployment.credential_id == row.id)
-    )
-    if referenced:
+    deployments = db.scalars(select(Deployment).where(Deployment.credential_id == row.id)).all()
+    if deployments and not cascade:
         raise HTTPException(status_code=409, detail="deployments_remain")
+    if deployments:
+        _need(actor, "deployment.write", row.org_id)
+        for deployment in deployments:
+            _drop_routes_for_deployment(db, deployment.id)
+            db.delete(deployment)
+        db.flush()
     _audit(
         db,
         request,
@@ -1639,7 +1667,14 @@ def patch_deployment(
     if row is None:
         _forbid()
     _need(actor, "deployment.write", row.org_id)
-    row.enabled = body.enabled
+    if body.enabled is None and body.provider_model is None and body.capability is None:
+        raise HTTPException(status_code=400, detail="empty")
+    if body.enabled is not None:
+        row.enabled = body.enabled
+    if body.provider_model is not None:
+        row.provider_model = body.provider_model
+    if body.capability is not None:
+        row.capability = body.capability
     _audit(
         db,
         request,
@@ -1659,17 +1694,21 @@ def delete_deployment(
     request: Request,
     actor: Actor = Depends(require_actor),
     db: Session = Depends(get_db),
+    cascade: bool = Query(default=False),
 ):
     row = db.get(Deployment, deployment_id)
     if row is None:
         _forbid()
     _need(actor, "deployment.write", row.org_id)
-    if db.scalar(
+    referenced = db.scalar(
         select(func.count())
         .select_from(RoutePolicyTarget)
         .where(RoutePolicyTarget.deployment_id == row.id)
-    ):
+    )
+    if referenced and not cascade:
         raise HTTPException(status_code=409, detail="routes_remain")
+    if referenced:
+        _drop_routes_for_deployment(db, row.id)
     _audit(
         db,
         request,
@@ -1682,6 +1721,53 @@ def delete_deployment(
     )
     db.delete(row)
     return Response(status_code=204)
+
+
+@router.post("/orgs/{org_id}/credentials/{credential_id}/check")
+def check_model(
+    org_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    body: ModelCheck,
+    request: Request,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
+    _org(db, actor, org_id, "deployment.read", any_team=True)
+    credential = db.get(ProviderCredential, credential_id)
+    if credential is None or credential.org_id != org_id:
+        _forbid()
+    keys = request.app.state.runtime.keys
+    if keys is None:
+        raise HTTPException(status_code=503, detail="master_key")
+    secret = decrypt_provider_secret(
+        keys,
+        credential_id=credential.id.bytes,
+        org_id=credential.org_id.bytes,
+        ciphertext=bytes(credential.ciphertext),
+        nonce=bytes(credential.nonce),
+        dek_wrapped=bytes(credential.dek_wrapped),
+        dek_nonce=bytes(credential.dek_nonce),
+    )
+    result = probe_model(
+        base_url=credential.base_url,
+        secret=secret.reveal(),
+        provider=credential.provider,
+        anthropic_version=credential.anthropic_version_default,
+        model=body.provider_model,
+        capability=body.capability,
+        allow_insecure=request.app.state.runtime.settings.allow_insecure_upstream,
+        resolve=request.app.state.runtime.resolve,
+        generate=body.generate,
+    )
+    return {
+        "ok": result.ok,
+        "http_status": result.http_status,
+        "message": result.message,
+        "prompt": result.prompt,
+        "reply": result.reply,
+        "image": result.image,
+        "error": result.error,
+    }
 
 
 def _route_json(policy: RoutePolicy, targets: list[RoutePolicyTarget]) -> dict:

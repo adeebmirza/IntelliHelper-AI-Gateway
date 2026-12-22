@@ -90,8 +90,8 @@ describe("routes page", () => {
   it("marks a reserved capability as not available", async () => {
     renderWithSession(<RoutesPage />);
 
-    expect(await screen.findByText("Route policies")).toBeInTheDocument();
-    const row = screen.getByRole("row", { name: /vision\.ocr/ });
+    expect(await screen.findByRole("heading", { name: "Routes" })).toBeInTheDocument();
+    const row = await screen.findByRole("row", { name: /vision\.ocr/ });
     expect(within(row).getByText("not available")).toBeInTheDocument();
     expect(screen.getAllByText("not available")).toHaveLength(1);
   });
@@ -100,6 +100,7 @@ describe("routes page", () => {
     const user = userEvent.setup();
     renderWithSession(<RoutesPage />);
 
+    await user.click(await screen.findByRole("button", { name: "Add route" }));
     const select = await screen.findByLabelText("Capability");
     await user.selectOptions(select, "image.generate");
 

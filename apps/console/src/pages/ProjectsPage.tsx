@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { errorMessage } from "../lib/api/errors";
 import { useCreateProjectMutation, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allows } from "../rbac";
 import { useSession } from "../session";
@@ -20,10 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import {
-  TypographyH2,
-  TypographyH3,
-} from "../ui-kit/components/ui/typography";
+import { TypographyH3 } from "../ui-kit/components/ui/typography";
 
 export function ProjectsPage() {
   const { me, orgId } = useSession();
@@ -60,7 +58,10 @@ export function ProjectsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Projects</TypographyH2>
+      <PageHeader
+        title="Projects"
+        description="A project is one app. Its API keys and routes stay together, and development keys cannot be used as production keys."
+      />
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
@@ -139,8 +140,8 @@ export function ProjectsPage() {
                   value={environment}
                   onChange={(event) => setEnvironment(event.target.value as Environment)}
                 >
-                  <option value="development">development</option>
-                  <option value="production">production</option>
+                  <option value="development">Development — for trying calls</option>
+                  <option value="production">Production — for live apps</option>
                 </NativeSelect>
               </Field>
               {error ? (

@@ -157,17 +157,26 @@ def normalize_base_url(
         parsed.append(ip)
     if not parsed:
         raise SsrfError("dns")
-    chosen = parsed[0]
+    # Prefer IPv4 when the name has one. An IPv6 address that is first in DNS
+    # but unreachable would pin the gateway to a black hole, and using that
+    # address as the TLS name fails certificate checks.
+    v4 = [ip for ip in parsed if isinstance(ip, ipaddress.IPv4Address)]
+    chosen = v4[0] if v4 else parsed[0]
     if isinstance(chosen, ipaddress.IPv6Address):
+        pinned = f"[{chosen.compressed}]:{port}"
+    else:
+        pinned = f"{chosen}:{port}"
+    if literal is not None and isinstance(chosen, ipaddress.IPv6Address):
         host_text = chosen.compressed
         netloc = f"[{host_text}]:{port}" if parts.port is not None else f"[{host_text}]"
-        pinned = f"[{chosen.compressed}]:{port}"
+        server_name = host_text
+    elif literal is not None:
+        host_text = str(chosen)
+        netloc = f"{host_text}:{port}" if parts.port is not None else host_text
         server_name = host_text
     else:
-        host_text = str(chosen) if literal is not None else host
-        netloc = f"{host_text}:{port}" if parts.port is not None else host_text
-        pinned = f"{chosen}:{port}"
-        server_name = host_text
+        netloc = f"{host}:{port}" if parts.port is not None else host
+        server_name = host
     path = parts.path or ""
     base_url = urlunsplit((scheme, netloc, path, "", ""))
     reject_if_survives(base_url)

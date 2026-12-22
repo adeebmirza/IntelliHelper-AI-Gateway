@@ -21,8 +21,10 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         body: JSON.stringify(body),
       }),
 
-    deleteCredential: (credentialId: string) =>
-      apiVoid(`/api/v1/credentials/${pathId(credentialId)}`, { method: "DELETE" }),
+    deleteCredential: (credentialId: string, cascade = false) =>
+      apiVoid(`/api/v1/credentials/${pathId(credentialId)}${cascade ? "?cascade=true" : ""}`, {
+        method: "DELETE",
+      }),
 
     deployments: (orgId: string) => api<Deployment[]>(`/api/v1/orgs/${pathId(orgId)}/deployments`),
 
@@ -40,5 +42,43 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         method: "PATCH",
         body: JSON.stringify({ enabled }),
       }),
+
+    updateDeployment: (
+      deploymentId: string,
+      body: { provider_model: string; capability: Capability },
+    ) =>
+      api<Deployment>(`/api/v1/deployments/${pathId(deploymentId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
+    deleteDeployment: (deploymentId: string, cascade = false) =>
+      apiVoid(`/api/v1/deployments/${pathId(deploymentId)}${cascade ? "?cascade=true" : ""}`, {
+        method: "DELETE",
+      }),
+
+    checkModel: (
+      orgId: string,
+      credentialId: string,
+      body: { provider_model: string; capability: Capability; generate?: boolean },
+    ) =>
+      api<{
+        ok: boolean;
+        http_status: number;
+        message: string;
+        prompt: string | null;
+        reply: string | null;
+        image: string | null;
+        error: {
+          code: number | null;
+          status: string | null;
+          summary: string;
+          detail: string | null;
+          links: { href: string; label: string }[];
+        } | null;
+      }>(
+        `/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/check`,
+        { method: "POST", body: JSON.stringify(body), timeoutMs: 70_000 },
+      ),
   };
 }

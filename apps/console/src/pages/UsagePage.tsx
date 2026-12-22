@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 
 import { useTeamsWithProjectsQuery, useUsageQuery } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { formatCount, formatUsdFromMicro, shortId } from "../lib/format";
 import { useSession } from "../session";
 import type { UsageRow } from "../types";
 
@@ -16,7 +18,8 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import { TypographyH2 } from "../ui-kit/components/ui/typography";
+import { Card, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
+import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 const RANGES = {
   all: { label: "All time", hours: null },
@@ -86,7 +89,10 @@ export function UsagePage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Usage</TypographyH2>
+      <PageHeader
+        title="Usage"
+        description="Requests and tokens the gateway recorded. Calls made before recording was turned on do not appear here."
+      />
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
 
       <Field id="usage-project" label="Project">
@@ -120,9 +126,35 @@ export function UsagePage() {
       {usage.loading ? <Loading rows={4} /> : null}
       {usage.error ? <ErrorBanner message={usage.error} onRetry={usage.reload} /> : null}
       {!usage.loading && !usage.error && groups.length === 0 ? (
-        <EmptyState>No traffic in this range.</EmptyState>
+        <>
+          <EmptyState>No traffic in this range.</EmptyState>
+          <TypographyMuted className="mt-0">
+            Make a call with an API key against a routed model, then refresh. Usage is grouped by project, key, and model.
+          </TypographyMuted>
+        </>
       ) : null}
       {groups.length > 0 ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Card variant="outline" animated={false}>
+              <CardHeader>
+                <CardDescription>Requests</CardDescription>
+                <CardTitle>{formatCount(groups.reduce((sum, entry) => sum + entry.requests, 0))}</CardTitle>
+              </CardHeader>
+            </Card>
+            <Card variant="outline" animated={false}>
+              <CardHeader>
+                <CardDescription>Input tokens</CardDescription>
+                <CardTitle>{formatCount(groups.reduce((sum, entry) => sum + entry.input_tokens, 0))}</CardTitle>
+              </CardHeader>
+            </Card>
+            <Card variant="outline" animated={false}>
+              <CardHeader>
+                <CardDescription>Output tokens</CardDescription>
+                <CardTitle>{formatCount(groups.reduce((sum, entry) => sum + entry.output_tokens, 0))}</CardTitle>
+              </CardHeader>
+            </Card>
+          </div>
         <Table>
           <TableCaption>Usage by project, key, and model</TableCaption>
           <TableHeader>
@@ -133,23 +165,24 @@ export function UsagePage() {
               <TableHead scope="col">Requests</TableHead>
               <TableHead scope="col">Input tokens</TableHead>
               <TableHead scope="col">Output tokens</TableHead>
-              <TableHead scope="col">Cost (micro-USD)</TableHead>
+              <TableHead scope="col">Cost</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {groups.map((entry) => (
               <TableRow key={`${entry.project_id}|${entry.key_id}|${entry.public_model}`}>
                 <TableCell>{projectNames.get(entry.project_id) ?? entry.project_id}</TableCell>
-                <TableCell>{entry.key_id}</TableCell>
+                <TableCell title={entry.key_id}>{shortId(entry.key_id)}</TableCell>
                 <TableCell>{entry.public_model}</TableCell>
-                <TableCell>{entry.requests}</TableCell>
-                <TableCell>{entry.input_tokens}</TableCell>
-                <TableCell>{entry.output_tokens}</TableCell>
-                <TableCell>{entry.cost_micro_usd}</TableCell>
+                <TableCell>{formatCount(entry.requests)}</TableCell>
+                <TableCell>{formatCount(entry.input_tokens)}</TableCell>
+                <TableCell>{formatCount(entry.output_tokens)}</TableCell>
+                <TableCell>{formatUsdFromMicro(entry.cost_micro_usd)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        </>
       ) : null}
     </section>
   );

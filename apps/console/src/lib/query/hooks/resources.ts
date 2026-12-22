@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { Environment, Period, ScopeType } from "../../../types";
+import type { Capability, Environment, Period, ScopeType } from "../../../types";
 import { rest } from "../../api/singleton";
 import { loadScopeCatalog, loadTeamsWithProjects } from "../../catalog";
 import { queryKeys } from "../../query-keys";
@@ -123,9 +123,14 @@ export function useCreateCredentialMutation(orgId: string | null) {
 export function useDeleteCredentialMutation(orgId: string | null) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (credentialId: string) => rest.deleteCredential(credentialId),
+    mutationFn: (body: { id: string; cascade: boolean }) => rest.deleteCredential(body.id, body.cascade),
     onSuccess: async () => {
-      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.credentials(orgId) });
+      if (!orgId) {
+        return;
+      }
+      await client.invalidateQueries({ queryKey: queryKeys.credentials(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
     },
   });
 }
@@ -138,6 +143,53 @@ export function useCreateDeploymentMutation(orgId: string | null) {
     onSuccess: async () => {
       if (orgId) await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
     },
+  });
+}
+
+export function useUpdateDeploymentMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { id: string; provider_model: string; capability: Capability }) =>
+      rest.updateDeployment(body.id, {
+        provider_model: body.provider_model,
+        capability: body.capability,
+      }),
+    onSuccess: async () => {
+      if (!orgId) {
+        return;
+      }
+      await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+    },
+  });
+}
+
+export function useDeleteDeploymentMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { id: string; cascade: boolean }) => rest.deleteDeployment(body.id, body.cascade),
+    onSuccess: async () => {
+      if (orgId) {
+        await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+        await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+      }
+    },
+  });
+}
+
+export function useCheckModelMutation(orgId: string | null) {
+  return useMutation({
+    mutationFn: (body: {
+      credentialId: string;
+      provider_model: string;
+      capability: Capability;
+      generate?: boolean;
+    }) =>
+      rest.checkModel(orgId as string, body.credentialId, {
+        provider_model: body.provider_model,
+        capability: body.capability,
+        generate: body.generate,
+      }),
   });
 }
 

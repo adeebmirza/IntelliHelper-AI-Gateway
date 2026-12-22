@@ -114,6 +114,14 @@ def test_ssrf_rejects_the_phase_matrix() -> None:
     assert cleaned.pinned_addr == "203.0.113.10:443"
     allowed = normalize_base_url("http://127.0.0.1/v1", allow_insecure=True, resolve=_resolve)
     assert allowed.base_url == "http://127.0.0.1/v1"
+    dual = normalize_base_url(
+        "https://dual.example/v1/",
+        allow_insecure=False,
+        resolve=lambda _host, _port: ["2001:db8::1", "203.0.113.20"],
+    )
+    assert dual.base_url == "https://dual.example/v1/"
+    assert dual.server_name == "dual.example"
+    assert dual.pinned_addr == "203.0.113.20:443"
 
 
 def test_snapshot_seal_round_trip() -> None:

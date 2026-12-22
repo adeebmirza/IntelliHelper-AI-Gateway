@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { errorMessage } from "../lib/api/errors";
 import { useCreateTeamMutation, useTeamMembersQuery, useTeamsQuery } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
@@ -19,10 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import {
-  TypographyH2,
-  TypographyH3,
-} from "../ui-kit/components/ui/typography";
+import { TypographyH3 } from "../ui-kit/components/ui/typography";
 
 export function TeamsPage() {
   const { me, orgId } = useSession();
@@ -58,7 +56,10 @@ export function TeamsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Teams</TypographyH2>
+      <PageHeader
+        title="Teams"
+        description="A team owns projects. Put people who share the same apps in one team, then create a project for each app."
+      />
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (

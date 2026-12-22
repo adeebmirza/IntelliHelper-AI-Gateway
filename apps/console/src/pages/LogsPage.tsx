@@ -2,10 +2,13 @@ import { useState } from "react";
 
 import { useRequestsQuery, useScopeCatalogQuery } from "../lib/query/hooks/resources";
 import { infiniteView, queryView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { formatWhen, shortId } from "../lib/format";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 
+import { Badge } from "../ui-kit/components/ui/badge";
 import { Button } from "../ui-kit/components/ui/button";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -17,10 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import {
-  TypographyH2,
-  TypographyMuted,
-} from "../ui-kit/components/ui/typography";
+import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 export function LogsPage() {
   const { me, orgId } = useSession();
@@ -36,7 +36,10 @@ export function LogsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Logs</TypographyH2>
+      <PageHeader
+        title="Logs"
+        description="One row for each gateway request. This list shows status and timing, not the prompt or the reply."
+      />
       {!canRead ? (
         <EmptyState>You do not have permission to read request metadata.</EmptyState>
       ) : (
@@ -70,7 +73,12 @@ export function LogsPage() {
             <ErrorBanner message={page.olderError} onRetry={page.loadOlder} />
           ) : null}
           {!page.loading && !page.error && rows.length === 0 ? (
-            <EmptyState>Logging is on, nothing recorded.</EmptyState>
+            <>
+              <EmptyState>Logging is on, nothing recorded.</EmptyState>
+              <TypographyMuted className="mt-0">
+                A successful or failed model call shows up here after the gateway finishes it. Refresh if you just sent one.
+              </TypographyMuted>
+            </>
           ) : null}
 
           {rows.length > 0 ? (
@@ -80,36 +88,38 @@ export function LogsPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col">Time</TableHead>
-                    <TableHead scope="col">Request id</TableHead>
                     <TableHead scope="col">Project</TableHead>
-                    <TableHead scope="col">Key</TableHead>
-                    <TableHead scope="col">Route</TableHead>
                     <TableHead scope="col">Model</TableHead>
                     <TableHead scope="col">Status</TableHead>
-                    <TableHead scope="col">HTTP status</TableHead>
-                    <TableHead scope="col">Latency (ms)</TableHead>
-                    <TableHead scope="col">TTFB (ms)</TableHead>
-                    <TableHead scope="col">Stream</TableHead>
-                    <TableHead scope="col">Error code</TableHead>
-                    <TableHead scope="col">Body</TableHead>
+                    <TableHead scope="col">Latency</TableHead>
+                    <TableHead scope="col">Details</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.map((row) => (
                     <TableRow key={row.request_id}>
-                      <TableCell>{row.created_at}</TableCell>
-                      <TableCell>{row.request_id}</TableCell>
+                      <TableCell>{formatWhen(row.created_at)}</TableCell>
                       <TableCell>{projectNames.get(row.project_id) ?? row.project_id}</TableCell>
-                      <TableCell>{row.key_id}</TableCell>
-                      <TableCell>{row.route}</TableCell>
                       <TableCell>{row.public_model ?? "—"}</TableCell>
-                      <TableCell>{row.status}</TableCell>
-                      <TableCell>{row.http_status ?? "—"}</TableCell>
-                      <TableCell>{row.latency_ms ?? "—"}</TableCell>
-                      <TableCell>{row.ttfb_ms ?? "—"}</TableCell>
-                      <TableCell>{row.stream ? "yes" : "no"}</TableCell>
-                      <TableCell>{row.error_code ?? "—"}</TableCell>
-                      <TableCell>{row.body_object_key ? "retained" : "not retained"}</TableCell>
+                      <TableCell>
+                        <Badge variant={row.status === "ok" ? "default" : "destructive"}>{row.status}</Badge>
+                      </TableCell>
+                      <TableCell>{row.latency_ms == null ? "—" : `${row.latency_ms} ms`}</TableCell>
+                      <TableCell>
+                        <details>
+                          <summary className="cursor-pointer text-sm">More</summary>
+                          <div className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
+                            <span>Request {row.request_id}</span>
+                            <span title={row.key_id}>Key {shortId(row.key_id)}</span>
+                            <span>Path {row.route}</span>
+                            <span>HTTP {row.http_status ?? "—"}</span>
+                            <span>First byte {row.ttfb_ms ?? "—"} ms</span>
+                            <span>{row.stream ? "Streamed" : "Not streamed"}</span>
+                            <span>Error {row.error_code ?? "—"}</span>
+                            <span>{row.body_object_key ? "Body retained" : "Body not stored"}</span>
+                          </div>
+                        </details>
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

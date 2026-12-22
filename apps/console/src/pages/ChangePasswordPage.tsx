@@ -25,7 +25,7 @@ export function ChangePasswordPage() {
       setCurrent("");
       setNext("");
       await refresh();
-      navigate("/teams", { replace: true });
+      navigate("/", { replace: true });
     } catch (err) {
       setError(errorMessage(err));
     } finally {

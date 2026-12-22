@@ -132,7 +132,15 @@ class DeploymentCreate(APIModel):
 
 
 class DeploymentPatch(APIModel):
-    enabled: bool
+    enabled: bool | None = None
+    provider_model: str | None = Field(default=None, min_length=1, max_length=200)
+    capability: Capability | None = None
+
+
+class ModelCheck(APIModel):
+    provider_model: str = Field(min_length=1, max_length=200)
+    capability: Capability
+    generate: bool = False
 
 
 class RouteTargetBody(APIModel):

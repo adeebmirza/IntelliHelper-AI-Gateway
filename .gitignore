@@ -8,6 +8,7 @@ apps/console/dist/
 apps/console/test-results/
 apps/console/playwright-report/
 deploy/secrets/
+.dev/
 **/*.pem
 __pycache__/
 .pytest_cache/

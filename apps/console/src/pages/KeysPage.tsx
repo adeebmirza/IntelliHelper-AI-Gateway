@@ -8,8 +8,10 @@ import {
   useTeamsWithProjectsQuery,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
+import { PageHeader } from "../components/PageHeader";
 import { ShowOnceModal } from "../components/ShowOnceModal";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { formatWhen } from "../lib/format";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import type { Project } from "../types";
@@ -26,10 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import {
-  TypographyH2,
-  TypographyH3,
-} from "../ui-kit/components/ui/typography";
+import { TypographyH3, TypographyMuted } from "../ui-kit/components/ui/typography";
 
 interface ProjectOption {
   project: Project;
@@ -103,14 +102,20 @@ export function KeysPage() {
     );
   }
 
-  function revoke(keyId: string) {
+  function revoke(keyId: string, name: string) {
+    if (!window.confirm(`Revoke “${name}”? Apps using this key will stop immediately.`)) {
+      return;
+    }
     setError(null);
     revokeKey.mutate(keyId, { onError: (err) => setError(errorMessage(err)) });
   }
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">API keys</TypographyH2>
+      <PageHeader
+        title="API keys"
+        description="Give each app its own key. The secret is shown once, then only the prefix remains. Send it as a Bearer token to the gateway."
+      />
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && options.length === 0 ? (
@@ -136,10 +141,13 @@ export function KeysPage() {
 
       {projectId ? (
         <>
+          <TypographyMuted className="mt-0">
+            Calls use Authorization: Bearer and a model name from Routes.
+          </TypographyMuted>
           {keys.loading ? <Loading rows={2} /> : null}
           {keys.error ? <ErrorBanner message={keys.error} onRetry={keys.reload} /> : null}
           {!keys.loading && !keys.error && keys.data?.length === 0 ? (
-            <EmptyState>No keys.</EmptyState>
+            <EmptyState>No keys yet. Issue one below. Copy it when it appears. It is not shown again.</EmptyState>
           ) : null}
           {keys.data && keys.data.length > 0 ? (
             <Table>
@@ -158,11 +166,11 @@ export function KeysPage() {
                   <TableRow key={key.id}>
                     <TableCell>{key.name}</TableCell>
                     <TableCell>{key.prefix}</TableCell>
-                    <TableCell>{key.created_at}</TableCell>
-                    <TableCell>{key.revoked_at ? `revoked ${key.revoked_at}` : "active"}</TableCell>
+                    <TableCell>{formatWhen(key.created_at)}</TableCell>
+                    <TableCell>{key.revoked_at ? `Revoked ${formatWhen(key.revoked_at)}` : "Active"}</TableCell>
                     <TableCell>
                       {key.revoked_at ? null : (
-                        <Button type="button" onClick={() => revoke(key.id)}>
+                        <Button type="button" variant="destructive" size="sm" onClick={() => revoke(key.id, key.name)}>
                           Revoke
                         </Button>
                       )}
@@ -176,6 +184,9 @@ export function KeysPage() {
           {canCreate ? (
             <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
               <TypographyH3 className="text-xl">Issue a key</TypographyH3>
+              <TypographyMuted className="mt-0">
+                Name it after the app that will use it. Leave the model list empty to allow every routed model.
+              </TypographyMuted>
               <Field id="key-name" label="Name">
                 <Input
                   id="key-name"
@@ -195,7 +206,7 @@ export function KeysPage() {
               <Field
                 id="key-allowlist"
                 label="Model allowlist"
-                hint="Optional. Comma-separated model names."
+                hint="Optional. Comma-separated model names from Routes. Empty means every model."
               >
                 <Input
                   id="key-allowlist"

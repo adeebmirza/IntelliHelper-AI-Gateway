@@ -19,7 +19,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (status === "ready") {
-    return <Navigate to="/teams" replace />;
+    return <Navigate to="/" replace />;
   }
 
   async function submit(event: FormEvent) {
@@ -41,7 +41,9 @@ export function LoginPage() {
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>IntelliHelper Gateway</CardTitle>
-          <CardDescription>Sign in to the control plane.</CardDescription>
+          <CardDescription>
+            Sign in to connect providers, publish models, and see what your apps called.
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
           <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
@@ -70,6 +72,9 @@ export function LoginPage() {
             </Button>
           </form>
           <Separator />
+          <p className="text-sm text-muted-foreground">
+            Use single sign-on only if your administrator gave you an organization slug.
+          </p>
           <form className="flex flex-col gap-4" method="get" action="/api/v1/auth/oidc/login">
             <Field id="sso-org" label="Organization" hint="The slug your administrator gave you.">
               <Input

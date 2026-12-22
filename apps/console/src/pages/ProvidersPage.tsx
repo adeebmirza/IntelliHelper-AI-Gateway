@@ -1,321 +1,259 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 
+import { PageHeader } from "../components/PageHeader";
+import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { errorMessage } from "../lib/api/errors";
+import { formatCount } from "../lib/format";
+import { providerLabel } from "../lib/labels";
 import {
   useCreateCredentialMutation,
-  useCreateDeploymentMutation,
   useCredentialsQuery,
   useDeleteCredentialMutation,
   useDeploymentsQuery,
-  useSetDeploymentEnabledMutation,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
-import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
-import { CAPABILITIES, PROVIDERS, type Capability, type ProviderName } from "../types";
-
+import { PROVIDERS, type ProviderName } from "../types";
 import { Button } from "../ui-kit/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui-kit/components/ui/dialog";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import { PasswordInput } from "../ui-kit/components/ui/password-input";
 import {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import {
-  TypographyH2,
-  TypographyH3,
-  TypographyH4,
-} from "../ui-kit/components/ui/typography";
+import { TypographyMuted } from "../ui-kit/components/ui/typography";
+
+const DEFAULT_BASE_URL: Partial<Record<ProviderName, string>> = {
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com",
+};
 
 export function ProvidersPage() {
   const { me, orgId } = useSession();
+  const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
-  const [provider, setProvider] = useState<ProviderName>("openai");
+  const [provider, setProvider] = useState<ProviderName>("openai_compatible");
   const [baseUrl, setBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [anthropicVersion, setAnthropicVersion] = useState("");
-  const [credentialError, setCredentialError] = useState<string | null>(null);
-
-  const [credentialId, setCredentialId] = useState("");
-  const [providerModel, setProviderModel] = useState("");
-  const [capability, setCapability] = useState<Capability>("text.chat");
-  const [deploymentError, setDeploymentError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const credentials = queryView(useCredentialsQuery(orgId));
   const deployments = queryView(useDeploymentsQuery(orgId));
-  const createCredentialMutation = useCreateCredentialMutation(orgId);
+  const createCredential = useCreateCredentialMutation(orgId);
   const deleteCredential = useDeleteCredentialMutation(orgId);
-  const createDeploymentMutation = useCreateDeploymentMutation(orgId);
-  const setDeploymentEnabled = useSetDeploymentEnabledMutation(orgId);
+  const canWrite = Boolean(me && orgId && allowsAnyTeam(me, "credential.create", orgId));
+  const anthropic = provider === "anthropic" || provider === "anthropic_compatible";
 
-  const canWriteCredentials = Boolean(
-    me && orgId && allowsAnyTeam(me, "credential.create", orgId),
-  );
-  const canWriteDeployments = Boolean(
-    me && orgId && allowsAnyTeam(me, "deployment.write", orgId),
-  );
-  const credentialNames = new Map(
-    (credentials.data ?? []).map((credential) => [credential.id, credential.name]),
-  );
+  const modelCount = new Map<string, number>();
+  for (const deployment of deployments.data ?? []) {
+    modelCount.set(deployment.credential_id, (modelCount.get(deployment.credential_id) ?? 0) + 1);
+  }
 
-  async function createCredential(event: FormEvent) {
+  function chooseProvider(next: ProviderName) {
+    setProvider(next);
+    setBaseUrl((current) => {
+      const known = Object.values(DEFAULT_BASE_URL);
+      if (current === "" || known.includes(current)) {
+        return DEFAULT_BASE_URL[next] ?? "";
+      }
+      return current;
+    });
+  }
+
+  function closeForm() {
+    setAdding(false);
+    setError(null);
+    setName("");
+    setSecret("");
+    setAnthropicVersion("");
+  }
+
+  function create(event: FormEvent) {
     event.preventDefault();
     if (!orgId) {
       return;
     }
-    setCredentialError(null);
-    createCredentialMutation.mutate(
+    setError(null);
+    createCredential.mutate(
       {
         name,
         provider,
         base_url: baseUrl,
         secret,
-        anthropic_version_default: anthropicVersion.trim() ? anthropicVersion.trim() : null,
+        anthropic_version_default: anthropic && anthropicVersion.trim() ? anthropicVersion.trim() : null,
       },
       {
-        onSuccess: () => {
-          setName("");
-          setBaseUrl("");
-          setSecret("");
-          setAnthropicVersion("");
-        },
-        onError: (err) => setCredentialError(errorMessage(err)),
+        onSuccess: () => closeForm(),
+        onError: (err) => setError(errorMessage(err)),
       },
     );
   }
 
-  function removeCredential(id: string) {
-    setCredentialError(null);
-    deleteCredential.mutate(id, { onError: (err) => setCredentialError(errorMessage(err)) });
-  }
-
-  function createDeployment(event: FormEvent) {
-    event.preventDefault();
-    if (!orgId) {
+  function remove(id: string, credentialName: string, models: number) {
+    const extra =
+      models > 0
+        ? ` This also removes its ${formatCount(models)} ${models === 1 ? "model" : "models"} and any routes that use them.`
+        : "";
+    if (!window.confirm(`Delete “${credentialName}”?${extra}`)) {
       return;
     }
-    setDeploymentError(null);
-    createDeploymentMutation.mutate(
-      {
-        credential_id: credentialId,
-        provider_model: providerModel,
-        capability,
-      },
-      {
-        onSuccess: () => setProviderModel(""),
-        onError: (err) => setDeploymentError(errorMessage(err)),
-      },
-    );
-  }
-
-  function toggleDeployment(id: string, enabled: boolean) {
-    setDeploymentError(null);
-    setDeploymentEnabled.mutate(
-      { id, enabled },
-      { onError: (err) => setDeploymentError(errorMessage(err)) },
+    deleteCredential.mutate(
+      { id, cascade: models > 0 },
+      { onError: (err) => setError(errorMessage(err)) },
     );
   }
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <TypographyH2 className="border-0 pb-0 text-2xl">Providers</TypographyH2>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <PageHeader
+          title="Providers"
+          description="A provider is one upstream API account. Add it here, then add the models that account can serve."
+        />
+        {canWrite ? (
+          <Button type="button" variant="primary" onClick={() => setAdding(true)}>
+            Add provider
+          </Button>
+        ) : null}
+      </div>
 
-      <TypographyH3 className="text-xl">Credentials</TypographyH3>
       {credentials.loading ? <Loading /> : null}
-      {credentials.error ? (
-        <ErrorBanner message={credentials.error} onRetry={credentials.reload} />
-      ) : null}
+      {credentials.error ? <ErrorBanner message={credentials.error} onRetry={credentials.reload} /> : null}
+      {error && !adding ? <FormError>{error}</FormError> : null}
+
       {!credentials.loading && !credentials.error && credentials.data?.length === 0 ? (
-        <EmptyState>Add a provider.</EmptyState>
+        <EmptyState>No providers yet. Add the API account the gateway should call.</EmptyState>
       ) : null}
+
       {credentials.data && credentials.data.length > 0 ? (
-        <Table>
-          <TableCaption>Provider credentials</TableCaption>
+        <Table animated={false}>
           <TableHeader>
             <TableRow>
               <TableHead scope="col">Name</TableHead>
-              <TableHead scope="col">Provider</TableHead>
+              <TableHead scope="col">API</TableHead>
               <TableHead scope="col">Base URL</TableHead>
+              <TableHead scope="col">Models</TableHead>
               <TableHead scope="col">Action</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {credentials.data.map((credential) => (
-              <TableRow key={credential.id}>
-                <TableCell>{credential.name}</TableCell>
-                <TableCell>{credential.provider}</TableCell>
-                <TableCell>{credential.base_url}</TableCell>
-                <TableCell>
-                  {canWriteCredentials ? (
-                    <Button type="button" onClick={() => removeCredential(credential.id)}>
-                      Delete
-                    </Button>
-                  ) : null}
-                </TableCell>
-              </TableRow>
-            ))}
+          <TableBody animated={false}>
+            {credentials.data.map((credential) => {
+              const count = modelCount.get(credential.id) ?? 0;
+              return (
+                <TableRow key={credential.id}>
+                  <TableCell className="font-medium">{credential.name}</TableCell>
+                  <TableCell>{providerLabel(credential.provider)}</TableCell>
+                  <TableCell className="max-w-sm truncate">{credential.base_url}</TableCell>
+                  <TableCell>
+                    <Link className="underline-offset-4 hover:underline" to={`/models?provider=${credential.id}`}>
+                      {count === 0 ? "Add models" : `${formatCount(count)} models`}
+                    </Link>
+                  </TableCell>
+                  <TableCell>
+                    {canWrite ? (
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => remove(credential.id, credential.name, count)}
+                      >
+                        Delete
+                      </Button>
+                    ) : null}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       ) : null}
 
-      {canWriteCredentials ? (
-        <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void createCredential(event)}>
-          <TypographyH4 className="text-base">Add a credential</TypographyH4>
-          <Field id="credential-name" label="Name">
-            <Input
-              id="credential-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-            />
-          </Field>
-          <Field id="credential-provider" label="Provider">
-            <NativeSelect
-              id="credential-provider"
-              value={provider}
-              onChange={(event) => setProvider(event.target.value as ProviderName)}
-            >
-              {PROVIDERS.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-          <Field id="credential-base-url" label="Base URL" hint="https, no userinfo, no query.">
-            <Input
-              id="credential-base-url"
-              value={baseUrl}
-              onChange={(event) => setBaseUrl(event.target.value)}
-              required
-            />
-          </Field>
-          <Field id="credential-secret" label="Secret" hint="Stored encrypted. Never returned.">
-            <PasswordInput
-              id="credential-secret"
-              autoComplete="off"
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
-              required
-            />
-          </Field>
-          <Field
-            id="credential-anthropic-version"
-            label="Default anthropic-version"
-            hint="Optional. Anthropic deployments only."
-          >
-            <Input
-              id="credential-anthropic-version"
-              value={anthropicVersion}
-              onChange={(event) => setAnthropicVersion(event.target.value)}
-            />
-          </Field>
-          {credentialError ? (
-            <FormError>{credentialError}</FormError>
-          ) : null}
-          <Button type="submit" disabled={createCredentialMutation.isPending} variant="primary">
-            Save credential
-          </Button>
-        </form>
+      {credentials.data && credentials.data.length > 0 ? (
+        <TypographyMuted className="mt-0">
+          The API key is stored encrypted and is not shown again. Models for a provider live on the Models page.
+        </TypographyMuted>
       ) : null}
 
-      <TypographyH3 className="text-xl">Deployments</TypographyH3>
-      {deployments.loading ? <Loading /> : null}
-      {deployments.error ? (
-        <ErrorBanner message={deployments.error} onRetry={deployments.reload} />
-      ) : null}
-      {!deployments.loading && !deployments.error && deployments.data?.length === 0 ? (
-        <EmptyState>No deployments. Add a credential, then a deployment.</EmptyState>
-      ) : null}
-      {deployments.data && deployments.data.length > 0 ? (
-        <Table>
-          <TableCaption>Deployments</TableCaption>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Provider model</TableHead>
-              <TableHead scope="col">Capability</TableHead>
-              <TableHead scope="col">Credential</TableHead>
-              <TableHead scope="col">Enabled</TableHead>
-              <TableHead scope="col">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {deployments.data.map((deployment) => (
-              <TableRow key={deployment.id}>
-                <TableCell>{deployment.provider_model}</TableCell>
-                <TableCell>{deployment.capability}</TableCell>
-                <TableCell>{credentialNames.get(deployment.credential_id) ?? deployment.credential_id}</TableCell>
-                <TableCell>{deployment.enabled ? "yes" : "no"}</TableCell>
-                <TableCell>
-                  {canWriteDeployments ? (
-                    <Button
-                      type="button"
-                      onClick={() => toggleDeployment(deployment.id, !deployment.enabled)}
-                    >
-                      {deployment.enabled ? "Disable" : "Enable"}
-                    </Button>
-                  ) : null}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      ) : null}
-
-      {canWriteDeployments ? (
-        <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void createDeployment(event)}>
-          <TypographyH4 className="text-base">Add a deployment</TypographyH4>
-          <Field id="deployment-credential" label="Credential">
-            <NativeSelect
-              id="deployment-credential"
-              value={credentialId}
-              onChange={(event) => setCredentialId(event.target.value)}
-              required
-            >
-              <option value="">Select a credential</option>
-              {(credentials.data ?? []).map((credential) => (
-                <option key={credential.id} value={credential.id}>
-                  {credential.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-          <Field id="deployment-model" label="Provider model">
-            <Input
-              id="deployment-model"
-              value={providerModel}
-              onChange={(event) => setProviderModel(event.target.value)}
-              required
-            />
-          </Field>
-          <Field id="deployment-capability" label="Capability">
-            <NativeSelect
-              id="deployment-capability"
-              value={capability}
-              onChange={(event) => setCapability(event.target.value as Capability)}
-            >
-              {CAPABILITIES.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-          {deploymentError ? (
-            <FormError>{deploymentError}</FormError>
-          ) : null}
-          <Button type="submit" disabled={createDeploymentMutation.isPending || !credentialId} variant="primary">
-            Save deployment
-          </Button>
-        </form>
-      ) : null}
+      <Dialog open={adding} onOpenChange={(open) => (open ? setAdding(true) : closeForm())}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add a provider</DialogTitle>
+            <DialogDescription>
+              Name the account, choose the API it speaks, and paste its key. You add models after this is saved.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={create}>
+            <Field id="credential-name" label="Name" hint="A name you will recognize, such as Nebius or Production OpenAI.">
+              <Input id="credential-name" value={name} onChange={(event) => setName(event.target.value)} required />
+            </Field>
+            <Field id="credential-provider" label="API">
+              <NativeSelect
+                id="credential-provider"
+                value={provider}
+                onChange={(event) => chooseProvider(event.target.value as ProviderName)}
+              >
+                {PROVIDERS.map((value) => (
+                  <option key={value} value={value}>
+                    {providerLabel(value)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Field id="credential-base-url" label="Base URL" hint="The API root, starting with https.">
+              <Input
+                id="credential-base-url"
+                value={baseUrl}
+                placeholder="https://api.example.com/v1"
+                onChange={(event) => setBaseUrl(event.target.value)}
+                required
+              />
+            </Field>
+            <Field id="credential-secret" label="API key" hint="Stored encrypted. It cannot be shown again.">
+              <PasswordInput
+                id="credential-secret"
+                autoComplete="off"
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+                required
+              />
+            </Field>
+            {anthropic ? (
+              <Field id="credential-anthropic-version" label="Anthropic version" hint="Optional. Leave blank to use the gateway default.">
+                <Input
+                  id="credential-anthropic-version"
+                  value={anthropicVersion}
+                  onChange={(event) => setAnthropicVersion(event.target.value)}
+                />
+              </Field>
+            ) : null}
+            {error ? <FormError>{error}</FormError> : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closeForm}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={createCredential.isPending}>
+                Save provider
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
