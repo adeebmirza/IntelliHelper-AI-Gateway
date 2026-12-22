@@ -1,3 +1,4 @@
+import { TEXT } from "../../constants";
 import type { ApiClient } from "./client";
 import type { RestApi } from "./rest";
 
@@ -10,7 +11,7 @@ export function configureApi(client: ApiClient): ApiClient {
 
 export function getApi(): ApiClient {
   if (!current) {
-    throw new Error("API client is not configured. Call configureApi(createApiClient(...)) at app startup.");
+    throw new Error(TEXT.errors.internal.unconfiguredApi);
   }
   return current;
 }

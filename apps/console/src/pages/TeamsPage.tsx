@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 import { errorMessage } from "../lib/api/errors";
+import { TEXT } from "../constants";
 import { useCreateTeamMutation, useTeamMembersQuery, useTeamsQuery } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
@@ -56,22 +57,19 @@ export function TeamsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Teams"
-        description="A team owns projects. Put people who share the same apps in one team, then create a project for each app."
-      />
+      <PageHeader title={TEXT.teams.header.title} description={TEXT.teams.header.description} />
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
-        <EmptyState>Projects live inside a team. Create the first team to get started.</EmptyState>
+        <EmptyState>{TEXT.teams.empty}</EmptyState>
       ) : null}
       {teams.data && teams.data.length > 0 ? (
         <Table>
-          <TableCaption>Teams in this organization</TableCaption>
+          <TableCaption>{TEXT.teams.tableCaption}</TableCaption>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Name</TableHead>
-              <TableHead scope="col">Slug</TableHead>
+              <TableHead scope="col">{TEXT.teams.columns.name}</TableHead>
+              <TableHead scope="col">{TEXT.teams.columns.slug}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -87,8 +85,8 @@ export function TeamsPage() {
 
       {canCreate ? (
         <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
-          <TypographyH3 className="text-xl">Create a team</TypographyH3>
-          <Field id="team-name" label="Name">
+          <TypographyH3 className="text-xl">{TEXT.teams.createTitle}</TypographyH3>
+          <Field id="team-name" label={TEXT.teams.nameLabel}>
             <Input
               id="team-name"
               value={name}
@@ -96,7 +94,7 @@ export function TeamsPage() {
               required
             />
           </Field>
-          <Field id="team-slug" label="Slug" hint="Lowercase letters, digits, and single hyphens.">
+          <Field id="team-slug" label={TEXT.teams.slugLabel} hint={TEXT.teams.slugHint}>
             <Input
               id="team-slug"
               value={slug}
@@ -108,21 +106,21 @@ export function TeamsPage() {
             <FormError>{error}</FormError>
           ) : null}
           <Button type="submit" disabled={createTeam.isPending} variant="primary">
-            Create team
+            {TEXT.teams.create}
           </Button>
         </form>
       ) : null}
 
       {canSeeMembers ? (
         <section>
-          <TypographyH3 className="text-xl">Team members</TypographyH3>
-          <Field id="member-team" label="Team">
+          <TypographyH3 className="text-xl">{TEXT.teams.membersTitle}</TypographyH3>
+          <Field id="member-team" label={TEXT.teams.teamLabel}>
             <NativeSelect
               id="member-team"
               value={memberTeamId}
               onChange={(event) => setMemberTeamId(event.target.value)}
             >
-              <option value="">Select a team</option>
+              <option value="">{TEXT.teams.selectTeam}</option>
               {(teams.data ?? []).map((team) => (
                 <option key={team.id} value={team.id}>
                   {team.name}
@@ -137,15 +135,15 @@ export function TeamsPage() {
                 <ErrorBanner message={members.error} onRetry={members.reload} />
               ) : null}
               {members.data && members.data.length === 0 ? (
-                <EmptyState>No members yet.</EmptyState>
+                <EmptyState>{TEXT.teams.noMembers}</EmptyState>
               ) : null}
               {members.data && members.data.length > 0 ? (
                 <Table>
-                  <TableCaption>Members of the selected team</TableCaption>
+                  <TableCaption>{TEXT.teams.membersCaption}</TableCaption>
                   <TableHeader>
                     <TableRow>
-                      <TableHead scope="col">Email</TableHead>
-                      <TableHead scope="col">Role</TableHead>
+                      <TableHead scope="col">{TEXT.teams.memberColumns.email}</TableHead>
+                      <TableHead scope="col">{TEXT.teams.memberColumns.role}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>

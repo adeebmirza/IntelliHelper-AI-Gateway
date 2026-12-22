@@ -1,6 +1,8 @@
+import { TEXT } from "../constants";
+
 export function formatWhen(value: string | null | undefined): string {
   if (!value) {
-    return "—";
+    return TEXT.common.dash;
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -28,5 +30,5 @@ export function shortId(value: string): string {
   if (value.length <= 14) {
     return value;
   }
-  return `${value.slice(0, 10)}…`;
+  return `${value.slice(0, 10)}${TEXT.common.ellipsis}`;
 }

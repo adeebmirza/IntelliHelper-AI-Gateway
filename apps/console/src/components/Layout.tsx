@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import { BrandLogo } from "./BrandLogo";
 import { ModeToggle } from "./ModeToggle";
+import { TEXT } from "../constants";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
@@ -45,32 +46,32 @@ const GROUPS: {
   links: { to: string; label: string; icon: (props: IconProps) => ReactElement; permission?: string }[];
 }[] = [
   {
-    label: "Start",
-    links: [{ to: "/", label: "Get started", icon: PlayIcon }],
+    label: TEXT.layout.nav.groups.start,
+    links: [{ to: "/", label: TEXT.layout.nav.links.getStarted, icon: PlayIcon }],
   },
   {
-    label: "Call a model",
+    label: TEXT.layout.nav.groups.callModel,
     links: [
-      { to: "/providers", label: "Providers", icon: PlugIcon },
-      { to: "/models", label: "Models", icon: BoxesIcon },
-      { to: "/routes", label: "Routes", icon: SplitIcon },
-      { to: "/keys", label: "API keys", icon: KeyRoundIcon },
+      { to: "/providers", label: TEXT.layout.nav.links.providers, icon: PlugIcon },
+      { to: "/models", label: TEXT.layout.nav.links.models, icon: BoxesIcon },
+      { to: "/routes", label: TEXT.layout.nav.links.routes, icon: SplitIcon },
+      { to: "/keys", label: TEXT.layout.nav.links.apiKeys, icon: KeyRoundIcon },
     ],
   },
   {
-    label: "Activity",
+    label: TEXT.layout.nav.groups.activity,
     links: [
-      { to: "/usage", label: "Usage", icon: TableIcon },
-      { to: "/logs", label: "Logs", icon: ListIcon, permission: "request.read" },
+      { to: "/usage", label: TEXT.layout.nav.links.usage, icon: TableIcon },
+      { to: "/logs", label: TEXT.layout.nav.links.logs, icon: ListIcon, permission: "request.read" },
     ],
   },
   {
-    label: "Access",
+    label: TEXT.layout.nav.groups.access,
     links: [
-      { to: "/projects", label: "Projects", icon: FolderIcon },
-      { to: "/teams", label: "Teams", icon: UsersIcon },
-      { to: "/limits", label: "Limits", icon: SlidersIcon },
-      { to: "/audit", label: "Audit", icon: EyeIcon, permission: "audit.read" },
+      { to: "/projects", label: TEXT.layout.nav.links.projects, icon: FolderIcon },
+      { to: "/teams", label: TEXT.layout.nav.links.teams, icon: UsersIcon },
+      { to: "/limits", label: TEXT.layout.nav.links.limits, icon: SlidersIcon },
+      { to: "/audit", label: TEXT.layout.nav.links.audit, icon: EyeIcon, permission: "audit.read" },
     ],
   },
 ];
@@ -94,11 +95,11 @@ export function Layout() {
           <div className="flex items-center gap-2">
             <BrandLogo size="sm" />
             <p className="text-sm font-semibold tracking-tight group-data-[state=collapsed]/sidebar:hidden">
-              IntelliHelper
+              {TEXT.app.name}
             </p>
           </div>
           <TypographyMuted className="mt-0 group-data-[state=collapsed]/sidebar:hidden">
-            Model gateway
+            {TEXT.app.tagline}
           </TypographyMuted>
         </SidebarHeader>
         <SidebarContent>
@@ -134,27 +135,27 @@ export function Layout() {
             type="button"
             variant="outline"
             size="sm"
-            aria-label="Sign out"
+            aria-label={TEXT.layout.signOut}
             className="group-data-[state=collapsed]/sidebar:size-9 group-data-[state=collapsed]/sidebar:px-0"
             onClick={() => void logout()}
           >
             <LogOutIcon className="hidden group-data-[state=collapsed]/sidebar:block" />
-            <span className="group-data-[state=collapsed]/sidebar:hidden">Sign out</span>
+            <span className="group-data-[state=collapsed]/sidebar:hidden">{TEXT.layout.signOut}</span>
           </Button>
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
         <header className="flex items-center gap-3 border-b border-border px-4 py-3">
           <SidebarTrigger />
-          <p className="text-sm font-medium">{current?.label ?? "IntelliHelper"}</p>
+          <p className="text-sm font-medium">{current?.label ?? TEXT.app.name}</p>
           <div className="ml-auto flex items-center gap-2">
             {orgs.length === 0 ? (
-              <TypographyMuted className="mt-0">No organization</TypographyMuted>
+              <TypographyMuted className="mt-0">{TEXT.layout.noOrganization}</TypographyMuted>
             ) : orgs.length === 1 ? (
               <TypographyMuted className="mt-0">{orgs[0]?.name}</TypographyMuted>
             ) : (
               <>
-                <Label htmlFor="org-switcher">Organization</Label>
+                <Label htmlFor="org-switcher">{TEXT.layout.organization}</Label>
                 <NativeSelect
                   id="org-switcher"
                   width="fit"

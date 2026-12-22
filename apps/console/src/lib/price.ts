@@ -1,3 +1,5 @@
+import { TEXT } from "../constants";
+
 /** A dollar amount such as "10" or "10.50", as integer micro-USD. */
 
 export function usdToMicro(raw: string): number | null | "invalid" {
@@ -34,5 +36,5 @@ export function formatUsd(micro: number): string {
 
 export function formatUsdPerMillion(micro: number | null): string {
   const text = microToUsdInput(micro);
-  return text ? `$${text}` : "—";
+  return text ? `${TEXT.common.usdPrefix}${text}` : TEXT.common.dash;
 }

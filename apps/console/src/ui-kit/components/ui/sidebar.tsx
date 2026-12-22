@@ -19,6 +19,7 @@ import { cn } from "../../lib/utils";
 import { focusRing } from "../../lib/focus-ring";
 import { slottableChildren } from "../../lib/slottable-children";
 import { useIsMobile } from "../../lib/use-is-mobile";
+import { TEXT } from "../../../constants";
 import {
   Tooltip,
   TooltipContent,
@@ -68,7 +69,7 @@ const SidebarContext = createContext<SidebarContextValue | null>(null);
 function useSidebar() {
   const context = useContext(SidebarContext);
   if (!context) {
-    throw new Error("useSidebar must be used within a SidebarProvider.");
+    throw new Error(TEXT.errors.internal.missingSidebarProvider);
   }
   return context;
 }
@@ -370,7 +371,7 @@ const SidebarTrigger = forwardRef<
       {...props}
     >
       <SidebarPanelIcon />
-      <span className="sr-only">Toggle sidebar</span>
+      <span className="sr-only">{TEXT.uiKit.common.toggleSidebar}</span>
     </button>
   );
 });
@@ -385,7 +386,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"butt
         ref={ref}
         type="button"
         data-slot="sidebar-rail"
-        aria-label="Toggle sidebar"
+        aria-label={TEXT.uiKit.common.toggleSidebar}
         tabIndex={-1}
         onClick={toggleSidebar}
         className={cn(

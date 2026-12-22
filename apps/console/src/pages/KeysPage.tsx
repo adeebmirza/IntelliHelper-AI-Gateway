@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { ShowOnceModal } from "../components/ShowOnceModal";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
 import { rest } from "../lib/api/singleton";
 import { formatWhen } from "../lib/format";
@@ -62,26 +63,6 @@ function activeCount(rows: KeyMeta[]): number {
   return rows.filter((key) => key.revoked_at === null).length;
 }
 
-function projectKeyStatus(count: number): string {
-  if (count === 0) {
-    return "This project has no API key.";
-  }
-  if (count === 1) {
-    return "This project has an API key.";
-  }
-  return `This project has ${count} API keys.`;
-}
-
-function modelLabel(list: string[] | null): string {
-  if (!list || list.length === 0) {
-    return "All models";
-  }
-  if (list.length <= 2) {
-    return list.join(", ");
-  }
-  return `${list.slice(0, 2).join(", ")} +${list.length - 2}`;
-}
-
 function spendInPeriod(rows: { key_id: string; bucket_start: string; cost_micro_usd: number | null }[] | undefined, keyId: string) {
   if (!rows) {
     return null;
@@ -115,22 +96,22 @@ function spendText(
 ): string {
   const monthBudget = budgets?.find((budget) => budget.period === "month");
   const dayBudget = budgets?.find((budget) => budget.period === "day");
-  const monthSpent = spend ? formatUsd(spend.month) : "—";
-  const daySpent = spend ? formatUsd(spend.day) : "—";
+  const monthSpent = spend ? formatUsd(spend.month) : TEXT.keys.spend.unavailable;
+  const daySpent = spend ? formatUsd(spend.day) : TEXT.keys.spend.unavailable;
   if (budgetError) {
-    return `${monthSpent} this month · Quota unavailable`;
+    return TEXT.keys.spend.quotaUnavailable(monthSpent);
   }
   if (!monthBudget && !dayBudget) {
-    return `${monthSpent} this month · Unlimited`;
+    return TEXT.keys.spend.unlimited(monthSpent);
   }
   const parts: string[] = [];
   if (monthBudget) {
-    parts.push(`${monthSpent} of ${formatUsd(monthBudget.amount_micro_usd)} this month`);
+    parts.push(TEXT.keys.spend.month(monthSpent, formatUsd(monthBudget.amount_micro_usd)));
   }
   if (dayBudget) {
-    parts.push(`${daySpent} of ${formatUsd(dayBudget.amount_micro_usd)} today`);
+    parts.push(TEXT.keys.spend.day(daySpent, formatUsd(dayBudget.amount_micro_usd)));
   }
-  return parts.join(" · ");
+  return parts.join(TEXT.keys.spend.separator);
 }
 
 function ModelPicker({
@@ -153,26 +134,24 @@ function ModelPicker({
   return (
     <Field
       id="key-model-search"
-      label="Models"
-      hint="Search the models published for this project. Leave them unchecked to allow every model."
+      label={TEXT.keys.modelPicker.label}
+      hint={TEXT.keys.modelPicker.hint}
     >
       <Input
         id="key-model-search"
         value={query}
-        placeholder="Search models"
+        placeholder={TEXT.keys.modelPicker.placeholder}
         onChange={(event) => onQuery(event.target.value)}
       />
       <div className="mt-2 max-h-56 overflow-auto rounded-xl border border-border">
         {loading ? (
-          <p className="px-3 py-3 text-sm text-muted-foreground">Loading published models.</p>
+          <p className="px-3 py-3 text-sm text-muted-foreground">{TEXT.keys.modelPicker.loading}</p>
         ) : null}
         {!loading && models.length === 0 ? (
-          <p className="px-3 py-3 text-sm text-muted-foreground">
-            No models are published for this project yet. This key can call every model you publish later.
-          </p>
+          <p className="px-3 py-3 text-sm text-muted-foreground">{TEXT.keys.modelPicker.empty}</p>
         ) : null}
         {models.length > 0 && visible.length === 0 ? (
-          <p className="px-3 py-3 text-sm text-muted-foreground">No model matches that search.</p>
+          <p className="px-3 py-3 text-sm text-muted-foreground">{TEXT.keys.modelPicker.noMatch}</p>
         ) : null}
         {visible.map((name) => (
           <label key={name} className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm last:border-0">
@@ -206,7 +185,7 @@ export function KeysPage() {
   const options: ProjectOption[] = (teams.data ?? []).flatMap((entry) =>
     entry.projects.map((project) => ({
       project,
-      label: `${entry.team.name} / ${project.name}`,
+      label: TEXT.keys.projectOption(entry.team.name, project.name),
     })),
   );
   const viewingAll = projectId === ALL_KEYS;
@@ -345,7 +324,7 @@ export function KeysPage() {
     async function applyOne(period: "day" | "month", raw: string) {
       const parsed = usdToMicro(raw);
       if (parsed === "invalid") {
-        throw new Error("Enter a spend limit in dollars, such as 10 or 10.50.");
+        throw new Error(TEXT.keys.spendLimitInvalid);
       }
       const current = existing.find((budget) => budget.period === period);
       if (parsed == null) {
@@ -396,7 +375,7 @@ export function KeysPage() {
             } catch (err) {
               closeForm();
               setIssued(created.token);
-              setPageError(`${errorMessage(err)} The key was issued. The spend limit was not saved.`);
+              setPageError(TEXT.keys.issuedBudgetFailed(errorMessage(err)));
             }
           })();
         },
@@ -434,7 +413,7 @@ export function KeysPage() {
   }
 
   function revoke(row: KeyRow) {
-    if (!window.confirm(`Revoke “${row.key.name}”? Apps using this key will stop immediately.`)) {
+    if (!window.confirm(TEXT.keys.revokeConfirm(row.key.name))) {
       return;
     }
     setPageError(null);
@@ -453,13 +432,10 @@ export function KeysPage() {
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader
-          title="API keys"
-          description="Give each app its own key. The secret is shown once, then only the prefix remains. Send it as a Bearer token to the gateway."
-        />
+        <PageHeader title={TEXT.keys.header.title} description={TEXT.keys.header.description} />
         {options.length > 0 ? (
           <Button type="button" variant="primary" onClick={openForm} disabled={!canCreate}>
-            Issue key
+            {TEXT.keys.issueKey}
           </Button>
         ) : null}
       </div>
@@ -467,18 +443,18 @@ export function KeysPage() {
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && options.length === 0 ? (
-        <EmptyState>Create a project to issue a key.</EmptyState>
+        <EmptyState>{TEXT.keys.createProjectFirst}</EmptyState>
       ) : null}
 
       {options.length > 0 ? (
         <div className="flex flex-wrap gap-4">
-          <Field id="key-project" label="Project">
+          <Field id="key-project" label={TEXT.keys.projectLabel}>
             <NativeSelect
               id="key-project"
               value={viewingAll ? ALL_KEYS : selectedId}
               onChange={(event) => setProjectId(event.target.value)}
             >
-              <option value={ALL_KEYS}>All API keys</option>
+              <option value={ALL_KEYS}>{TEXT.keys.allApiKeys}</option>
               {options.map((option) => (
                 <option key={option.project.id} value={option.project.id}>
                   {option.label}
@@ -494,21 +470,23 @@ export function KeysPage() {
           {listLoading ? <Loading rows={2} /> : null}
           {listError ? <ErrorBanner message={listError} onRetry={reloadList} /> : null}
           {!listLoading && !listError && selected ? (
-            <TypographyMuted className="mt-0">{projectKeyStatus(selectedActive)}</TypographyMuted>
+            <TypographyMuted className="mt-0">
+              {TEXT.keys.projectKeyStatus(selectedActive)}
+            </TypographyMuted>
           ) : null}
           {!listLoading && !listError && viewingAll && projectsWithoutKeys.length > 0 ? (
             <TypographyMuted className="mt-0">
-              No API key: {projectsWithoutKeys.map((option) => option.label).join(", ")}.
+              {TEXT.keys.projectsWithoutKeys(
+                projectsWithoutKeys.map((option) => option.label).join(", "),
+              )}
             </TypographyMuted>
           ) : null}
           {!listLoading && !listError && viewingAll && projectsWithoutKeys.length === 0 && options.length > 0 ? (
-            <TypographyMuted className="mt-0">Every project has an API key.</TypographyMuted>
+            <TypographyMuted className="mt-0">{TEXT.keys.everyProjectHasKey}</TypographyMuted>
           ) : null}
           {!listLoading && !listError && rows.length === 0 ? (
             <EmptyState>
-              {viewingAll
-                ? "No API keys yet. Issue one for the app that will call the gateway."
-                : "No keys yet. Issue one for the app that will call the gateway."}
+              {viewingAll ? TEXT.keys.emptyAll : TEXT.keys.emptySelected}
             </EmptyState>
           ) : null}
 
@@ -516,15 +494,15 @@ export function KeysPage() {
             <Table animated={false}>
               <TableHeader>
                 <TableRow>
-                  {viewingAll ? <TableHead scope="col">Project</TableHead> : null}
-                  <TableHead scope="col">Name</TableHead>
-                  <TableHead scope="col">Prefix</TableHead>
-                  <TableHead scope="col">Created</TableHead>
-                  <TableHead scope="col">Expires</TableHead>
-                  <TableHead scope="col">Models</TableHead>
-                  <TableHead scope="col">Spend</TableHead>
-                  <TableHead scope="col">Status</TableHead>
-                  <TableHead scope="col">Action</TableHead>
+                  {viewingAll ? <TableHead scope="col">{TEXT.keys.columns.project}</TableHead> : null}
+                  <TableHead scope="col">{TEXT.keys.columns.name}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.prefix}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.created}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.expires}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.models}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.spend}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.status}</TableHead>
+                  <TableHead scope="col">{TEXT.keys.columns.action}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody animated={false}>
@@ -542,8 +520,10 @@ export function KeysPage() {
                       <TypographyInlineCode>{row.key.prefix}</TypographyInlineCode>
                     </TableCell>
                     <TableCell>{formatWhen(row.key.created_at)}</TableCell>
-                    <TableCell>{row.key.expires_at ? formatWhen(row.key.expires_at) : "Never"}</TableCell>
-                    <TableCell>{modelLabel(row.key.model_allowlist)}</TableCell>
+                    <TableCell>
+                      {row.key.expires_at ? formatWhen(row.key.expires_at) : TEXT.keys.never}
+                    </TableCell>
+                    <TableCell>{TEXT.keys.modelLabel(row.key.model_allowlist)}</TableCell>
                     <TableCell>
                       {spendText(
                         budgetQuery?.data,
@@ -552,13 +532,15 @@ export function KeysPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      {row.key.revoked_at ? `Revoked ${formatWhen(row.key.revoked_at)}` : "Active"}
+                      {row.key.revoked_at
+                        ? TEXT.keys.revoked(formatWhen(row.key.revoked_at))
+                        : TEXT.keys.active}
                     </TableCell>
                     <TableCell>
                       <div className="flex gap-1">
                         {canEdit ? (
                           <Button type="button" variant="ghost" size="sm" onClick={() => openEdit(row)}>
-                            Edit
+                            {TEXT.keys.edit}
                           </Button>
                         ) : null}
                         {row.key.revoked_at ? null : (
@@ -568,7 +550,7 @@ export function KeysPage() {
                             size="sm"
                             onClick={() => revoke(row)}
                           >
-                            Revoke
+                            {TEXT.keys.revoke}
                           </Button>
                         )}
                       </div>
@@ -581,9 +563,7 @@ export function KeysPage() {
           ) : null}
 
           {rows.length > 0 ? (
-            <TypographyMuted className="mt-0">
-              Calls use Authorization: Bearer and a model name from Routes.
-            </TypographyMuted>
+            <TypographyMuted className="mt-0">{TEXT.keys.bearerNote}</TypographyMuted>
           ) : null}
         </>
       ) : null}
@@ -596,21 +576,23 @@ export function KeysPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editing ? "Edit key" : "Issue a key"}</DialogTitle>
+            <DialogTitle>
+              {editing ? TEXT.keys.dialog.editTitle : TEXT.keys.dialog.issueTitle}
+            </DialogTitle>
             <DialogDescription>
               {editing
-                ? "Change the models this key can call and its spend limit. The secret stays the same."
-                : "Name it after the app that will use it. The secret is shown once, then only the prefix remains."}
+                ? TEXT.keys.dialog.editDescription
+                : TEXT.keys.dialog.issueDescription}
             </DialogDescription>
           </DialogHeader>
           <form className="mt-4 flex flex-col gap-4" onSubmit={editing ? saveEdit : create}>
             {editing ? (
-              <Field id="key-edit-name" label="Name">
+              <Field id="key-edit-name" label={TEXT.keys.dialog.nameLabel}>
                 <Input id="key-edit-name" value={editing.key.name} disabled />
               </Field>
             ) : null}
             {!editing && viewingAll ? (
-              <Field id="key-issue-project" label="Project">
+              <Field id="key-issue-project" label={TEXT.keys.projectLabel}>
                 <NativeSelect
                   id="key-issue-project"
                   value={issueProjectId}
@@ -629,7 +611,11 @@ export function KeysPage() {
               </Field>
             ) : null}
             {editing ? null : (
-              <Field id="key-name" label="Name" hint="The app that will send this key, such as the mobile app.">
+              <Field
+                id="key-name"
+                label={TEXT.keys.dialog.nameLabel}
+                hint={TEXT.keys.dialog.nameHint}
+              >
                 <Input
                   id="key-name"
                   value={name}
@@ -639,7 +625,11 @@ export function KeysPage() {
               </Field>
             )}
             {editing ? null : (
-              <Field id="key-expires" label="Expires on" hint="Optional. UTC date.">
+              <Field
+                id="key-expires"
+                label={TEXT.keys.dialog.expiresLabel}
+                hint={TEXT.keys.dialog.expiresHint}
+              >
                 <Input
                   id="key-expires"
                   type="date"
@@ -666,26 +656,26 @@ export function KeysPage() {
               <>
                 <Field
                   id="key-monthly-limit"
-                  label="Monthly spend limit"
-                  hint="USD. Leave empty for no monthly cap. Spend resets on the first day of the month, UTC."
+                  label={TEXT.keys.dialog.monthlyLabel}
+                  hint={TEXT.keys.dialog.monthlyHint}
                 >
                   <Input
                     id="key-monthly-limit"
                     inputMode="decimal"
-                    placeholder="10.00"
+                    placeholder={TEXT.keys.dialog.monthlyPlaceholder}
                     value={monthlyLimit}
                     onChange={(event) => setMonthlyLimit(event.target.value)}
                   />
                 </Field>
                 <Field
                   id="key-daily-limit"
-                  label="Daily spend limit"
-                  hint="USD. Leave empty for no daily cap. Spend resets at 00:00 UTC."
+                  label={TEXT.keys.dialog.dailyLabel}
+                  hint={TEXT.keys.dialog.dailyHint}
                 >
                   <Input
                     id="key-daily-limit"
                     inputMode="decimal"
-                    placeholder="2.00"
+                    placeholder={TEXT.keys.dialog.dailyPlaceholder}
                     value={dailyLimit}
                     onChange={(event) => setDailyLimit(event.target.value)}
                   />
@@ -695,14 +685,14 @@ export function KeysPage() {
             {formError ? <FormError>{formError}</FormError> : null}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={closeForm}>
-                Cancel
+                {TEXT.keys.dialog.cancel}
               </Button>
               <Button
                 type="submit"
                 variant="primary"
                 disabled={createKey.isPending || updateKey.isPending}
               >
-                {editing ? "Save" : "Issue key"}
+                {editing ? TEXT.keys.dialog.save : TEXT.keys.dialog.issue}
               </Button>
             </DialogFooter>
           </form>

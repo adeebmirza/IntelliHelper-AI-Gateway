@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 
 import { api, errorMessage } from "../api";
 import { Field, FormError } from "../components/States";
+import { TEXT } from "../constants";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
@@ -37,14 +38,12 @@ export function ChangePasswordPage() {
     <main className="flex min-h-svh items-center justify-center bg-background p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Change your password</CardTitle>
-          <CardDescription>
-            The first sign-in uses a generated password. Replace it before you continue.
-          </CardDescription>
+          <CardTitle>{TEXT.changePassword.title}</CardTitle>
+          <CardDescription>{TEXT.changePassword.description}</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
-            <Field id="current-password" label="Current password">
+            <Field id="current-password" label={TEXT.changePassword.currentLabel}>
               <PasswordInput
                 id="current-password"
                 autoComplete="current-password"
@@ -53,7 +52,11 @@ export function ChangePasswordPage() {
                 required
               />
             </Field>
-            <Field id="new-password" label="New password" hint="At least 12 characters.">
+            <Field
+              id="new-password"
+              label={TEXT.changePassword.newLabel}
+              hint={TEXT.changePassword.newHint}
+            >
               <PasswordInput
                 id="new-password"
                 autoComplete="new-password"
@@ -65,7 +68,7 @@ export function ChangePasswordPage() {
             </Field>
             {error ? <FormError>{error}</FormError> : null}
             <Button type="submit" variant="primary" disabled={submitting}>
-              Save password
+              {TEXT.changePassword.save}
             </Button>
           </form>
         </CardContent>

@@ -1,6 +1,7 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { forwardRef, type HTMLAttributes } from "react";
 import { cn } from "../../lib/utils";
+import { TEXT } from "../../../constants";
 
 const spinnerVariants = cva(
   "inline-flex shrink-0 items-center justify-center text-current",
@@ -181,7 +182,7 @@ const Spinner = forwardRef<HTMLSpanElement, SpinnerProps>(
       <span
         ref={ref}
         role="status"
-        aria-label="Loading"
+        aria-label={TEXT.uiKit.common.loadingLabel}
         data-slot="spinner"
         data-type={spinnerType}
         className={cn(spinnerVariants({ variant, size, type: spinnerType }), className)}

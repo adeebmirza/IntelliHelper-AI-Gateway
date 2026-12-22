@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 import { errorMessage } from "../lib/api/errors";
+import { TEXT } from "../constants";
 import { useCreateProjectMutation, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
@@ -59,19 +60,19 @@ export function ProjectsPage() {
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <PageHeader
-        title="Projects"
-        description="A project is one app. Its API keys and routes stay together, and development keys cannot be used as production keys."
+        title={TEXT.projects.header.title}
+        description={TEXT.projects.header.description}
       />
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
-        <EmptyState>Create a team first. Projects live inside a team.</EmptyState>
+        <EmptyState>{TEXT.projects.createTeamFirst}</EmptyState>
       ) : null}
 
       {teams.data && teams.data.length > 0 ? (
-        <Field id="project-team" label="Team">
+        <Field id="project-team" label={TEXT.projects.teamLabel}>
           <NativeSelect id="project-team" value={teamId} onChange={(event) => setTeamId(event.target.value)}>
-            <option value="">Select a team</option>
+            <option value="">{TEXT.projects.selectTeam}</option>
             {teams.data.map((entry) => (
               <option key={entry.team.id} value={entry.team.id}>
                 {entry.team.name}
@@ -84,15 +85,15 @@ export function ProjectsPage() {
       {selected ? (
         <>
           {selected.projects.length === 0 ? (
-            <EmptyState>Create a project to issue a key.</EmptyState>
+            <EmptyState>{TEXT.projects.empty}</EmptyState>
           ) : (
             <Table>
-              <TableCaption>Projects in {selected.team.name}</TableCaption>
+              <TableCaption>{TEXT.projects.tableCaption(selected.team.name)}</TableCaption>
               <TableHeader>
                 <TableRow>
-                  <TableHead scope="col">Name</TableHead>
-                  <TableHead scope="col">Slug</TableHead>
-                  <TableHead scope="col">Environment</TableHead>
+                  <TableHead scope="col">{TEXT.projects.columns.name}</TableHead>
+                  <TableHead scope="col">{TEXT.projects.columns.slug}</TableHead>
+                  <TableHead scope="col">{TEXT.projects.columns.environment}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -109,8 +110,8 @@ export function ProjectsPage() {
 
           {canCreate ? (
             <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
-              <TypographyH3 className="text-xl">Create a project</TypographyH3>
-              <Field id="project-name" label="Name">
+              <TypographyH3 className="text-xl">{TEXT.projects.createTitle}</TypographyH3>
+              <Field id="project-name" label={TEXT.projects.nameLabel}>
                 <Input
                   id="project-name"
                   value={name}
@@ -120,8 +121,8 @@ export function ProjectsPage() {
               </Field>
               <Field
                 id="project-slug"
-                label="Slug"
-                hint="Lowercase letters, digits, and single hyphens."
+                label={TEXT.projects.slugLabel}
+                hint={TEXT.projects.slugHint}
               >
                 <Input
                   id="project-slug"
@@ -132,23 +133,23 @@ export function ProjectsPage() {
               </Field>
               <Field
                 id="project-environment"
-                label="Environment"
-                hint="The environment cannot be changed after the project is created."
+                label={TEXT.projects.environmentLabel}
+                hint={TEXT.projects.environmentHint}
               >
                 <NativeSelect
                   id="project-environment"
                   value={environment}
                   onChange={(event) => setEnvironment(event.target.value as Environment)}
                 >
-                  <option value="development">Development — for trying calls</option>
-                  <option value="production">Production — for live apps</option>
+                  <option value="development">{TEXT.projects.environmentDevelopment}</option>
+                  <option value="production">{TEXT.projects.environmentProduction}</option>
                 </NativeSelect>
               </Field>
               {error ? (
                 <FormError>{error}</FormError>
               ) : null}
               <Button type="submit" disabled={createProject.isPending} variant="primary">
-                Create project
+                {TEXT.projects.create}
               </Button>
             </form>
           ) : null}

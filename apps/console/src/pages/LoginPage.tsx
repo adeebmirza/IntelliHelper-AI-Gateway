@@ -4,6 +4,7 @@ import { Navigate } from "react-router-dom";
 import { api, errorMessage } from "../api";
 import { BrandLogo } from "../components/BrandLogo";
 import { Field, FormError } from "../components/States";
+import { TEXT } from "../constants";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
@@ -44,14 +45,12 @@ export function LoginPage() {
           <div className="mb-2">
             <BrandLogo size="lg" />
           </div>
-          <CardTitle>IntelliHelper Gateway</CardTitle>
-          <CardDescription>
-            Sign in to connect providers, publish models, and see what your apps called.
-          </CardDescription>
+          <CardTitle>{TEXT.login.title}</CardTitle>
+          <CardDescription>{TEXT.login.description}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
           <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
-            <Field id="login-email" label="Email">
+            <Field id="login-email" label={TEXT.login.emailLabel}>
               <Input
                 id="login-email"
                 type="email"
@@ -61,7 +60,7 @@ export function LoginPage() {
                 required
               />
             </Field>
-            <Field id="login-password" label="Password">
+            <Field id="login-password" label={TEXT.login.passwordLabel}>
               <PasswordInput
                 id="login-password"
                 autoComplete="current-password"
@@ -72,15 +71,17 @@ export function LoginPage() {
             </Field>
             {error ? <FormError>{error}</FormError> : null}
             <Button type="submit" variant="primary" disabled={submitting}>
-              Sign in
+              {TEXT.login.signIn}
             </Button>
           </form>
           <Separator />
-          <p className="text-sm text-muted-foreground">
-            Use single sign-on only if your administrator gave you an organization slug.
-          </p>
+          <p className="text-sm text-muted-foreground">{TEXT.login.ssoNote}</p>
           <form className="flex flex-col gap-4" method="get" action="/api/v1/auth/oidc/login">
-            <Field id="sso-org" label="Organization" hint="The slug your administrator gave you.">
+            <Field
+              id="sso-org"
+              label={TEXT.login.organizationLabel}
+              hint={TEXT.login.organizationHint}
+            >
               <Input
                 id="sso-org"
                 name="org"
@@ -90,7 +91,7 @@ export function LoginPage() {
               />
             </Field>
             <Button type="submit" variant="outline">
-              Continue with SSO
+              {TEXT.login.continueWithSso}
             </Button>
           </form>
         </CardContent>

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { cn } from "../../lib/utils";
 import { focusRing } from "../../lib/focus-ring";
+import { TEXT } from "../../../constants";
 import {
   DialogOverlay,
   type DialogOverlayBlur,
@@ -120,7 +121,7 @@ const SheetContent = forwardRef<
       overlayDimAmount,
       closeClassName,
       closeIcon,
-      closeLabel = "Close",
+      closeLabel = TEXT.uiKit.common.close,
       ...props
     },
     ref,

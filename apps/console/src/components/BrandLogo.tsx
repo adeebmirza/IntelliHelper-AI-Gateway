@@ -1,3 +1,5 @@
+import { TEXT } from "../constants";
+
 const SIZE_PX = { sm: 32, md: 48, lg: 80 } as const;
 
 export function BrandLogo({ size = "md" }: { size?: keyof typeof SIZE_PX }) {
@@ -7,7 +9,7 @@ export function BrandLogo({ size = "md" }: { size?: keyof typeof SIZE_PX }) {
   return (
     <img
       src="/intelli_logo.webp"
-      alt="IntelliHelper"
+      alt={TEXT.app.logoAlt}
       width={displayPx}
       height={displayPx}
       decoding="async"

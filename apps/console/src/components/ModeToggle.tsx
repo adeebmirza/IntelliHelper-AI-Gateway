@@ -1,3 +1,4 @@
+import { TEXT } from "../constants";
 import { useTheme } from "../ui-kit/components/theme";
 import { Button } from "../ui-kit/components/ui/button";
 import { MoonIcon, SunIcon } from "../ui-kit/components/ui/icons";
@@ -11,7 +12,7 @@ export function ModeToggle() {
       variant="ghost"
       size="icon"
       shape="pill"
-      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label={dark ? TEXT.modeToggle.switchToLight : TEXT.modeToggle.switchToDark}
       onClick={toggleMode}
     >
       {dark ? <SunIcon /> : <MoonIcon />}

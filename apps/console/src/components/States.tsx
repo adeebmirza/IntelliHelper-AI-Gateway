@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { TEXT } from "../constants";
 import { Alert, AlertDescription } from "../ui-kit/components/ui/alert";
 import { Button } from "../ui-kit/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader } from "../ui-kit/components/ui/empty";
@@ -10,7 +11,7 @@ import { TypographyMuted } from "../ui-kit/components/ui/typography";
 export function Loading({ rows = 3 }: { rows?: number }) {
   return (
     <div className="flex max-w-xl flex-col gap-2" role="status">
-      <span className="sr-only">Loading</span>
+      <span className="sr-only">{TEXT.states.loading}</span>
       {Array.from({ length: rows }, (_unused, index) => (
         <Skeleton key={index} variant="text" className="h-4 w-full" aria-hidden="true" />
       ))}
@@ -24,7 +25,7 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: (
       <AlertDescription>{message}</AlertDescription>
       {onRetry ? (
         <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetry}>
-          Retry
+          {TEXT.states.retry}
         </Button>
       ) : null}
     </Alert>

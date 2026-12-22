@@ -9,6 +9,7 @@ import {
 import { cn } from "../../lib/utils";
 import { focusRing } from "../../lib/focus-ring";
 import { Box, Flex, Stack } from "./layout";
+import { TEXT } from "../../../constants";
 
 const bannerVariants = cva(
   [
@@ -86,7 +87,7 @@ const Banner = forwardRef<HTMLDivElement, BannerProps>(
       title,
       action,
       dismissible = false,
-      dismissLabel = "Dismiss",
+      dismissLabel = TEXT.uiKit.common.dismiss,
       onDismiss,
       open: openProp,
       defaultOpen = true,

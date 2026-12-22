@@ -13,6 +13,7 @@ import {
   EmptyTitle,
 } from "./empty";
 import { Cluster } from "./layout";
+import { TEXT } from "../../../constants";
 
 const retryViewVariants = cva("", {
   variants: {
@@ -54,10 +55,10 @@ const RetryView = forwardRef<HTMLDivElement, RetryViewProps>(
       className,
       variant,
       animated,
-      title = "Something went wrong",
-      description = "We couldn't load this content. Check your connection and try again.",
+      title = TEXT.uiKit.retryView.title,
+      description = TEXT.uiKit.retryView.description,
       icon,
-      retryLabel = "Try again",
+      retryLabel = TEXT.uiKit.common.tryAgain,
       onRetry,
       retryProps,
       actions,
@@ -106,7 +107,7 @@ const RetryView = forwardRef<HTMLDivElement, RetryViewProps>(
                 onClick={onRetry}
                 {...retryProps}
               >
-                {loading ? "Retrying…" : retryLabel}
+                {loading ? TEXT.uiKit.common.retrying : retryLabel}
               </Button>
             ) : null}
             {actions}

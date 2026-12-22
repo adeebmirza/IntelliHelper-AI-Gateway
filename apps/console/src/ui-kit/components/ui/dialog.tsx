@@ -11,6 +11,7 @@ import {
 } from "react";
 import { cn } from "../../lib/utils";
 import { focusRing } from "../../lib/focus-ring";
+import { TEXT } from "../../../constants";
 
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
@@ -183,7 +184,7 @@ const DialogContent = forwardRef<
       overlayDimAmount,
       closeClassName,
       closeIcon,
-      closeLabel = "Close",
+      closeLabel = TEXT.uiKit.common.close,
       ...props
     },
     ref,

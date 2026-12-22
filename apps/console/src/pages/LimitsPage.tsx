@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 import { errorMessage } from "../lib/api/errors";
+import { TEXT } from "../constants";
 import {
   useBudgetsQuery,
   useDeleteBudgetMutation,
@@ -51,7 +52,7 @@ export function LimitsPage() {
   if (orgId && scopeType === "org") {
     options.push({
       id: orgId,
-      label: "This organization",
+      label: TEXT.limits.thisOrganization,
       teamId: null,
       environment: null,
     });
@@ -65,7 +66,7 @@ export function LimitsPage() {
     if (scopeType === "project") {
       options.push({
         id: project.id,
-        label: `${project.name} (${project.environment})`,
+        label: TEXT.limits.projectOption(project.name, project.environment),
         teamId: project.team_id,
         environment: project.environment,
       });
@@ -75,7 +76,7 @@ export function LimitsPage() {
     if (scopeType === "key") {
       options.push({
         id: entry.key.id,
-        label: `${entry.project.name} / ${entry.key.name}`,
+        label: TEXT.limits.keyOption(entry.project.name, entry.key.name),
         teamId: entry.project.team_id,
         environment: entry.project.environment,
       });
@@ -121,14 +122,11 @@ export function LimitsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Limits"
-        description="Optional caps. With none set, requests and spend are unlimited. A limit applies to the organization, team, project, or key you pick."
-      />
+      <PageHeader title={TEXT.limits.header.title} description={TEXT.limits.header.description} />
       {catalog.loading ? <Loading /> : null}
       {catalog.error ? <ErrorBanner message={catalog.error} onRetry={catalog.reload} /> : null}
 
-      <Field id="limit-scope-type" label="Scope">
+      <Field id="limit-scope-type" label={TEXT.limits.scopeLabel}>
         <NativeSelect
           id="limit-scope-type"
           value={scopeType}
@@ -137,14 +135,14 @@ export function LimitsPage() {
             setScopeId("");
           }}
         >
-          <option value="org">Organization</option>
-          <option value="team">Team</option>
-          <option value="project">Project</option>
-          <option value="key">Key</option>
+          <option value="org">{TEXT.limits.scopeOptions.org}</option>
+          <option value="team">{TEXT.limits.scopeOptions.team}</option>
+          <option value="project">{TEXT.limits.scopeOptions.project}</option>
+          <option value="key">{TEXT.limits.scopeOptions.key}</option>
         </NativeSelect>
       </Field>
       {options.length > 0 ? (
-        <Field id="limit-scope" label="Target">
+        <Field id="limit-scope" label={TEXT.limits.targetLabel}>
           <NativeSelect
             id="limit-scope"
             value={activeScopeId}
@@ -158,16 +156,16 @@ export function LimitsPage() {
           </NativeSelect>
         </Field>
       ) : (
-        <EmptyState>Nothing to limit at this scope yet.</EmptyState>
+        <EmptyState>{TEXT.limits.emptyScope}</EmptyState>
       )}
 
       {activeScopeId ? (
         <>
-          <TypographyH3 className="text-xl">Rate limits</TypographyH3>
+          <TypographyH3 className="text-xl">{TEXT.limits.rateLimitsTitle}</TypographyH3>
           {limits.loading ? <Loading rows={2} /> : null}
           {limits.error ? <ErrorBanner message={limits.error} onRetry={limits.reload} /> : null}
           {!limits.loading && !limits.error && limits.data?.length === 0 ? (
-            <EmptyState>No limits. This dimension is uncapped.</EmptyState>
+            <EmptyState>{TEXT.limits.emptyRateLimits}</EmptyState>
           ) : null}
           <RateLimitForm
             scopeType={scopeType}
@@ -177,20 +175,20 @@ export function LimitsPage() {
             onChanged={limits.reload}
           />
 
-          <TypographyH3 className="text-xl">Budgets</TypographyH3>
+          <TypographyH3 className="text-xl">{TEXT.limits.budgetsTitle}</TypographyH3>
           {budgets.loading ? <Loading rows={2} /> : null}
           {budgets.error ? <ErrorBanner message={budgets.error} onRetry={budgets.reload} /> : null}
           {!budgets.loading && !budgets.error && budgets.data?.length === 0 ? (
-            <EmptyState>No budget. Spend is not capped.</EmptyState>
+            <EmptyState>{TEXT.limits.emptyBudgets}</EmptyState>
           ) : null}
           {budgets.data && budgets.data.length > 0 ? (
             <Table>
-              <TableCaption>Budgets for this scope</TableCaption>
+              <TableCaption>{TEXT.limits.budgetsCaption}</TableCaption>
               <TableHeader>
                 <TableRow>
-                  <TableHead scope="col">Period</TableHead>
-                  <TableHead scope="col">Amount (micro-USD)</TableHead>
-                  <TableHead scope="col">Action</TableHead>
+                  <TableHead scope="col">{TEXT.limits.columns.period}</TableHead>
+                  <TableHead scope="col">{TEXT.limits.columns.amount}</TableHead>
+                  <TableHead scope="col">{TEXT.limits.columns.action}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -204,7 +202,7 @@ export function LimitsPage() {
                           type="button"
                           onClick={() => removeBudget(budget.period as Period)}
                         >
-                          Delete
+                          {TEXT.limits.delete}
                         </Button>
                       ) : null}
                     </TableCell>
@@ -216,18 +214,18 @@ export function LimitsPage() {
 
           {canWriteBudgets ? (
             <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void saveBudget(event)}>
-              <TypographyH4 className="text-base">Set a budget</TypographyH4>
-              <Field id="budget-period" label="Period" hint="UTC.">
+              <TypographyH4 className="text-base">{TEXT.limits.setBudget}</TypographyH4>
+              <Field id="budget-period" label={TEXT.limits.periodLabel} hint={TEXT.limits.periodHint}>
                 <NativeSelect
                   id="budget-period"
                   value={period}
                   onChange={(event) => setPeriod(event.target.value as Period)}
                 >
-                  <option value="day">day</option>
-                  <option value="month">month</option>
+                  <option value="day">{TEXT.limits.periodOptions.day}</option>
+                  <option value="month">{TEXT.limits.periodOptions.month}</option>
                 </NativeSelect>
               </Field>
-              <Field id="budget-amount" label="Amount (micro-USD)">
+              <Field id="budget-amount" label={TEXT.limits.amountLabel}>
                 <Input
                   id="budget-amount"
                   type="number"
@@ -241,7 +239,7 @@ export function LimitsPage() {
                 <FormError>{error}</FormError>
               ) : null}
               <Button type="submit" disabled={putBudget.isPending} variant="primary">
-                Save budget
+                {TEXT.limits.saveBudget}
               </Button>
             </form>
           ) : null}

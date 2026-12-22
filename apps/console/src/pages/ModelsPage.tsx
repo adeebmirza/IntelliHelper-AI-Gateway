@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
 import { capabilityLabel } from "../lib/labels";
 import { formatUsdPerMillion, microToUsdInput, usdPerMillionToMicro } from "../lib/price";
@@ -110,7 +111,7 @@ function nameTaken(alias: string, deploymentId: string | null, deployments: Depl
       (sameName(deployment.alias ?? "", name) || sameName(deployment.provider_model, name)),
   );
   if (otherModel) {
-    return "That name is already used by another model.";
+    return TEXT.models.nameTaken;
   }
   const otherRoute = routes.find((route) => {
     if (!sameName(route.public_model, name)) {
@@ -119,7 +120,7 @@ function nameTaken(alias: string, deploymentId: string | null, deployments: Depl
     return !(route.targets.length === 1 && route.targets[0]?.deployment_id === deploymentId);
   });
   if (otherRoute) {
-    return "That name is already used by another model.";
+    return TEXT.models.nameTaken;
   }
   return null;
 }
@@ -149,9 +150,12 @@ function priceLabel(
     deployment.capability,
   );
   if (!price) {
-    return "—";
+    return TEXT.models.priceUnavailable;
   }
-  return `${formatUsdPerMillion(price.input_micro_usd_per_mtok)} in / ${formatUsdPerMillion(price.output_micro_usd_per_mtok)} out`;
+  return TEXT.models.priceSummary(
+    formatUsdPerMillion(price.input_micro_usd_per_mtok),
+    formatUsdPerMillion(price.output_micro_usd_per_mtok),
+  );
 }
 
 function asCapability(value: string): Capability {
@@ -177,7 +181,7 @@ function pricePayload(draft: Draft): { ok: true; price: DraftPrice | null } | { 
   const output = usdPerMillionToMicro(draft.outputUsd);
   const cache = usdPerMillionToMicro(draft.cacheUsd);
   if (input === "invalid" || output === "invalid" || cache === "invalid") {
-    return { ok: false, message: "Enter the price as USD per million tokens, with up to 6 decimal places." };
+    return { ok: false, message: TEXT.models.priceError };
   }
   if (input == null && output == null && cache == null) {
     return { ok: true, price: null };
@@ -322,7 +326,7 @@ export function ModelsPage() {
       model,
       pending: true,
       ok: false,
-      message: generate ? "Generating a test image…" : "Asking the provider…",
+      message: generate ? TEXT.models.probe.generatingImage : TEXT.models.probe.askingProvider,
       prompt: null,
       reply: null,
       image: null,
@@ -371,7 +375,7 @@ export function ModelsPage() {
     }
     const projectId = draft.projectId || (projects.length === 1 ? projects[0].id : "");
     if (alias && !projectId) {
-      setFormError("Choose the project that should answer this name.");
+      setFormError(TEXT.models.chooseProject);
       return;
     }
     const priced = pricePayload(draft);
@@ -413,9 +417,9 @@ export function ModelsPage() {
       .filter((route) => route.targets.some((target) => target.deployment_id === deployment.id))
       .map((route) => route.public_model);
     const routeNote = used.length
-      ? ` Routes that use it (${used.join(", ")}) lose this model. A route with no other model is removed.`
-      : " Routes that use only this model are removed.";
-    if (!window.confirm(`Delete “${deployment.provider_model}”?${routeNote}`)) {
+      ? TEXT.models.deleteConfirm.withRoutes(used.join(", "))
+      : TEXT.models.deleteConfirm.withoutRoutes;
+    if (!window.confirm(TEXT.models.deleteConfirm.prompt(deployment.provider_model, routeNote))) {
       return;
     }
     deleteDeployment.mutate(
@@ -429,13 +433,10 @@ export function ModelsPage() {
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader
-          title="Models"
-          description="The provider id is what the provider expects. Your name is what an app sends. That name belongs to this model only."
-        />
+        <PageHeader title={TEXT.models.header.title} description={TEXT.models.header.description} />
         {canWrite ? (
           <Button type="button" variant="primary" onClick={openAdd} disabled={(credentials.data?.length ?? 0) === 0}>
-            Add model
+            {TEXT.models.addModel}
           </Button>
         ) : null}
       </div>
@@ -445,12 +446,12 @@ export function ModelsPage() {
       {deployments.error ? <ErrorBanner message={deployments.error} onRetry={deployments.reload} /> : null}
 
       {!credentials.loading && !credentials.error && credentials.data?.length === 0 ? (
-        <EmptyState>Add a provider before you add models.</EmptyState>
+        <EmptyState>{TEXT.models.emptyNoProvider}</EmptyState>
       ) : null}
 
       {(credentials.data?.length ?? 0) > 0 ? (
         <div className="flex flex-wrap gap-4">
-          <Field id="model-provider" label="Provider">
+          <Field id="model-provider" label={TEXT.models.providerFilterLabel}>
             <div className="flex items-center gap-2">
               <ProviderIcon
                 provider={providers.get(providerId)?.provider ?? ""}
@@ -464,7 +465,7 @@ export function ModelsPage() {
                   setParams(next ? { provider: next } : {});
                 }}
               >
-                <option value="">All providers</option>
+                <option value="">{TEXT.models.allProviders}</option>
                 {(credentials.data ?? []).map((credential) => (
                   <option key={credential.id} value={credential.id}>
                     {credential.name}
@@ -473,11 +474,11 @@ export function ModelsPage() {
               </NativeSelect>
             </div>
           </Field>
-          <Field id="model-filter" label="Find a model">
+          <Field id="model-filter" label={TEXT.models.findLabel}>
             <Input
               id="model-filter"
               value={query}
-              placeholder="Filter by your name or provider id"
+              placeholder={TEXT.models.findPlaceholder}
               onChange={(event) => setQuery(event.target.value)}
             />
           </Field>
@@ -486,7 +487,7 @@ export function ModelsPage() {
 
       {!deployments.loading && !deployments.error && (credentials.data?.length ?? 0) > 0 && rows.length === 0 ? (
         <EmptyState>
-          {providerId ? "This provider has no models yet." : "No models yet. Add the upstream ids this provider can serve."}
+          {providerId ? TEXT.models.emptyProvider : TEXT.models.emptyNoModels}
         </EmptyState>
       ) : null}
 
@@ -494,19 +495,19 @@ export function ModelsPage() {
         <Table animated={false}>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Your name</TableHead>
-              <TableHead scope="col">Provider id</TableHead>
-              <TableHead scope="col">Provider</TableHead>
-              <TableHead scope="col">Used for</TableHead>
-              <TableHead scope="col">Price / 1M</TableHead>
-              <TableHead scope="col">Status</TableHead>
-              <TableHead scope="col">Actions</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.yourName}</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.providerId}</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.provider}</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.usedFor}</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.price}</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.status}</TableHead>
+              <TableHead scope="col">{TEXT.models.columns.actions}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody animated={false}>
             {rows.map((deployment) => (
                 <TableRow key={deployment.id}>
-                  <TableCell className="font-medium">{deployment.alias ?? "—"}</TableCell>
+                  <TableCell className="font-medium">{deployment.alias ?? TEXT.common.dash}</TableCell>
                   <TableCell>{deployment.provider_model}</TableCell>
                   <TableCell>
                     <span className="inline-flex items-center gap-2">
@@ -514,12 +515,12 @@ export function ModelsPage() {
                         provider={providers.get(deployment.credential_id)?.provider ?? ""}
                         className="size-4 shrink-0"
                       />
-                      {names.get(deployment.credential_id) ?? "Unknown provider"}
+                      {names.get(deployment.credential_id) ?? TEXT.models.unknownProvider}
                     </span>
                   </TableCell>
                   <TableCell>{capabilityLabel(deployment.capability)}</TableCell>
                   <TableCell>{priceLabel(deployment, providers, prices.data ?? [])}</TableCell>
-                  <TableCell>{deployment.enabled ? "On" : "Off"}</TableCell>
+                  <TableCell>{deployment.enabled ? TEXT.models.on : TEXT.models.off}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -536,12 +537,12 @@ export function ModelsPage() {
                           )
                         }
                       >
-                        {checkingKey === deployment.id ? "Checking" : "Check"}
+                        {checkingKey === deployment.id ? TEXT.models.checking : TEXT.models.check}
                       </Button>
                       {canWrite ? (
                         <>
                           <Button type="button" size="sm" variant="outline" onClick={() => openEdit(deployment)}>
-                            Edit
+                            {TEXT.models.edit}
                           </Button>
                           <Button
                             type="button"
@@ -554,10 +555,10 @@ export function ModelsPage() {
                               )
                             }
                           >
-                            {deployment.enabled ? "Turn off" : "Turn on"}
+                            {deployment.enabled ? TEXT.models.turnOff : TEXT.models.turnOn}
                           </Button>
                           <Button type="button" size="sm" variant="destructive" onClick={() => remove(deployment)}>
-                            Delete
+                            {TEXT.models.delete}
                           </Button>
                         </>
                       ) : null}
@@ -574,14 +575,14 @@ export function ModelsPage() {
       <Dialog open={draft !== null} onOpenChange={(open) => (open ? undefined : closeDraft())}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{draft?.mode === "edit" ? "Edit model" : "Add a model"}</DialogTitle>
-            <DialogDescription>
-              The provider id is the upstream model. Your name is optional, and an app sends that instead. No other model can use it.
-            </DialogDescription>
+            <DialogTitle>
+              {draft?.mode === "edit" ? TEXT.models.dialog.editTitle : TEXT.models.dialog.addTitle}
+            </DialogTitle>
+            <DialogDescription>{TEXT.models.dialog.description}</DialogDescription>
           </DialogHeader>
           {draft ? (
             <form className="mt-4 flex flex-col gap-4" onSubmit={save}>
-              <Field id="deployment-credential" label="Provider">
+              <Field id="deployment-credential" label={TEXT.models.dialog.providerLabel}>
                 <div className="flex items-center gap-2">
                   <ProviderIcon
                     provider={providers.get(draft.credentialId)?.provider ?? ""}
@@ -601,7 +602,7 @@ export function ModelsPage() {
                     required
                     disabled={draft.mode === "edit"}
                   >
-                    <option value="">Select a provider</option>
+                    <option value="">{TEXT.models.dialog.selectProvider}</option>
                     {(credentials.data ?? []).map((credential) => (
                       <option key={credential.id} value={credential.id}>
                         {credential.name}
@@ -645,32 +646,40 @@ export function ModelsPage() {
                 <>
                   <Field
                     id="price-input"
-                    label="Input price"
-                    hint="USD per million tokens. Filled from LiteLLM's public price list when it knows this model. This is temporary. Leave all three blank to save no price."
+                    label={TEXT.models.dialog.priceInputLabel}
+                    hint={TEXT.models.dialog.priceInputHint}
                   >
                     <Input
                       id="price-input"
                       inputMode="decimal"
                       value={draft.inputUsd}
-                      placeholder="0.15"
+                      placeholder={TEXT.models.dialog.priceInputPlaceholder}
                       onChange={(event) => patchDraft({ inputUsd: event.target.value })}
                     />
                   </Field>
-                  <Field id="price-output" label="Output price" hint="USD per million tokens.">
+                  <Field
+                    id="price-output"
+                    label={TEXT.models.dialog.priceOutputLabel}
+                    hint={TEXT.models.dialog.priceOutputHint}
+                  >
                     <Input
                       id="price-output"
                       inputMode="decimal"
                       value={draft.outputUsd}
-                      placeholder="0.60"
+                      placeholder={TEXT.models.dialog.priceOutputPlaceholder}
                       onChange={(event) => patchDraft({ outputUsd: event.target.value })}
                     />
                   </Field>
-                  <Field id="price-cache" label="Cached input price" hint="Leave blank when the provider has no cached-input rate.">
+                  <Field
+                    id="price-cache"
+                    label={TEXT.models.dialog.priceCacheLabel}
+                    hint={TEXT.models.dialog.priceCacheHint}
+                  >
                     <Input
                       id="price-cache"
                       inputMode="decimal"
                       value={draft.cacheUsd}
-                      placeholder="0.075"
+                      placeholder={TEXT.models.dialog.priceCachePlaceholder}
                       onChange={(event) => patchDraft({ cacheUsd: event.target.value })}
                     />
                   </Field>
@@ -678,25 +687,29 @@ export function ModelsPage() {
               ) : null}
               <Field
                 id="deployment-alias"
-                label="Your name"
-                hint="Apps send this in the model field. For example, Adeeb model. Leave it blank to keep using the provider id."
+                label={TEXT.models.dialog.yourNameLabel}
+                hint={TEXT.models.dialog.yourNameHint}
               >
                 <Input
                   id="deployment-alias"
                   value={draft.alias}
-                  placeholder="Adeeb model"
+                  placeholder={TEXT.models.dialog.yourNamePlaceholder}
                   onChange={(event) => patchDraft({ alias: event.target.value })}
                 />
               </Field>
               {draft.alias.trim() ? (
-                <Field id="deployment-project" label="Project" hint="Calls in this project use your name, and it still points at this model only.">
+                <Field
+                  id="deployment-project"
+                  label={TEXT.models.dialog.projectLabel}
+                  hint={TEXT.models.dialog.projectHint}
+                >
                   <NativeSelect
                     id="deployment-project"
                     value={draft.projectId || (projects.length === 1 ? projects[0].id : "")}
                     onChange={(event) => patchDraft({ projectId: event.target.value })}
                     required
                   >
-                    <option value="">Select a project</option>
+                    <option value="">{TEXT.models.dialog.selectProject}</option>
                     {projects.map((project) => (
                       <option key={project.id} value={project.id}>
                         {project.name}
@@ -712,7 +725,7 @@ export function ModelsPage() {
                   routes={routes.data ?? []}
                 />
               ) : null}
-              <Field id="deployment-capability" label="Used for">
+              <Field id="deployment-capability" label={TEXT.models.dialog.capabilityLabel}>
                 <NativeSelect
                   id="deployment-capability"
                   value={draft.capability}
@@ -733,13 +746,13 @@ export function ModelsPage() {
                   disabled={checkingKey === "draft" || !draft.credentialId || !draft.providerModel.trim()}
                   onClick={() => runCheck("draft", draft.credentialId, draft.providerModel, draft.capability)}
                 >
-                  {checkingKey === "draft" ? "Checking" : "Check model"}
+                  {checkingKey === "draft" ? TEXT.models.checking : TEXT.models.dialog.checkModel}
                 </Button>
                 <Button type="button" variant="outline" onClick={closeDraft}>
-                  Cancel
+                  {TEXT.models.dialog.cancel}
                 </Button>
                 <Button type="submit" variant="primary" disabled={saving || !draft.credentialId || !draft.providerModel.trim()}>
-                  Save model
+                  {TEXT.models.dialog.saveModel}
                 </Button>
               </DialogFooter>
             </form>
@@ -750,9 +763,9 @@ export function ModelsPage() {
       <Dialog open={imageAsk !== null} onOpenChange={(open) => (open ? undefined : setImageAsk(null))}>
         <DialogContent size="sm">
           <DialogHeader className="pr-0 text-center sm:text-center">
-            <DialogTitle>Generate a test image?</DialogTitle>
+            <DialogTitle>{TEXT.models.imageAsk.title}</DialogTitle>
             <DialogDescription>
-              {imageAsk?.model} can draw one picture for this check. That uses the provider quota.
+              {imageAsk ? TEXT.models.imageAsk.description(imageAsk.model) : null}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-2 sm:justify-center">
@@ -764,7 +777,7 @@ export function ModelsPage() {
                 runProbe(imageAsk.key, imageAsk.credentialId, imageAsk.model, imageAsk.capability, false)
               }
             >
-              Check the id only
+              {TEXT.models.imageAsk.idOnly}
             </Button>
             <Button
               type="button"
@@ -774,7 +787,7 @@ export function ModelsPage() {
                 runProbe(imageAsk.key, imageAsk.credentialId, imageAsk.model, imageAsk.capability, true)
               }
             >
-              Generate image
+              {TEXT.models.imageAsk.generate}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -809,17 +822,16 @@ function AliasReplaceNote({
   if (unique.length === 0) {
     return null;
   }
-  return (
-    <p className="text-sm text-muted-foreground">
-      Saving removes the other name {unique.join(", ")} from this model, so an app cannot call it both ways.
-    </p>
-  );
+  return <p className="text-sm text-muted-foreground">{TEXT.models.aliasReplace(unique.join(", "))}</p>;
 }
 
 function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => void }) {
   const answered = !report.pending && report.ok;
   const failed = !report.pending && !report.ok;
-  const replyLabel = report.reply?.trim().toLowerCase() === "pong" ? "Pong" : "Reply";
+  const replyLabel =
+    report.reply?.trim().toLowerCase() === "pong"
+      ? TEXT.models.checkResult.pong
+      : TEXT.models.checkResult.reply;
   return (
     <div className="flex flex-col items-center pt-2 text-center">
       <span
@@ -834,21 +846,23 @@ function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => 
       <DialogHeader className="mt-4 items-center pr-0 text-center sm:text-center">
         <DialogTitle>
           {report.pending
-            ? report.message.startsWith("Generating")
-              ? "Generating image"
-              : "Checking model"
+            ? report.message === TEXT.models.probe.generatingImage
+              ? TEXT.models.checkResult.generatingImageTitle
+              : TEXT.models.checkResult.checkingModelTitle
             : answered
               ? report.image
-                ? "Image generated"
-                : "Model answered"
-              : "Model did not answer"}
+                ? TEXT.models.checkResult.imageGeneratedTitle
+                : TEXT.models.checkResult.modelAnsweredTitle
+              : TEXT.models.checkResult.modelFailedTitle}
         </DialogTitle>
         <DialogDescription>{report.model}</DialogDescription>
       </DialogHeader>
       {answered && report.prompt && report.reply && !report.image ? (
         <dl className="mt-5 w-full overflow-hidden rounded-xl border border-border text-left text-sm">
           <div className="border-b border-border px-4 py-3">
-            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Ping</dt>
+            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {TEXT.models.checkResult.pingLabel}
+            </dt>
             <dd className="mt-1">{report.prompt}</dd>
           </div>
           <div className="bg-emerald-500/10 px-4 py-3">
@@ -862,7 +876,7 @@ function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => 
           {report.prompt ? <p className="mb-3 text-left text-sm text-muted-foreground">{report.prompt}</p> : null}
           <img
             src={report.image}
-            alt={`Test image from ${report.model}`}
+            alt={TEXT.models.checkResult.imageAlt(report.model)}
             className="max-h-72 w-full rounded-xl border border-border object-contain"
           />
         </div>
@@ -874,7 +888,7 @@ function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => 
       {report.pending ? <p className="mt-5 text-sm text-muted-foreground">{report.message}</p> : null}
       <DialogFooter className="mt-5 w-full sm:justify-center">
         <Button type="button" variant="outline" className="w-full" onClick={onClose} disabled={report.pending}>
-          Close
+          {TEXT.models.checkResult.close}
         </Button>
       </DialogFooter>
     </div>
@@ -905,8 +919,8 @@ function ModelPicker({
   return (
     <Field
       id="deployment-model"
-      label="Model"
-      hint={note ?? "The id the provider documents, such as gemini-3.1-flash-lite."}
+      label={TEXT.models.modelPicker.label}
+      hint={note ?? TEXT.models.modelPicker.defaultHint}
     >
       {useMenu ? (
         <NativeSelect
@@ -924,26 +938,28 @@ function ModelPicker({
             }
           }}
         >
-          <option value="">Select a model</option>
+          <option value="">{TEXT.models.modelPicker.selectModel}</option>
           {models.map((model) => (
             <option key={model.id} value={model.id}>
               {modelOption(model)}
             </option>
           ))}
-          <option value="__typed__">Type an id</option>
+          <option value="__typed__">{TEXT.models.modelPicker.typeAnId}</option>
         </NativeSelect>
       ) : (
         <div className="flex flex-col gap-2">
           <Input
             id="deployment-model"
             value={draft.providerModel}
-            placeholder={loading ? "Loading models…" : "Provider model id"}
+            placeholder={
+              loading ? TEXT.models.modelPicker.loadingPlaceholder : TEXT.models.modelPicker.placeholder
+            }
             onChange={(event) => onModelChange(event.target.value)}
             required
           />
           {models.length > 0 ? (
             <Button type="button" variant="outline" size="sm" onClick={onBrowse}>
-              Choose from the list
+              {TEXT.models.modelPicker.chooseFromList}
             </Button>
           ) : null}
         </div>
@@ -953,11 +969,16 @@ function ModelPicker({
 }
 
 function modelOption(model: CatalogModel): string {
-  const name = model.label !== model.id ? `${model.label} (${model.id})` : model.id;
+  const name =
+    model.label !== model.id ? TEXT.models.modelOptionName(model.label, model.id) : model.id;
   if (model.input_micro_usd_per_mtok == null && model.output_micro_usd_per_mtok == null) {
     return name;
   }
-  return `${name} — ${formatUsdPerMillion(model.input_micro_usd_per_mtok)} in / ${formatUsdPerMillion(model.output_micro_usd_per_mtok)} out`;
+  return TEXT.models.modelOptionWithPrice(
+    name,
+    formatUsdPerMillion(model.input_micro_usd_per_mtok),
+    formatUsdPerMillion(model.output_micro_usd_per_mtok),
+  );
 }
 
 function CheckProblem({ report }: { report: CheckReport }) {
@@ -974,7 +995,7 @@ function CheckProblem({ report }: { report: CheckReport }) {
     <div className="mt-5 w-full space-y-3 text-left">
       {problem.status ? (
         <p className="text-xs font-semibold uppercase tracking-wide text-destructive">
-          {problem.code ? `${problem.code} · ` : ""}
+          {problem.code ? TEXT.models.errorCodePrefix(problem.code) : ""}
           {problem.status}
         </p>
       ) : null}

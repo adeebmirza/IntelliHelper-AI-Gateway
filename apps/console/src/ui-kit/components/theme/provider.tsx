@@ -21,6 +21,7 @@ import { ThemeBackgroundLayer } from "./background-layer";
 import { themes, type ThemeId } from "./manifest";
 import { runThemeSwitch, themeSwitchOrigin, type ThemeSwitchPointer } from "./theme-switch";
 import { applyPersistedDocumentFont, FONT_STORAGE_KEY } from "../ui/font-family";
+import { TEXT } from "../../../constants";
 
 export type ColorMode = "light" | "dark";
 
@@ -185,7 +186,7 @@ export function ThemeProvider({
 export function useTheme(): ThemeContextValue {
   const context = useContext(ThemeContext);
   if (!context) {
-    throw new Error("useTheme must be used within a ThemeProvider");
+    throw new Error(TEXT.errors.internal.missingThemeProvider);
   }
   return context;
 }

@@ -4,6 +4,7 @@ import { useAuditQuery } from "../lib/query/hooks/resources";
 import { infiniteView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { formatWhen } from "../lib/format";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
@@ -23,9 +24,9 @@ import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 function compactJson(value: Record<string, unknown>): string {
   try {
-    return JSON.stringify(value) ?? "{}";
+    return JSON.stringify(value) ?? TEXT.common.emptyJson;
   } catch {
-    return "{}";
+    return TEXT.common.emptyJson;
   }
 }
 
@@ -46,19 +47,16 @@ export function AuditPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Audit"
-        description="Who changed keys, routes, providers, and limits. This is configuration history, not model traffic."
-      />
+      <PageHeader title={TEXT.audit.header.title} description={TEXT.audit.header.description} />
       {!canRead ? (
-        <EmptyState>You do not have permission to read the audit log.</EmptyState>
+        <EmptyState>{TEXT.audit.noPermission}</EmptyState>
       ) : (
         <>
           <form className="flex max-w-xl flex-col gap-4" onSubmit={applyFilter}>
             <Field
               id="audit-action"
-              label="Action"
-              hint="Optional. Exact action name, for example key.create."
+              label={TEXT.audit.actionLabel}
+              hint={TEXT.audit.actionHint}
             >
               <Input
                 id="audit-action"
@@ -66,7 +64,7 @@ export function AuditPage() {
                 onChange={(event) => setDraftAction(event.target.value)}
               />
             </Field>
-            <Button type="submit" variant="primary">Apply</Button>
+            <Button type="submit" variant="primary">{TEXT.audit.apply}</Button>
             {action ? (
               <Button
                 type="button"
@@ -75,7 +73,7 @@ export function AuditPage() {
                   setAction("");
                 }}
               >
-                Clear
+                {TEXT.audit.clear}
               </Button>
             ) : null}
           </form>
@@ -87,26 +85,24 @@ export function AuditPage() {
           ) : null}
           {!page.loading && !page.error && rows.length === 0 ? (
             <>
-              <EmptyState>No events.</EmptyState>
-              <TypographyMuted className="mt-0">
-                Creating a key, route, or provider writes a row here.
-              </TypographyMuted>
+              <EmptyState>{TEXT.audit.empty}</EmptyState>
+              <TypographyMuted className="mt-0">{TEXT.audit.emptyHint}</TypographyMuted>
             </>
           ) : null}
 
           {rows.length > 0 ? (
             <div className="w-full">
               <Table>
-                <TableCaption>Control-plane changes in this organization</TableCaption>
+                <TableCaption>{TEXT.audit.caption}</TableCaption>
                 <TableHeader>
                   <TableRow>
-                    <TableHead scope="col">Time</TableHead>
-                    <TableHead scope="col">Action</TableHead>
-                    <TableHead scope="col">Target type</TableHead>
-                    <TableHead scope="col">Target id</TableHead>
-                    <TableHead scope="col">Actor</TableHead>
-                    <TableHead scope="col">IP</TableHead>
-                    <TableHead scope="col">Metadata</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.time}</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.action}</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.targetType}</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.targetId}</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.actor}</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.ip}</TableHead>
+                    <TableHead scope="col">{TEXT.audit.columns.metadata}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -115,11 +111,11 @@ export function AuditPage() {
                       <TableCell>{formatWhen(event.created_at)}</TableCell>
                       <TableCell>{event.action}</TableCell>
                       <TableCell>{event.target_type}</TableCell>
-                      <TableCell>{event.target_id ?? "—"}</TableCell>
-                      <TableCell>{event.actor_user_id ?? "—"}</TableCell>
-                      <TableCell>{event.ip ?? "—"}</TableCell>
+                      <TableCell>{event.target_id ?? TEXT.common.dash}</TableCell>
+                      <TableCell>{event.actor_user_id ?? TEXT.common.dash}</TableCell>
+                      <TableCell>{event.ip ?? TEXT.common.dash}</TableCell>
                       <TableCell className="max-w-xs break-all font-mono text-xs">
-                        {event.metadata ? compactJson(event.metadata) : "{}"}
+                        {event.metadata ? compactJson(event.metadata) : TEXT.common.emptyJson}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -135,7 +131,7 @@ export function AuditPage() {
               onClick={page.loadOlder}
               disabled={page.loadingOlder}
             >
-              {page.loadingOlder ? "Loading older…" : "Load older"}
+              {page.loadingOlder ? TEXT.audit.loadingOlder : TEXT.audit.loadOlder}
             </Button>
           ) : null}
         </>

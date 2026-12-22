@@ -12,6 +12,7 @@ import {
 import { cn } from "../../lib/utils";
 import { focusRing } from "../../lib/focus-ring";
 import { copyText } from "./copy-text";
+import { TEXT } from "../../../constants";
 
 const copyButtonVariants = cva(
   [
@@ -66,8 +67,8 @@ const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
       size,
       value,
       timeout = 1600,
-      label = "Copy",
-      copiedLabel = "Copied",
+      label = TEXT.uiKit.common.copy,
+      copiedLabel = TEXT.uiKit.common.copied,
       onCopied,
       onCopyError,
       onClick,
@@ -93,7 +94,7 @@ const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
       try {
         const ok = await copyText(value);
         if (!ok) {
-          throw new Error("Copy failed");
+          throw new Error(TEXT.uiKit.common.copyFailed);
         }
         setCopied(true);
         onCopied?.(value);
@@ -120,8 +121,8 @@ const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
           typeof (copied ? copiedLabel : label) === "string"
             ? String(copied ? copiedLabel : label)
             : copied
-              ? "Copied"
-              : "Copy"
+              ? TEXT.uiKit.common.copied
+              : TEXT.uiKit.common.copy
         }
         disabled={disabled}
         className={cn(copyButtonVariants({ variant, size, className }))}

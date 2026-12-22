@@ -1,3 +1,4 @@
+import { TEXT } from "../../constants";
 import { ApiError, mapHttpError } from "./errors";
 import type { ApiClientConfig, ApiRequestInit } from "./types";
 import { createRest, type RestApi } from "./rest";
@@ -56,7 +57,7 @@ export function createApiClient(config: ApiClientConfig = {}): ApiClient {
       });
     } catch (err) {
       if (isAbortTimeout(err)) {
-        throw new ApiError(504, "The request took too long. Try again.");
+        throw new ApiError(504, TEXT.errors.timeout);
       }
       throw err;
     }

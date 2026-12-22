@@ -7,12 +7,13 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { TEXT } from "./constants";
 import "./ui-kit/styles/intelli/config/globals.css";
 import "./styles.css";
 
 const root = document.getElementById("root");
 if (!root) {
-  throw new Error("root element is missing");
+  throw new Error(TEXT.errors.internal.missingRoot);
 }
 
 createRoot(root).render(

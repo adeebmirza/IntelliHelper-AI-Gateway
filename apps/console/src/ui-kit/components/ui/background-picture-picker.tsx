@@ -17,6 +17,7 @@ import {
 } from "react";
 import { cn } from "../../lib/utils";
 import { focusRing } from "../../lib/focus-ring";
+import { TEXT } from "../../../constants";
 
 export type BackgroundPictureSource = "none" | "preset" | "custom";
 
@@ -42,33 +43,33 @@ export const MAX_PERSISTED_BACKGROUND_CHARS = 4_500_000;
 export const DEFAULT_BACKGROUND_PRESETS: BackgroundPicturePreset[] = [
   {
     id: "aurora",
-    label: "Aurora",
+    label: TEXT.uiKit.backgroundPresets.aurora,
     background:
       "linear-gradient(135deg, oklch(0.55 0.16 195), oklch(0.52 0.22 290), oklch(0.35 0.12 270))",
   },
   {
     id: "royal-blue",
-    label: "Royal Blue",
+    label: TEXT.uiKit.backgroundPresets.royalBlue,
     background: "linear-gradient(160deg, #014BAA 0%, #014BAA 46%, #F8F3F0 54%, #F8F3F0 100%)",
   },
   {
     id: "wine-red",
-    label: "Wine Red",
+    label: TEXT.uiKit.backgroundPresets.wineRed,
     background: "linear-gradient(160deg, #7F011F 0%, #7F011F 46%, #F5EBD0 54%, #F5EBD0 100%)",
   },
   {
     id: "plum",
-    label: "Plum",
+    label: TEXT.uiKit.backgroundPresets.plum,
     background: "linear-gradient(160deg, #381932 0%, #381932 46%, #FFF3E6 54%, #FFF3E6 100%)",
   },
   {
     id: "forest",
-    label: "Forest",
+    label: TEXT.uiKit.backgroundPresets.forest,
     background: "linear-gradient(160deg, #064734 0%, #064734 46%, #E0FFC2 54%, #E0FFC2 100%)",
   },
   {
     id: "ember",
-    label: "Ember",
+    label: TEXT.uiKit.backgroundPresets.ember,
     background:
       "radial-gradient(circle at 20% 20%, oklch(0.72 0.18 45), transparent 55%), radial-gradient(circle at 80% 70%, oklch(0.45 0.2 25), transparent 50%), oklch(0.22 0.04 30)",
   },
@@ -356,8 +357,8 @@ const BackgroundPicturePicker = forwardRef<HTMLDivElement, BackgroundPicturePick
       onValueChange,
       presets = DEFAULT_BACKGROUND_PRESETS,
       accept = "image/*",
-      uploadLabel = "Upload",
-      noneLabel = "None",
+      uploadLabel = TEXT.uiKit.common.upload,
+      noneLabel = TEXT.uiKit.common.none,
       disabled = false,
       showUpload = true,
       showNone = true,
@@ -459,7 +460,7 @@ const BackgroundPicturePicker = forwardRef<HTMLDivElement, BackgroundPicturePick
           className="grid gap-2"
           style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
           role="listbox"
-          aria-label="Background picture options"
+          aria-label={TEXT.uiKit.common.backgroundOptions}
         >
           {showNone ? (
             <button

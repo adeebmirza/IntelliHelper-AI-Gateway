@@ -1,3 +1,5 @@
+import { TEXT } from "../../../constants";
+
 export interface ThemeDefinition {
   id: string;
   label: string;
@@ -8,38 +10,38 @@ export interface ThemeDefinition {
 export const themes: ThemeDefinition[] = [
   {
     id: "mono",
-    label: "Mono Basic",
-    description: "Pure black and white — foundational minimal UI",
+    label: TEXT.uiKit.themeLabels.mono,
+    description: TEXT.uiKit.themeDescriptions.mono,
     cssFile: "./mono.css",
   },
   {
     id: "aurora",
-    label: "Cool Aurora",
-    description: "Deep navy base with cyan-violet aurora accents",
+    label: TEXT.uiKit.themeLabels.aurora,
+    description: TEXT.uiKit.themeDescriptions.aurora,
     cssFile: "./aurora.css",
   },
   {
     id: "royal-blue",
-    label: "Royal Blue",
-    description: "Royal blue ink on a light cream ground",
+    label: TEXT.uiKit.themeLabels.royalBlue,
+    description: TEXT.uiKit.themeDescriptions.royalBlue,
     cssFile: "./royal-blue.css",
   },
   {
     id: "wine-red",
-    label: "Wine Red",
-    description: "Wine red ink on a light sand ground",
+    label: TEXT.uiKit.themeLabels.wineRed,
+    description: TEXT.uiKit.themeDescriptions.wineRed,
     cssFile: "./wine-red.css",
   },
   {
     id: "plum",
-    label: "Plum",
-    description: "Plum ink on a milk ground",
+    label: TEXT.uiKit.themeLabels.plum,
+    description: TEXT.uiKit.themeDescriptions.plum,
     cssFile: "./plum.css",
   },
   {
     id: "forest",
-    label: "Forest",
-    description: "Forest ink on a leaf ground",
+    label: TEXT.uiKit.themeLabels.forest,
+    description: TEXT.uiKit.themeDescriptions.forest,
     cssFile: "./forest.css",
   },
 ];

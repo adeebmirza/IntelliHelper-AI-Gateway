@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 
+import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
 import { useDeleteRateLimitMutation, usePutRateLimitMutation } from "../lib/query/hooks/resources";
 import type { RateLimit, ScopeType } from "../types";
@@ -73,7 +74,7 @@ export function RateLimitForm({
 
   return (
     <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void save(event)}>
-      <Field id="limit-rpm" label="Requests per minute" hint="Leave empty for no cap.">
+      <Field id="limit-rpm" label={TEXT.rateLimit.rpmLabel} hint={TEXT.rateLimit.noCapHint}>
         <Input
           id="limit-rpm"
           type="number"
@@ -82,7 +83,7 @@ export function RateLimitForm({
           onChange={(event) => setRpm(event.target.value)}
         />
       </Field>
-      <Field id="limit-tpm" label="Tokens per minute" hint="Leave empty for no cap.">
+      <Field id="limit-tpm" label={TEXT.rateLimit.tpmLabel} hint={TEXT.rateLimit.noCapHint}>
         <Input
           id="limit-tpm"
           type="number"
@@ -93,8 +94,8 @@ export function RateLimitForm({
       </Field>
       <Field
         id="limit-concurrent"
-        label="Max concurrent (per gateway process)"
-        hint="Leave empty for no cap."
+        label={TEXT.rateLimit.concurrentLabel}
+        hint={TEXT.rateLimit.noCapHint}
       >
         <Input
           id="limit-concurrent"
@@ -108,11 +109,11 @@ export function RateLimitForm({
         <FormError>{error}</FormError>
       ) : null}
       <Button type="submit" disabled={!canWrite || submitting} variant="primary">
-        Save limits
+        {TEXT.rateLimit.save}
       </Button>
       {initial ? (
         <Button type="button" onClick={remove} disabled={!canWrite || submitting}>
-          Delete limits
+          {TEXT.rateLimit.delete}
         </Button>
       ) : null}
     </form>

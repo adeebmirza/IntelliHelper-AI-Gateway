@@ -4,6 +4,7 @@ import { useTeamsWithProjectsQuery, useUsageQuery } from "../lib/query/hooks/res
 import { queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { formatCount, formatUsdFromMicro, shortId } from "../lib/format";
 import { useSession } from "../session";
 import type { UsageRow } from "../types";
@@ -22,9 +23,9 @@ import { Card, CardDescription, CardHeader, CardTitle } from "../ui-kit/componen
 import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 const RANGES = {
-  all: { label: "All time", hours: null },
-  day: { label: "Last 24 hours", hours: 24 },
-  week: { label: "Last 7 days", hours: 24 * 7 },
+  all: { hours: null },
+  day: { hours: 24 },
+  week: { hours: 24 * 7 },
 } as const;
 
 type RangeKey = keyof typeof RANGES;
@@ -89,19 +90,16 @@ export function UsagePage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Usage"
-        description="Requests and tokens the gateway recorded. Calls made before recording was turned on do not appear here."
-      />
+      <PageHeader title={TEXT.usage.header.title} description={TEXT.usage.header.description} />
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
 
-      <Field id="usage-project" label="Project">
+      <Field id="usage-project" label={TEXT.usage.projectLabel}>
         <NativeSelect
           id="usage-project"
           value={projectId}
           onChange={(event) => setProjectId(event.target.value)}
         >
-          <option value="">All projects</option>
+          <option value="">{TEXT.usage.allProjects}</option>
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
               {project.name}
@@ -109,7 +107,7 @@ export function UsagePage() {
           ))}
         </NativeSelect>
       </Field>
-      <Field id="usage-range" label="Range">
+      <Field id="usage-range" label={TEXT.usage.rangeLabel}>
         <NativeSelect
           id="usage-range"
           value={range}
@@ -117,7 +115,7 @@ export function UsagePage() {
         >
           {(Object.keys(RANGES) as RangeKey[]).map((key) => (
             <option key={key} value={key}>
-              {RANGES[key].label}
+              {TEXT.usage.ranges[key]}
             </option>
           ))}
         </NativeSelect>
@@ -127,10 +125,8 @@ export function UsagePage() {
       {usage.error ? <ErrorBanner message={usage.error} onRetry={usage.reload} /> : null}
       {!usage.loading && !usage.error && groups.length === 0 ? (
         <>
-          <EmptyState>No traffic in this range.</EmptyState>
-          <TypographyMuted className="mt-0">
-            Make a call with an API key against a routed model, then refresh. Usage is grouped by project, key, and model.
-          </TypographyMuted>
+          <EmptyState>{TEXT.usage.empty}</EmptyState>
+          <TypographyMuted className="mt-0">{TEXT.usage.emptyHint}</TypographyMuted>
         </>
       ) : null}
       {groups.length > 0 ? (
@@ -138,34 +134,34 @@ export function UsagePage() {
           <div className="grid gap-3 sm:grid-cols-3">
             <Card variant="outline" animated={false}>
               <CardHeader>
-                <CardDescription>Requests</CardDescription>
+                <CardDescription>{TEXT.usage.cards.requests}</CardDescription>
                 <CardTitle>{formatCount(groups.reduce((sum, entry) => sum + entry.requests, 0))}</CardTitle>
               </CardHeader>
             </Card>
             <Card variant="outline" animated={false}>
               <CardHeader>
-                <CardDescription>Input tokens</CardDescription>
+                <CardDescription>{TEXT.usage.cards.inputTokens}</CardDescription>
                 <CardTitle>{formatCount(groups.reduce((sum, entry) => sum + entry.input_tokens, 0))}</CardTitle>
               </CardHeader>
             </Card>
             <Card variant="outline" animated={false}>
               <CardHeader>
-                <CardDescription>Output tokens</CardDescription>
+                <CardDescription>{TEXT.usage.cards.outputTokens}</CardDescription>
                 <CardTitle>{formatCount(groups.reduce((sum, entry) => sum + entry.output_tokens, 0))}</CardTitle>
               </CardHeader>
             </Card>
           </div>
         <Table>
-          <TableCaption>Usage by project, key, and model</TableCaption>
+          <TableCaption>{TEXT.usage.caption}</TableCaption>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Project</TableHead>
-              <TableHead scope="col">Key</TableHead>
-              <TableHead scope="col">Model</TableHead>
-              <TableHead scope="col">Requests</TableHead>
-              <TableHead scope="col">Input tokens</TableHead>
-              <TableHead scope="col">Output tokens</TableHead>
-              <TableHead scope="col">Cost</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.project}</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.key}</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.model}</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.requests}</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.inputTokens}</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.outputTokens}</TableHead>
+              <TableHead scope="col">{TEXT.usage.columns.cost}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

@@ -9,6 +9,7 @@ import {
 import { useResolvedAutoFocus } from "../../lib/suppress-autofocus";
 import { cn } from "../../lib/utils";
 import { fieldVariants, type FieldVariantProps } from "./field-variants";
+import { TEXT } from "../../../constants";
 
 const toggleSizeStyles = {
   sm: "end-1 size-7 rounded-lg [&_svg]:size-3.5",
@@ -49,8 +50,8 @@ const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
       visible: visibleProp,
       defaultVisible = false,
       onVisibleChange,
-      showLabel = "Show password",
-      hideLabel = "Hide password",
+      showLabel = TEXT.uiKit.common.showPassword,
+      hideLabel = TEXT.uiKit.common.hidePassword,
       toggleIcon,
       disabled,
       id: idProp,

@@ -17,6 +17,7 @@ import { RoutesPage } from "./pages/RoutesPage";
 import { TeamsPage } from "./pages/TeamsPage";
 import { UsagePage } from "./pages/UsagePage";
 import { AppProviders } from "./app/providers";
+import { TEXT } from "./constants";
 import { SessionProvider, useSession } from "./session";
 
 function RequireSession({ children }: { children: ReactNode }) {
@@ -29,7 +30,7 @@ function RequireSession({ children }: { children: ReactNode }) {
   if (status === "error") {
     return (
       <ErrorBanner
-        message={error ?? "The console could not load."}
+        message={error ?? TEXT.app.loadError}
         onRetry={() => void refresh()}
       />
     );

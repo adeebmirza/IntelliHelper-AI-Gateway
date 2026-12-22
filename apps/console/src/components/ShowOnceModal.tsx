@@ -1,3 +1,4 @@
+import { TEXT } from "../constants";
 import { Button } from "../ui-kit/components/ui/button";
 import {
   Dialog,
@@ -21,15 +22,13 @@ export function ShowOnceModal({ token, onClose }: { token: string; onClose: () =
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle id="show-once-title">Copy this key now</DialogTitle>
-          <DialogDescription>
-            This is the only time the key is shown. It cannot be shown again.
-          </DialogDescription>
+          <DialogTitle id="show-once-title">{TEXT.showOnce.title}</DialogTitle>
+          <DialogDescription>{TEXT.showOnce.description}</DialogDescription>
         </DialogHeader>
         <TypographyInlineCode className="mt-4 block break-all">{token}</TypographyInlineCode>
         <DialogFooter>
           <Button type="button" variant="primary" autoFocus onClick={onClose}>
-            I have copied it
+            {TEXT.showOnce.confirm}
           </Button>
         </DialogFooter>
       </DialogContent>

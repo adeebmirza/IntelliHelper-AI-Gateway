@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
 import {
   useDeploymentsQuery,
@@ -75,7 +76,9 @@ export function RoutesPage() {
   const deploymentNames = new Map(
     (deployments.data ?? []).map((deployment) => [
       deployment.id,
-      deployment.alias ? `${deployment.alias} · ${deployment.provider_model}` : deployment.provider_model,
+      deployment.alias
+        ? TEXT.routes.modelDisplay(deployment.alias, deployment.provider_model)
+        : deployment.provider_model,
     ]),
   );
   const selected = projects.find((project) => project.id === projectId) ?? null;
@@ -159,7 +162,7 @@ export function RoutesPage() {
       (deployment) => deployment.alias && deployment.alias.toLowerCase() === name.toLowerCase(),
     );
     if (named && (targetIds.length !== 1 || targetIds[0] !== named.id || named.alias !== name)) {
-      setError("That name is already used by another model.");
+      setError(TEXT.routes.nameTaken);
       return;
     }
     const linked = (deployments.data ?? []).find(
@@ -169,7 +172,7 @@ export function RoutesPage() {
         (targetIds.length !== 1 || deployment.alias !== name),
     );
     if (linked?.alias) {
-      setError(`Call this model “${linked.alias}”. It cannot share a route with another model.`);
+      setError(TEXT.routes.linkedAlias(linked.alias));
       return;
     }
     setError(null);
@@ -221,13 +224,10 @@ export function RoutesPage() {
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader
-          title="Routes"
-          description="A route is the model name an app sends. It points at one or more models you already added. Without a route, that call is not found."
-        />
+        <PageHeader title={TEXT.routes.header.title} description={TEXT.routes.header.description} />
         {canAdd ? (
           <Button type="button" variant="primary" onClick={openCreate}>
-            Add route
+            {TEXT.routes.addRoute}
           </Button>
         ) : null}
       </div>
@@ -237,18 +237,18 @@ export function RoutesPage() {
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
 
       {!teams.loading && !teams.error && projects.length === 0 ? (
-        <EmptyState>Create a project before you add a route.</EmptyState>
+        <EmptyState>{TEXT.routes.emptyNoProject}</EmptyState>
       ) : null}
 
       {projects.length > 0 ? (
         <div className="flex flex-wrap gap-4">
-          <Field id="route-project-filter" label="Project">
+          <Field id="route-project-filter" label={TEXT.routes.projectLabel}>
             <NativeSelect
               id="route-project-filter"
               value={projectFilter}
               onChange={(event) => setProjectFilter(event.target.value)}
             >
-              <option value="">All projects</option>
+              <option value="">{TEXT.routes.allProjects}</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
                   {project.name}
@@ -256,11 +256,11 @@ export function RoutesPage() {
               ))}
             </NativeSelect>
           </Field>
-          <Field id="route-filter" label="Find a route">
+          <Field id="route-filter" label={TEXT.routes.findLabel}>
             <Input
               id="route-filter"
               value={query}
-              placeholder="Filter by model name"
+              placeholder={TEXT.routes.findPlaceholder}
               onChange={(event) => setQuery(event.target.value)}
             />
           </Field>
@@ -269,7 +269,7 @@ export function RoutesPage() {
 
       {!routes.loading && !routes.error && projects.length > 0 && visible.length === 0 ? (
         <EmptyState>
-          {routes.data?.length ? "No routes match this filter." : "No routes yet. Add the model name your app will send."}
+          {routes.data?.length ? TEXT.routes.emptyFiltered : TEXT.routes.empty}
         </EmptyState>
       ) : null}
 
@@ -277,24 +277,24 @@ export function RoutesPage() {
         <Table animated={false}>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Model name</TableHead>
-              <TableHead scope="col">Project</TableHead>
-              <TableHead scope="col">Answers with</TableHead>
-              <TableHead scope="col">Used for</TableHead>
-              <TableHead scope="col">Action</TableHead>
+              <TableHead scope="col">{TEXT.routes.columns.modelName}</TableHead>
+              <TableHead scope="col">{TEXT.routes.columns.project}</TableHead>
+              <TableHead scope="col">{TEXT.routes.columns.answersWith}</TableHead>
+              <TableHead scope="col">{TEXT.routes.columns.usedFor}</TableHead>
+              <TableHead scope="col">{TEXT.routes.columns.action}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody animated={false}>
             {visible.map((route) => {
               const names = route.targets.map(
-                (target) => deploymentNames.get(target.deployment_id) ?? "Missing model",
+                (target) => deploymentNames.get(target.deployment_id) ?? TEXT.routes.missingModel,
               );
               const answered =
                 names.length === 0
-                  ? "No model"
+                  ? TEXT.routes.noModel
                   : route.strategy === "weighted"
                     ? names.join(", ")
-                    : names.join(", then ");
+                    : names.join(TEXT.routes.sequentialSeparator);
               return (
                 <TableRow key={`${route.project_id}/${route.public_model}`}>
                   <TableCell className="font-medium">{route.public_model}</TableCell>
@@ -302,11 +302,13 @@ export function RoutesPage() {
                   <TableCell>{answered}</TableCell>
                   <TableCell>
                     {capabilityLabel(route.capability)} ({route.capability})
-                    {isReserved(route.capability) ? <span> not available</span> : null}
+                    {isReserved(route.capability) ? (
+                      <span> {TEXT.routes.notAvailable}</span>
+                    ) : null}
                   </TableCell>
                   <TableCell>
                     <Button type="button" size="sm" variant="outline" onClick={() => openEdit(route)}>
-                      Edit
+                      {TEXT.routes.edit}
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -328,15 +330,17 @@ export function RoutesPage() {
       >
         <DialogContent size="lg" className="max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editing ? "Edit route" : "Add a route"}</DialogTitle>
+            <DialogTitle>
+              {editing ? TEXT.routes.dialog.editTitle : TEXT.routes.dialog.addTitle}
+            </DialogTitle>
             <DialogDescription>
               {editing
-                ? "Saving replaces this route. The model name stays the same, because that is what apps already send."
-                : "Choose the project, the name the app sends, and which model answers."}
+                ? TEXT.routes.dialog.editDescription
+                : TEXT.routes.dialog.addDescription}
             </DialogDescription>
           </DialogHeader>
           <form className="mt-4 flex flex-col gap-4" onSubmit={save}>
-            <Field id="route-project" label="Project">
+            <Field id="route-project" label={TEXT.routes.dialog.projectLabel}>
               <NativeSelect
                 id="route-project"
                 value={projectId}
@@ -344,18 +348,18 @@ export function RoutesPage() {
                 onChange={(event) => setProjectId(event.target.value)}
                 required
               >
-                <option value="">Select a project</option>
+                <option value="">{TEXT.routes.dialog.selectProject}</option>
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
-                    {project.name} ({project.environment})
+                    {TEXT.routes.dialog.projectOption(project.name, project.environment)}
                   </option>
                 ))}
               </NativeSelect>
             </Field>
             <Field
               id="route-model"
-              label="Model name"
-              hint="This is the model field in the app request. It can be your own name, and it cannot already belong to another model."
+              label={TEXT.routes.dialog.modelNameLabel}
+              hint={TEXT.routes.dialog.modelNameHint}
             >
               <Input
                 id="route-model"
@@ -365,7 +369,11 @@ export function RoutesPage() {
                 required
               />
             </Field>
-            <Field id="route-capability" label="Capability" hint="Chat is what /v1/chat/completions uses.">
+            <Field
+              id="route-capability"
+              label={TEXT.routes.dialog.capabilityLabel}
+              hint={TEXT.routes.dialog.capabilityHint}
+            >
               <NativeSelect
                 id="route-capability"
                 value={capability}
@@ -383,27 +391,37 @@ export function RoutesPage() {
             </Field>
             {isReserved(capability) ? (
               <TypographyP className="mt-0 text-sm text-muted-foreground">
-                Not available. The gateway answers this path with 501 until an adapter ships.
+                {TEXT.routes.dialog.reservedNote}
               </TypographyP>
             ) : null}
-            <Field id="route-strategy" label="If a model fails">
+            <Field id="route-strategy" label={TEXT.routes.dialog.strategyLabel}>
               <NativeSelect
                 id="route-strategy"
                 value={strategy}
                 onChange={(event) => setStrategy(event.target.value as Strategy)}
               >
-                <option value="priority">Try the next model</option>
-                <option value="weighted">Split calls by weight</option>
+                <option value="priority">{TEXT.routes.dialog.strategyPriority}</option>
+                <option value="weighted">{TEXT.routes.dialog.strategyWeighted}</option>
               </NativeSelect>
             </Field>
-            <TypographyMuted className="mt-0">{strategyLabel(strategy)}.</TypographyMuted>
+            <TypographyMuted className="mt-0">
+              {strategyLabel(strategy)}
+              {TEXT.routes.strategySuffix}
+            </TypographyMuted>
 
             {available.length === 0 ? (
-              <EmptyState>No enabled model is set up for this kind of request. Add one on the Models page.</EmptyState>
+              <EmptyState>{TEXT.routes.dialog.noModelSetUp}</EmptyState>
             ) : null}
             {targets.map((target, index) => (
               <div className="flex flex-col gap-3 rounded-2xl border border-border p-4" key={index}>
-                <Field id={`target-deployment-${index}`} label={index === 0 ? "Answers with" : `Backup ${index}`}>
+                <Field
+                  id={`target-deployment-${index}`}
+                  label={
+                    index === 0
+                      ? TEXT.routes.dialog.answersWith
+                      : TEXT.routes.dialog.backupLabel(index)
+                  }
+                >
                   <NativeSelect
                     id={`target-deployment-${index}`}
                     value={target.deployment_id}
@@ -421,7 +439,7 @@ export function RoutesPage() {
                       }
                     }}
                   >
-                    <option value="">Select a model</option>
+                    <option value="">{TEXT.routes.dialog.selectModel}</option>
                     {available.map((deployment) => (
                       <option key={deployment.id} value={deployment.id}>
                         {deployment.provider_model}
@@ -430,7 +448,11 @@ export function RoutesPage() {
                   </NativeSelect>
                 </Field>
                 {strategy === "weighted" ? (
-                  <Field id={`target-weight-${index}`} label="Weight" hint="Higher gets more of the calls. 0 to 1000.">
+                  <Field
+                    id={`target-weight-${index}`}
+                    label={TEXT.routes.dialog.weightLabel}
+                    hint={TEXT.routes.dialog.weightHint}
+                  >
                     <Input
                       id={`target-weight-${index}`}
                       type="number"
@@ -454,7 +476,7 @@ export function RoutesPage() {
                     size="sm"
                     onClick={() => setTargets((current) => current.filter((_entry, position) => position !== index))}
                   >
-                    Remove
+                    {TEXT.routes.dialog.remove}
                   </Button>
                 ) : null}
               </div>
@@ -465,13 +487,19 @@ export function RoutesPage() {
               onClick={() => setTargets((current) => [...current, { ...EMPTY_TARGET }])}
               disabled={targets.length >= 8}
             >
-              Add a backup model
+              {TEXT.routes.dialog.addBackup}
             </Button>
 
             <details className="rounded-2xl border border-border p-4">
-              <summary className="cursor-pointer text-sm font-medium">Timeouts and retries</summary>
+              <summary className="cursor-pointer text-sm font-medium">
+                {TEXT.routes.dialog.advancedSummary}
+              </summary>
               <div className="mt-4 flex flex-col gap-4">
-                <Field id="route-attempts" label="Max attempts" hint="Between 1 and 3.">
+                <Field
+                  id="route-attempts"
+                  label={TEXT.routes.dialog.maxAttemptsLabel}
+                  hint={TEXT.routes.dialog.maxAttemptsHint}
+                >
                   <Input
                     id="route-attempts"
                     type="number"
@@ -481,7 +509,7 @@ export function RoutesPage() {
                     onChange={(event) => setMaxAttempts(Number(event.target.value))}
                   />
                 </Field>
-                <Field id="route-per-try" label="Per-try timeout (ms)">
+                <Field id="route-per-try" label={TEXT.routes.dialog.perTryTimeoutLabel}>
                   <Input
                     id="route-per-try"
                     type="number"
@@ -490,7 +518,7 @@ export function RoutesPage() {
                     onChange={(event) => setPerTryTimeoutMs(Number(event.target.value))}
                   />
                 </Field>
-                <Field id="route-total" label="Total timeout (ms)">
+                <Field id="route-total" label={TEXT.routes.dialog.totalTimeoutLabel}>
                   <Input
                     id="route-total"
                     type="number"
@@ -505,10 +533,10 @@ export function RoutesPage() {
             {error ? <FormError>{error}</FormError> : null}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={close}>
-                Cancel
+                {TEXT.routes.dialog.cancel}
               </Button>
               <Button type="submit" variant="primary" disabled={!canWrite || putRoute.isPending || !ready}>
-                Save route
+                {TEXT.routes.dialog.saveRoute}
               </Button>
             </DialogFooter>
           </form>

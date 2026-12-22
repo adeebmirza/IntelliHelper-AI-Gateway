@@ -3,6 +3,7 @@ import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Box, Stack } from "./layout";
 import { Spinner, type SpinnerProps } from "./spinner";
+import { TEXT } from "../../../constants";
 
 const loadingScreenVariants = cva("text-center", {
   variants: {
@@ -54,7 +55,7 @@ const LoadingScreen = forwardRef<HTMLDivElement, LoadingScreenProps>(
       className,
       variant,
       animated,
-      label = "Loading…",
+      label = TEXT.uiKit.common.loading,
       description,
       spinnerType = "ring",
       spinnerSize = "lg",

@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
 import { formatCount } from "../lib/format";
 import { providerLabel } from "../lib/labels";
@@ -47,14 +48,10 @@ const DEFAULT_BASE_URL: Partial<Record<ProviderName, string>> = {
 };
 
 const SECRET_HINT: Partial<Record<ProviderName, string>> = {
-  google_ai_studio:
-    "A Gemini API key from Google AI Studio. It is sent as a bearer token. A service-account file is not this key.",
-  vertex_ai:
-    "An access token from gcloud auth print-access-token, or a service-account JSON key. A JSON key is exchanged for a short-lived token and is not sent upstream.",
-  bedrock:
-    "An Amazon Bedrock API key. The gateway calls bedrock-runtime with Authorization: Bearer. An IAM access key id is not this key.",
-  bedrock_mantle:
-    "An Amazon Bedrock API key. Most Mantle models use the /v1 prefix. Use /openai/v1 only when the model card says that path.",
+  google_ai_studio: TEXT.providers.secretHints.google_ai_studio,
+  vertex_ai: TEXT.providers.secretHints.vertex_ai,
+  bedrock: TEXT.providers.secretHints.bedrock,
+  bedrock_mantle: TEXT.providers.secretHints.bedrock_mantle,
 };
 
 export function ProvidersPage() {
@@ -137,9 +134,12 @@ export function ProvidersPage() {
   function remove(id: string, credentialName: string, models: number) {
     const extra =
       models > 0
-        ? ` This also removes its ${formatCount(models)} ${models === 1 ? "model" : "models"} and any routes that use them.`
+        ? TEXT.providers.deleteCascade(
+            formatCount(models),
+            models === 1 ? TEXT.providers.modelSingular : TEXT.providers.modelPlural,
+          )
         : "";
-    if (!window.confirm(`Delete “${credentialName}”?${extra}`)) {
+    if (!window.confirm(TEXT.providers.deleteConfirm(credentialName, extra))) {
       return;
     }
     deleteCredential.mutate(
@@ -152,12 +152,12 @@ export function ProvidersPage() {
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <PageHeader
-          title="Providers"
-          description="A provider is one upstream API account. Add it here, then add the models that account can serve."
+          title={TEXT.providers.header.title}
+          description={TEXT.providers.header.description}
         />
         {canWrite ? (
           <Button type="button" variant="primary" onClick={() => setAdding(true)}>
-            Add provider
+            {TEXT.providers.addProvider}
           </Button>
         ) : null}
       </div>
@@ -167,18 +167,18 @@ export function ProvidersPage() {
       {error && !adding ? <FormError>{error}</FormError> : null}
 
       {!credentials.loading && !credentials.error && credentials.data?.length === 0 ? (
-        <EmptyState>No providers yet. Add the API account the gateway should call.</EmptyState>
+        <EmptyState>{TEXT.providers.empty}</EmptyState>
       ) : null}
 
       {credentials.data && credentials.data.length > 0 ? (
         <Table animated={false}>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Name</TableHead>
-              <TableHead scope="col">API</TableHead>
-              <TableHead scope="col">Base URL</TableHead>
-              <TableHead scope="col">Models</TableHead>
-              <TableHead scope="col">Action</TableHead>
+              <TableHead scope="col">{TEXT.providers.columns.name}</TableHead>
+              <TableHead scope="col">{TEXT.providers.columns.api}</TableHead>
+              <TableHead scope="col">{TEXT.providers.columns.baseUrl}</TableHead>
+              <TableHead scope="col">{TEXT.providers.columns.models}</TableHead>
+              <TableHead scope="col">{TEXT.providers.columns.action}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody animated={false}>
@@ -196,7 +196,9 @@ export function ProvidersPage() {
                   <TableCell className="max-w-sm truncate">{credential.base_url}</TableCell>
                   <TableCell>
                     <Link className="underline-offset-4 hover:underline" to={`/models?provider=${credential.id}`}>
-                      {count === 0 ? "Add models" : `${formatCount(count)} models`}
+                      {count === 0
+                        ? TEXT.providers.addModels
+                        : TEXT.providers.modelCount(formatCount(count))}
                     </Link>
                   </TableCell>
                   <TableCell>
@@ -207,7 +209,7 @@ export function ProvidersPage() {
                         size="sm"
                         onClick={() => remove(credential.id, credential.name, count)}
                       >
-                        Delete
+                        {TEXT.providers.delete}
                       </Button>
                     ) : null}
                   </TableCell>
@@ -219,24 +221,24 @@ export function ProvidersPage() {
       ) : null}
 
       {credentials.data && credentials.data.length > 0 ? (
-        <TypographyMuted className="mt-0">
-          The API key is stored encrypted and is not shown again. Models for a provider live on the Models page.
-        </TypographyMuted>
+        <TypographyMuted className="mt-0">{TEXT.providers.secretNote}</TypographyMuted>
       ) : null}
 
       <Dialog open={adding} onOpenChange={(open) => (open ? setAdding(true) : closeForm())}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add a provider</DialogTitle>
-            <DialogDescription>
-              Name the account, choose the API it speaks, and paste its key. You add models after this is saved.
-            </DialogDescription>
+            <DialogTitle>{TEXT.providers.dialog.title}</DialogTitle>
+            <DialogDescription>{TEXT.providers.dialog.description}</DialogDescription>
           </DialogHeader>
           <form className="mt-4 flex flex-col gap-4" onSubmit={create}>
-            <Field id="credential-name" label="Name" hint="A name you will recognize, such as Nebius or Production OpenAI.">
+            <Field
+              id="credential-name"
+              label={TEXT.providers.dialog.nameLabel}
+              hint={TEXT.providers.dialog.nameHint}
+            >
               <Input id="credential-name" value={name} onChange={(event) => setName(event.target.value)} required />
             </Field>
-            <Field id="credential-provider" label="API">
+            <Field id="credential-provider" label={TEXT.providers.dialog.apiLabel}>
               <div className="flex items-center gap-2">
                 <ProviderIcon provider={provider} className="size-5 shrink-0" />
                 <NativeSelect
@@ -254,16 +256,24 @@ export function ProvidersPage() {
             </Field>
             {vertex ? (
               <>
-                <Field id="credential-gcp-project" label="Google Cloud project" hint="The project id, not the project number.">
+                <Field
+                  id="credential-gcp-project"
+                  label={TEXT.providers.dialog.gcpProjectLabel}
+                  hint={TEXT.providers.dialog.gcpProjectHint}
+                >
                   <Input
                     id="credential-gcp-project"
                     value={gcpProject}
-                    placeholder="my-vertex-project"
+                    placeholder={TEXT.providers.dialog.gcpProjectPlaceholder}
                     onChange={(event) => setGcpProject(event.target.value)}
                     required
                   />
                 </Field>
-                <Field id="credential-gcp-location" label="Location" hint="global, or a region such as us-central1. This chooses the Vertex host.">
+                <Field
+                  id="credential-gcp-location"
+                  label={TEXT.providers.dialog.locationLabel}
+                  hint={TEXT.providers.dialog.locationHint}
+                >
                   <Input
                     id="credential-gcp-location"
                     value={gcpLocation}
@@ -274,11 +284,15 @@ export function ProvidersPage() {
               </>
             ) : null}
             {bedrock ? (
-              <Field id="credential-aws-region" label="AWS region" hint="The region in the Bedrock hostname.">
+              <Field
+                id="credential-aws-region"
+                label={TEXT.providers.dialog.awsRegionLabel}
+                hint={TEXT.providers.dialog.awsRegionHint}
+              >
                 <Input
                   id="credential-aws-region"
                   value={awsRegion}
-                  placeholder="us-east-1"
+                  placeholder={TEXT.providers.dialog.awsRegionPlaceholder}
                   onChange={(event) => setAwsRegion(event.target.value)}
                   required
                 />
@@ -287,25 +301,29 @@ export function ProvidersPage() {
             {provider === "bedrock_mantle" ? (
               <Field
                 id="credential-mantle-route"
-                label="Path prefix"
-                hint="Most models use /v1. Switch to /openai/v1 when the model card says the model is not served on /v1."
+                label={TEXT.providers.dialog.pathPrefixLabel}
+                hint={TEXT.providers.dialog.pathPrefixHint}
               >
                 <NativeSelect
                   id="credential-mantle-route"
                   value={mantleRoute}
                   onChange={(event) => setMantleRoute(event.target.value as "v1" | "openai")}
                 >
-                  <option value="v1">/v1</option>
-                  <option value="openai">/openai/v1</option>
+                  <option value="v1">{TEXT.providers.dialog.pathPrefixV1}</option>
+                  <option value="openai">{TEXT.providers.dialog.pathPrefixOpenai}</option>
                 </NativeSelect>
               </Field>
             ) : null}
             {fixedEndpoint ? null : (
-              <Field id="credential-base-url" label="Base URL" hint="The API root, starting with https.">
+              <Field
+                id="credential-base-url"
+                label={TEXT.providers.dialog.baseUrlLabel}
+                hint={TEXT.providers.dialog.baseUrlHint}
+              >
                 <Input
                   id="credential-base-url"
                   value={baseUrl}
-                  placeholder="https://api.example.com/v1"
+                  placeholder={TEXT.providers.dialog.baseUrlPlaceholder}
                   onChange={(event) => setBaseUrl(event.target.value)}
                   required
                 />
@@ -313,8 +331,10 @@ export function ProvidersPage() {
             )}
             <Field
               id="credential-secret"
-              label={vertex ? "Access token or service-account JSON" : "API key"}
-              hint={SECRET_HINT[provider] ?? "Stored encrypted. It cannot be shown again."}
+              label={
+                vertex ? TEXT.providers.dialog.secretTokenLabel : TEXT.providers.dialog.secretKeyLabel
+              }
+              hint={SECRET_HINT[provider] ?? TEXT.providers.dialog.secretDefaultHint}
             >
               {vertex ? (
                 <Textarea
@@ -336,7 +356,11 @@ export function ProvidersPage() {
               )}
             </Field>
             {anthropic ? (
-              <Field id="credential-anthropic-version" label="Anthropic version" hint="Optional. Leave blank to use the gateway default.">
+              <Field
+                id="credential-anthropic-version"
+                label={TEXT.providers.dialog.anthropicVersionLabel}
+                hint={TEXT.providers.dialog.anthropicVersionHint}
+              >
                 <Input
                   id="credential-anthropic-version"
                   value={anthropicVersion}
@@ -347,10 +371,10 @@ export function ProvidersPage() {
             {error ? <FormError>{error}</FormError> : null}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={closeForm}>
-                Cancel
+                {TEXT.providers.dialog.cancel}
               </Button>
               <Button type="submit" variant="primary" disabled={createCredential.isPending}>
-                Save provider
+                {TEXT.providers.dialog.save}
               </Button>
             </DialogFooter>
           </form>

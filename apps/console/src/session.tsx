@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import "./lib/api/configure";
+import { TEXT } from "./constants";
 import { ApiError, errorMessage } from "./lib/api/errors";
 import { rest } from "./lib/api/singleton";
 import type { Me, Org } from "./types";
@@ -89,7 +90,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 export function useSession(): SessionValue {
   const value = useContext(SessionContext);
   if (!value) {
-    throw new Error("useSession must be used inside SessionProvider");
+    throw new Error(TEXT.errors.internal.missingSessionProvider);
   }
   return value;
 }

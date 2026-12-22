@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 
 import { PageHeader } from "../components/PageHeader";
 import { ErrorBanner, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { formatCount } from "../lib/format";
 import {
   useCredentialsQuery,
@@ -33,32 +34,24 @@ export function HomePage() {
 
   const steps = [
     {
-      title: "Connect a provider",
-      detail: "Save the API key and base URL for OpenAI, Anthropic, or another compatible API.",
+      ...TEXT.home.steps[0],
       done: (credentials.data?.length ?? 0) > 0,
       to: "/providers",
-      action: "Add a provider",
     },
     {
-      title: "Add the upstream models",
-      detail: "Name each model that provider can serve, such as a chat or embeddings model.",
+      ...TEXT.home.steps[1],
       done: (deployments.data?.length ?? 0) > 0,
       to: "/models",
-      action: "Add a model",
     },
     {
-      title: "Publish a route",
-      detail: "Choose the model name your app sends, and which upstream model answers it.",
+      ...TEXT.home.steps[2],
       done: (routes.data?.length ?? 0) > 0,
       to: "/routes",
-      action: "Publish a route",
     },
     {
-      title: "Issue an API key",
-      detail: "Your app sends this key to the gateway. The secret is shown only once.",
+      ...TEXT.home.steps[3],
       done: requests > 0,
       to: "/keys",
-      action: "Issue an API key",
     },
   ];
 
@@ -68,10 +61,7 @@ export function HomePage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Get started"
-        description="Apps call this gateway. You decide which provider answers each model name, then watch usage and logs from here."
-      />
+      <PageHeader title={TEXT.home.header.title} description={TEXT.home.header.description} />
 
       {loading ? <Loading rows={4} /> : null}
       {error ? (
@@ -91,20 +81,20 @@ export function HomePage() {
           <div className="grid gap-3 sm:grid-cols-3">
             <Card variant="outline" animated={false}>
               <CardHeader>
-                <CardDescription>Projects</CardDescription>
+                <CardDescription>{TEXT.home.cards.projects}</CardDescription>
                 <CardTitle>{formatCount(projects.length)}</CardTitle>
               </CardHeader>
             </Card>
             <Card variant="outline" animated={false}>
               <CardHeader>
-                <CardDescription>Routed models</CardDescription>
+                <CardDescription>{TEXT.home.cards.routedModels}</CardDescription>
                 <CardTitle>{formatCount(routes.data?.length ?? 0)}</CardTitle>
               </CardHeader>
             </Card>
             <Card variant="outline" animated={false}>
               <CardHeader>
-                <CardDescription>Recorded requests</CardDescription>
-                <CardTitle>{usage.loading ? "…" : formatCount(requests)}</CardTitle>
+                <CardDescription>{TEXT.home.cards.recordedRequests}</CardDescription>
+                <CardTitle>{usage.loading ? TEXT.common.ellipsis : formatCount(requests)}</CardTitle>
               </CardHeader>
             </Card>
           </div>
@@ -116,8 +106,8 @@ export function HomePage() {
                   <CardHeader className="flex-row items-start justify-between gap-4">
                     <div className="flex flex-col gap-1">
                       <CardDescription>
-                        Step {index + 1}
-                        {step.done ? " · Done" : ""}
+                        {TEXT.home.stepNumber(index)}
+                        {step.done ? TEXT.home.stepDoneSuffix : ""}
                       </CardDescription>
                       <CardTitle className="text-base">{step.title}</CardTitle>
                       <TypographyMuted className="mt-0">{step.detail}</TypographyMuted>
@@ -133,30 +123,30 @@ export function HomePage() {
 
           <Card variant="outline" animated={false}>
             <CardHeader>
-              <CardTitle className="text-base">Call a model</CardTitle>
+              <CardTitle className="text-base">{TEXT.home.callModel.title}</CardTitle>
               <CardDescription>
                 {ready
-                  ? "Send the request to the gateway, not to the provider. Use a key from API keys."
-                  : "Finish the first three steps, then your app can call the gateway like this."}
+                  ? TEXT.home.callModel.readyDescription
+                  : TEXT.home.callModel.notReadyDescription}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <pre className="overflow-auto rounded-xl bg-muted p-4 text-xs leading-6">
-                <code>{`curl "$GATEWAY/v1/chat/completions" \\
-  -H "Authorization: Bearer $API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "model": "${chatRoute?.public_model ?? "your-model-name"}",
-    "messages": [{ "role": "user", "content": "Hello" }]
-  }'`}</code>
+                <code>
+                  {TEXT.home.callModel.example(
+                    chatRoute?.public_model ?? TEXT.home.callModel.defaultModelName,
+                  )}
+                </code>
               </pre>
               <TypographyMuted className="mt-3">
-                <TypographyInlineCode>$GATEWAY</TypographyInlineCode> is the gateway address, separate from this console.{" "}
-                <TypographyInlineCode>$API_KEY</TypographyInlineCode> is the secret shown when you issue a key.
+                <TypographyInlineCode>{TEXT.home.callModel.gatewayToken}</TypographyInlineCode>
+                {TEXT.home.callModel.afterGateway}{" "}
+                <TypographyInlineCode>{TEXT.home.callModel.apiKeyToken}</TypographyInlineCode>
+                {TEXT.home.callModel.afterApiKey}
                 {requests > 0 ? (
                   <>
                     {" "}
-                    Traffic so far: {formatCount(inputTokens)} input tokens and {formatCount(outputTokens)} output tokens.
+                    {TEXT.home.callModel.traffic(formatCount(inputTokens), formatCount(outputTokens))}
                   </>
                 ) : null}
               </TypographyMuted>

@@ -4,6 +4,7 @@ import { useRequestsQuery, useScopeCatalogQuery } from "../lib/query/hooks/resou
 import { infiniteView, queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
+import { TEXT } from "../constants";
 import { formatWhen, shortId } from "../lib/format";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
@@ -36,32 +37,27 @@ export function LogsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title="Logs"
-        description="One row for each gateway request. This list shows status and timing, not the prompt or the reply."
-      />
+      <PageHeader title={TEXT.logs.header.title} description={TEXT.logs.header.description} />
       {!canRead ? (
-        <EmptyState>You do not have permission to read request metadata.</EmptyState>
+        <EmptyState>{TEXT.logs.noPermission}</EmptyState>
       ) : (
         <>
-          <TypographyMuted className="mt-0">
-            Metadata only. Request and response bodies are never shown here.
-          </TypographyMuted>
+          <TypographyMuted className="mt-0">{TEXT.logs.metadataNote}</TypographyMuted>
 
           {catalog.error ? (
             <ErrorBanner message={catalog.error} onRetry={catalog.reload} />
           ) : null}
 
-          <Field id="logs-project" label="Project">
+          <Field id="logs-project" label={TEXT.logs.projectLabel}>
             <NativeSelect
               id="logs-project"
               value={projectId}
               onChange={(event) => setProjectId(event.target.value)}
             >
-              <option value="">All projects</option>
+              <option value="">{TEXT.logs.allProjects}</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
-                  {`${project.name} (${project.environment})`}
+                  {TEXT.logs.projectOption(project.name, project.environment)}
                 </option>
               ))}
             </NativeSelect>
@@ -74,25 +70,23 @@ export function LogsPage() {
           ) : null}
           {!page.loading && !page.error && rows.length === 0 ? (
             <>
-              <EmptyState>Logging is on, nothing recorded.</EmptyState>
-              <TypographyMuted className="mt-0">
-                A successful or failed model call shows up here after the gateway finishes it. Refresh if you just sent one.
-              </TypographyMuted>
+              <EmptyState>{TEXT.logs.empty}</EmptyState>
+              <TypographyMuted className="mt-0">{TEXT.logs.emptyHint}</TypographyMuted>
             </>
           ) : null}
 
           {rows.length > 0 ? (
             <div className="w-full">
               <Table>
-                <TableCaption>Request metadata for this organization</TableCaption>
+                <TableCaption>{TEXT.logs.caption}</TableCaption>
                 <TableHeader>
                   <TableRow>
-                    <TableHead scope="col">Time</TableHead>
-                    <TableHead scope="col">Project</TableHead>
-                    <TableHead scope="col">Model</TableHead>
-                    <TableHead scope="col">Status</TableHead>
-                    <TableHead scope="col">Latency</TableHead>
-                    <TableHead scope="col">Details</TableHead>
+                    <TableHead scope="col">{TEXT.logs.columns.time}</TableHead>
+                    <TableHead scope="col">{TEXT.logs.columns.project}</TableHead>
+                    <TableHead scope="col">{TEXT.logs.columns.model}</TableHead>
+                    <TableHead scope="col">{TEXT.logs.columns.status}</TableHead>
+                    <TableHead scope="col">{TEXT.logs.columns.latency}</TableHead>
+                    <TableHead scope="col">{TEXT.logs.columns.details}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -100,23 +94,27 @@ export function LogsPage() {
                     <TableRow key={row.request_id}>
                       <TableCell>{formatWhen(row.created_at)}</TableCell>
                       <TableCell>{projectNames.get(row.project_id) ?? row.project_id}</TableCell>
-                      <TableCell>{row.public_model ?? "—"}</TableCell>
+                      <TableCell>{row.public_model ?? TEXT.logs.placeholder}</TableCell>
                       <TableCell>
                         <Badge variant={row.status === "ok" ? "default" : "destructive"}>{row.status}</Badge>
                       </TableCell>
-                      <TableCell>{row.latency_ms == null ? "—" : `${row.latency_ms} ms`}</TableCell>
+                      <TableCell>
+                        {row.latency_ms == null ? TEXT.logs.placeholder : TEXT.logs.latency(row.latency_ms)}
+                      </TableCell>
                       <TableCell>
                         <details>
-                          <summary className="cursor-pointer text-sm">More</summary>
+                          <summary className="cursor-pointer text-sm">{TEXT.logs.more}</summary>
                           <div className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
-                            <span>Request {row.request_id}</span>
-                            <span title={row.key_id}>Key {shortId(row.key_id)}</span>
-                            <span>Path {row.route}</span>
-                            <span>HTTP {row.http_status ?? "—"}</span>
-                            <span>First byte {row.ttfb_ms ?? "—"} ms</span>
-                            <span>{row.stream ? "Streamed" : "Not streamed"}</span>
-                            <span>Error {row.error_code ?? "—"}</span>
-                            <span>{row.body_object_key ? "Body retained" : "Body not stored"}</span>
+                            <span>{TEXT.logs.request(row.request_id)}</span>
+                            <span title={row.key_id}>{TEXT.logs.key(shortId(row.key_id))}</span>
+                            <span>{TEXT.logs.path(row.route)}</span>
+                            <span>{TEXT.logs.http(row.http_status ?? TEXT.logs.placeholder)}</span>
+                            <span>
+                              {TEXT.logs.firstByte(row.ttfb_ms ?? TEXT.logs.placeholder)}
+                            </span>
+                            <span>{row.stream ? TEXT.logs.streamed : TEXT.logs.notStreamed}</span>
+                            <span>{TEXT.logs.error(row.error_code ?? TEXT.logs.placeholder)}</span>
+                            <span>{row.body_object_key ? TEXT.logs.bodyRetained : TEXT.logs.bodyNotStored}</span>
                           </div>
                         </details>
                       </TableCell>
@@ -134,7 +132,7 @@ export function LogsPage() {
               onClick={page.loadOlder}
               disabled={page.loadingOlder}
             >
-              {page.loadingOlder ? "Loading older…" : "Load older"}
+              {page.loadingOlder ? TEXT.logs.loadingOlder : TEXT.logs.loadOlder}
             </Button>
           ) : null}
         </>
