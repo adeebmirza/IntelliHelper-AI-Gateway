@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 
 import { api, errorMessage } from "../api";
+import { BrandLogo } from "../components/BrandLogo";
 import { Field, FormError } from "../components/States";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
@@ -40,6 +41,9 @@ export function LoginPage() {
     <main className="flex min-h-svh items-center justify-center bg-background p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
+          <div className="mb-2">
+            <BrandLogo size="lg" />
+          </div>
           <CardTitle>IntelliHelper Gateway</CardTitle>
           <CardDescription>
             Sign in to connect providers, publish models, and see what your apps called.

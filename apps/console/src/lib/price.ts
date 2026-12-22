@@ -1,6 +1,6 @@
-/** USD per million tokens, as typed in the console, to integer micro-USD. */
+/** A dollar amount such as "10" or "10.50", as integer micro-USD. */
 
-export function usdPerMillionToMicro(raw: string): number | null | "invalid" {
+export function usdToMicro(raw: string): number | null | "invalid" {
   const text = raw.trim();
   if (!text) {
     return null;
@@ -16,11 +16,20 @@ export function usdPerMillionToMicro(raw: string): number | null | "invalid" {
   return micros;
 }
 
+/** USD per million tokens, as typed in the console, to integer micro-USD. */
+export function usdPerMillionToMicro(raw: string): number | null | "invalid" {
+  return usdToMicro(raw);
+}
+
 export function microToUsdInput(micro: number | null): string {
   if (micro == null) {
     return "";
   }
   return (micro / 1_000_000).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+export function formatUsd(micro: number): string {
+  return (micro / 1_000_000).toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
 export function formatUsdPerMillion(micro: number | null): string {

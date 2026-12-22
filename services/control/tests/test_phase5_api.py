@@ -94,6 +94,41 @@ def test_key_credential_and_inference_prefix(stack) -> None:
     listed = client.get(f"/api/v1/projects/{project_id}/keys")
     assert body["token"] not in listed.text
     assert "secret_hash" not in listed.text
+    key_id = listed.json()[0]["id"]
+    patched = _call(
+        client,
+        csrf,
+        "PATCH",
+        f"/api/v1/keys/{quote(key_id, safe='')}",
+        json={"model_allowlist": ["chat", "chat"]},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["model_allowlist"] == ["chat"]
+    cleared = _call(
+        client,
+        csrf,
+        "PATCH",
+        f"/api/v1/keys/{quote(key_id, safe='')}",
+        json={"model_allowlist": []},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["model_allowlist"] is None
+    budget = _call(
+        client,
+        csrf,
+        "PUT",
+        "/api/v1/budgets",
+        json={
+            "scope_type": "key",
+            "scope_id": key_id,
+            "period": "month",
+            "amount_micro_usd": 10_000_000,
+        },
+    )
+    assert budget.status_code == 200, budget.text
+    budgets = client.get("/api/v1/budgets", params={"scope_type": "key", "scope_id": key_id})
+    assert budgets.status_code == 200, budgets.text
+    assert budgets.json()[0]["amount_micro_usd"] == 10_000_000
     columns = runtime.engine.connect().execute(
         text(
             "select column_name from information_schema.columns "

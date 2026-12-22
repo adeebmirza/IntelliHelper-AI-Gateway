@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Capability = Literal[
     "text.chat",
@@ -124,6 +124,31 @@ class KeyCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     expires_at: datetime | None = None
     model_allowlist: list[str] | None = None
+
+
+class KeyPatch(APIModel):
+    """Replace the models a key may call. Null or an empty list means every published model."""
+
+    model_allowlist: list[str] | None = None
+
+    @field_validator("model_allowlist")
+    @classmethod
+    def clean_models(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            name = item.strip()
+            if not name or len(name) > 200:
+                raise ValueError("Each model name must be 1–200 characters.")
+            if name in seen:
+                continue
+            seen.add(name)
+            cleaned.append(name)
+        if len(cleaned) > 64:
+            raise ValueError("Choose at most 64 models.")
+        return cleaned or None
 
 
 class CredentialCreate(APIModel):

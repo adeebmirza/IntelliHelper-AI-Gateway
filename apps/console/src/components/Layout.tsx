@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 
+import { BrandLogo } from "./BrandLogo";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
@@ -89,9 +90,12 @@ export function Layout() {
     <SidebarProvider>
       <Sidebar>
         <SidebarHeader className="gap-1 px-4 py-4">
-          <p className="text-sm font-semibold tracking-tight group-data-[state=collapsed]/sidebar:hidden">
-            IntelliHelper
-          </p>
+          <div className="flex items-center gap-2">
+            <BrandLogo size="sm" />
+            <p className="text-sm font-semibold tracking-tight group-data-[state=collapsed]/sidebar:hidden">
+              IntelliHelper
+            </p>
+          </div>
           <TypographyMuted className="mt-0 group-data-[state=collapsed]/sidebar:hidden">
             Model gateway
           </TypographyMuted>

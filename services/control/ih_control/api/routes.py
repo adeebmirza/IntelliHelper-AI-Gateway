@@ -24,6 +24,7 @@ from ih_control.api.schemas import (
     InvitationAccept,
     InvitationCreate,
     KeyCreate,
+    KeyPatch,
     LoginBody,
     MemberPatch,
     MembershipWrite,
@@ -1468,6 +1469,36 @@ def create_key(
         "prefix": prefix,
         "token": format_token(prefix, key_id, secret),
     }
+
+
+@router.patch("/keys/{key_id}")
+def patch_key(
+    key_id: str,
+    body: KeyPatch,
+    request: Request,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
+    raw = b64_decode_path_id(key_id, 16)
+    key = db.get(VirtualKey, raw) if raw is not None else None
+    if key is None:
+        _forbid()
+    if key.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="revoked")
+    project = _project(db, actor, key.project_id, "key.create", production="key.create_production")
+    key.model_allowlist = body.model_allowlist
+    _flush(db)
+    _audit(
+        db,
+        request,
+        actor,
+        action="key.update",
+        org_id=project.org_id,
+        target_type="virtual_key",
+        target_id=b64_encode(bytes(key.id)),
+        bump=True,
+    )
+    return _key_json(key)
 
 
 @router.post("/keys/{key_id}/revoke")

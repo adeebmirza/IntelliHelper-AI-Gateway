@@ -753,6 +753,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/keys/{key_id}:
+    patch:
+      summary: Patch Key
+      operationId: patch_key_api_v1_keys__key_id__patch
+      parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Key Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/keys/{key_id}/revoke:
     post:
       summary: Revoke Key
@@ -1914,6 +1943,18 @@ components:
       required:
       - name
       title: KeyCreate
+    KeyPatch:
+      properties:
+        model_allowlist:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Model Allowlist
+      type: object
+      title: KeyPatch
+      description: Replace the models a key may call. Null or an empty list means every published model.
     LoginBody:
       properties:
         email:

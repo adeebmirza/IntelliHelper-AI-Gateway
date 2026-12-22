@@ -74,23 +74,52 @@ export function useKeysQuery(projectId: string) {
   });
 }
 
-export function useCreateKeyMutation(projectId: string) {
+export function useCreateKeyMutation(orgId: string | null) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; expires_at: string | null; model_allowlist: string[] | null }) =>
-      rest.createKey(projectId, body),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: queryKeys.keys(projectId) });
+    mutationFn: (body: {
+      projectId: string;
+      name: string;
+      expires_at: string | null;
+      model_allowlist: string[] | null;
+    }) =>
+      rest.createKey(body.projectId, {
+        name: body.name,
+        expires_at: body.expires_at,
+        model_allowlist: body.model_allowlist,
+      }),
+    onSuccess: async (_created, body) => {
+      await client.invalidateQueries({ queryKey: queryKeys.keys(body.projectId) });
+      if (orgId) {
+        await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+      }
     },
   });
 }
 
-export function useRevokeKeyMutation(projectId: string) {
+export function useUpdateKeyMutation(orgId: string | null) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (keyId: string) => rest.revokeKey(keyId),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: queryKeys.keys(projectId) });
+    mutationFn: (body: { keyId: string; projectId: string; model_allowlist: string[] | null }) =>
+      rest.updateKey(body.keyId, { model_allowlist: body.model_allowlist }),
+    onSuccess: async (_updated, body) => {
+      await client.invalidateQueries({ queryKey: queryKeys.keys(body.projectId) });
+      if (orgId) {
+        await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+      }
+    },
+  });
+}
+
+export function useRevokeKeyMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { keyId: string; projectId: string }) => rest.revokeKey(body.keyId),
+    onSuccess: async (_revoked, body) => {
+      await client.invalidateQueries({ queryKey: queryKeys.keys(body.projectId) });
+      if (orgId) {
+        await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+      }
     },
   });
 }

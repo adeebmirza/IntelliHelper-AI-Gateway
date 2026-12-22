@@ -30,6 +30,7 @@ const MESSAGES: Record<string, string> = {
   deployments_remain: "This provider still has models, so it was not deleted.",
   routes_remain: "A route still uses this model, so it was not deleted.",
   empty: "Nothing to change.",
+  revoked: "This key is revoked.",
   alias: "Use a name without slashes. Spaces are fine.",
   alias_taken: "That name is already used by another model.",
   alias_linked: "This model has its own name, so it cannot share a route with another model.",

@@ -15,6 +15,12 @@ export function createKeysRest({ api }: RestTransport) {
         body: JSON.stringify(body),
       }),
 
+    updateKey: (keyId: string, body: { model_allowlist: string[] | null }) =>
+      api<KeyMeta>(`/api/v1/keys/${pathKeyId(keyId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+
     revokeKey: (keyId: string) =>
       api<KeyMeta>(`/api/v1/keys/${pathKeyId(keyId)}/revoke`, { method: "POST" }),
   };
