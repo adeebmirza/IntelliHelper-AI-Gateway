@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ih_control.providers.google_token import TokenError, resolve_bearer
 from ih_control.ssrf import SsrfError, normalize_base_url
 
 _CHAT = {"text.chat", "text.completions"}
@@ -52,13 +53,18 @@ def probe_model(
     except SsrfError as err:
         return ProbeResult(False, 0, err.code)
 
+    try:
+        token = resolve_bearer(provider, secret)
+    except TokenError:
+        return ProbeResult(False, 0, "The Vertex access token could not be minted.")
+
     base = pinned.base_url.rstrip("/")
     headers = {"content-type": "application/json"}
     if provider.startswith("anthropic"):
         headers["x-api-key"] = secret
         headers["anthropic-version"] = anthropic_version or "2023-06-01"
     else:
-        headers["authorization"] = f"Bearer {secret}"
+        headers["authorization"] = f"Bearer {token}"
 
     if capability == "image.generate" and generate:
         url = f"{base}/images/generations"
@@ -94,16 +100,32 @@ def probe_model(
         return ProbeResult(False, 0, "The provider could not be reached.")
 
     if len(response.content) > 4_000_000:
-        return ProbeResult(False, response.status_code, "The provider response was too large to show.")
+        return ProbeResult(
+            False,
+            response.status_code,
+            "The provider response was too large to show.",
+        )
     text = response.text
-    if secret:
-        text = text.replace(secret, "[redacted]")
+    for hidden in (secret, token):
+        if hidden:
+            text = text.replace(hidden, "[redacted]")
     if 200 <= response.status_code < 300:
         if capability == "image.generate" and generate:
             image = _image_data_url(text)
             if image is None:
-                return ProbeResult(False, response.status_code, "The provider did not return an image.")
-            return ProbeResult(True, response.status_code, "Image generated.", _IMAGE_PROMPT, "Image generated.", image)
+                return ProbeResult(
+                    False,
+                    response.status_code,
+                    "The provider did not return an image.",
+                )
+            return ProbeResult(
+                True,
+                response.status_code,
+                "Image generated.",
+                _IMAGE_PROMPT,
+                "Image generated.",
+                image,
+            )
         prompt, reply, message = _success_detail(capability, text[:4000])
         return ProbeResult(True, response.status_code, message, prompt, reply)
     summary, problem = _provider_problem(text[:8000], response.status_code)

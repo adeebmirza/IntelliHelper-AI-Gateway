@@ -23,7 +23,7 @@ use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -49,6 +49,29 @@ impl fmt::Debug for KeyHash {
     }
 }
 
+#[derive(Default)]
+pub struct TokenCache {
+    token: Option<SecretString>,
+    refresh_at: Option<Instant>,
+}
+
+impl TokenCache {
+    pub fn fresh(&self, now: Instant) -> Option<SecretString> {
+        match (&self.token, self.refresh_at) {
+            (Some(token), Some(refresh_at)) if now < refresh_at => Some(token.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn store(&mut self, token: SecretString, ttl: Duration) {
+        let hold = ttl
+            .saturating_sub(Duration::from_secs(300))
+            .max(Duration::from_secs(30));
+        self.token = Some(token);
+        self.refresh_at = Some(Instant::now() + hold);
+    }
+}
+
 pub struct UpstreamTarget {
     pub server_name: String,
     pub host_header: String,
@@ -57,6 +80,7 @@ pub struct UpstreamTarget {
     /// Credential base path. The adapter appends the family suffix.
     pub base_path: String,
     pub api_key: SecretString,
+    pub provider: CredentialProvider,
     pub deployment_id: String,
     pub connect_timeout: Duration,
     pub idle_timeout: Duration,
@@ -71,6 +95,7 @@ pub struct Lane {
     pub breaker: Mutex<Breaker>,
     pub inflight: Arc<AtomicU32>,
     pub version_default: Option<String>,
+    pub token: Mutex<TokenCache>,
 }
 
 pub struct Published {
@@ -368,6 +393,7 @@ pub fn synthetic_upstream(
         tls: origin.tls,
         base_path: origin.base_path,
         api_key: SecretString::new(api_key.to_string()),
+        provider: CredentialProvider::OpenaiCompatible,
         deployment_id: deployment_id.to_string(),
         connect_timeout: CONNECT_TIMEOUT,
         idle_timeout: INTER_CHUNK_IDLE,
@@ -482,6 +508,7 @@ fn build_published(
             tls: origin.tls,
             base_path: origin.base_path,
             api_key: credential.secret.clone(),
+            provider: credential.provider,
             deployment_id: deployment.id.to_string(),
             connect_timeout: CONNECT_TIMEOUT,
             idle_timeout: INTER_CHUNK_IDLE,
@@ -502,6 +529,7 @@ fn build_published(
                 id: deployment.id,
                 provider_model: deployment.provider_model.clone(),
                 version_default: credential.anthropic_version_default.clone(),
+                token: Mutex::new(TokenCache::default()),
                 upstream,
                 pool,
                 breaker: Mutex::new(Breaker::new()),
@@ -608,7 +636,7 @@ fn loopback_host(host: &str) -> bool {
 }
 
 #[allow(deprecated)] // ring has no post-quantum suite; aws-lc is not the Phase 1 provider.
-fn rustls_config() -> Result<ClientConfig, ()> {
+pub(crate) fn rustls_config() -> Result<ClientConfig, ()> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let provider = rustls::crypto::ring::default_provider();

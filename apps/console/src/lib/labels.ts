@@ -18,6 +18,10 @@ const PROVIDER_LABELS: Record<ProviderName, string> = {
   anthropic: "Anthropic",
   openai_compatible: "OpenAI-compatible API",
   anthropic_compatible: "Anthropic-compatible API",
+  google_ai_studio: "Google AI Studio",
+  vertex_ai: "Google Vertex AI",
+  bedrock: "Amazon Bedrock",
+  bedrock_mantle: "Amazon Bedrock Mantle",
 };
 
 export function capabilityLabel(value: string): string {

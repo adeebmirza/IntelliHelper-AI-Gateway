@@ -26,6 +26,7 @@ from ih_control.db.models import (
     Team,
     VirtualKey,
 )
+from ih_control.providers.catalog import ProviderInputError, protocol_family
 from ih_control.snapshot.models import Snapshot
 from ih_control.ssrf import SsrfError, normalize_base_url
 from ih_control.tokens import b64_encode
@@ -66,11 +67,10 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _family(provider: str) -> str:
-    if provider in {"openai", "openai_compatible"}:
-        return "openai"
-    if provider in {"anthropic", "anthropic_compatible"}:
-        return "anthropic"
-    raise CompileError("provider")
+    try:
+        return protocol_family(provider)
+    except ProviderInputError as err:
+        raise CompileError(err.code) from err
 
 
 def _prefix(environment: str) -> str:

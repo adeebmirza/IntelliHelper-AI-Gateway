@@ -841,6 +841,13 @@ paths:
           type: string
           format: uuid
           title: Credential Id
+      - name: cascade
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Cascade
       responses:
         '204':
           description: Successful Response
@@ -944,9 +951,84 @@ paths:
           type: string
           format: uuid
           title: Deployment Id
+      - name: cascade
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Cascade
       responses:
         '204':
           description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/credentials/{credential_id}/check:
+    post:
+      summary: Check Model
+      operationId: check_model_api_v1_orgs__org_id__credentials__credential_id__check_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelCheck'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/credentials/{credential_id}/models:
+    get:
+      summary: List Credential Models
+      operationId: list_credential_models_api_v1_orgs__org_id__credentials__credential_id__models_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
         '422':
           description: Validation Error
           content:
@@ -1555,15 +1637,19 @@ components:
           - anthropic
           - openai_compatible
           - anthropic_compatible
+          - google_ai_studio
+          - vertex_ai
+          - bedrock
+          - bedrock_mantle
           title: Provider
         base_url:
           type: string
           maxLength: 2048
-          minLength: 1
           title: Base Url
+          default: ''
         secret:
           type: string
-          maxLength: 4096
+          maxLength: 16384
           minLength: 1
           title: Secret
         anthropic_version_default:
@@ -1572,11 +1658,36 @@ components:
             maxLength: 64
           - type: 'null'
           title: Anthropic Version Default
+        gcp_project:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Gcp Project
+        gcp_location:
+          anyOf:
+          - type: string
+            maxLength: 40
+          - type: 'null'
+          title: Gcp Location
+        aws_region:
+          anyOf:
+          - type: string
+            maxLength: 32
+          - type: 'null'
+          title: Aws Region
+        mantle_route:
+          anyOf:
+          - type: string
+            enum:
+            - v1
+            - openai
+          - type: 'null'
+          title: Mantle Route
       type: object
       required:
       - name
       - provider
-      - base_url
       - secret
       title: CredentialCreate
     DeploymentCreate:
@@ -1604,6 +1715,22 @@ components:
           - audio.transcribe
           - audio.speech
           title: Capability
+        alias:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Alias
+        project_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Project Id
+        price:
+          anyOf:
+          - $ref: '#/components/schemas/TokenPrice'
+          - type: 'null'
       type: object
       required:
       - credential_id
@@ -1613,11 +1740,50 @@ components:
     DeploymentPatch:
       properties:
         enabled:
-          type: boolean
+          anyOf:
+          - type: boolean
+          - type: 'null'
           title: Enabled
+        provider_model:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Provider Model
+        capability:
+          anyOf:
+          - type: string
+            enum:
+            - text.chat
+            - text.completions
+            - text.embeddings
+            - text.count_tokens
+            - image.generate
+            - image.edit
+            - video.generate
+            - vision.ocr
+            - audio.transcribe
+            - audio.speech
+          - type: 'null'
+          title: Capability
+        alias:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Alias
+        project_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Project Id
+        price:
+          anyOf:
+          - $ref: '#/components/schemas/TokenPrice'
+          - type: 'null'
       type: object
-      required:
-      - enabled
       title: DeploymentPatch
     HTTPValidationError:
       properties:
@@ -1815,6 +1981,36 @@ components:
       - user_id
       - role
       title: MembershipWrite
+    ModelCheck:
+      properties:
+        provider_model:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Provider Model
+        capability:
+          type: string
+          enum:
+          - text.chat
+          - text.completions
+          - text.embeddings
+          - text.count_tokens
+          - image.generate
+          - image.edit
+          - video.generate
+          - vision.ocr
+          - audio.transcribe
+          - audio.speech
+          title: Capability
+        generate:
+          type: boolean
+          title: Generate
+          default: false
+      type: object
+      required:
+      - provider_model
+      - capability
+      title: ModelCheck
     NameBody:
       properties:
         name:
@@ -2110,6 +2306,34 @@ components:
       - name
       - slug
       title: TeamCreate
+    TokenPrice:
+      properties:
+        input_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Input Micro Usd Per Mtok
+        output_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Output Micro Usd Per Mtok
+        cache_read_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Cache Read Micro Usd Per Mtok
+        cache_write_micro_usd_per_mtok:
+          anyOf:
+          - type: integer
+            minimum: 0.0
+          - type: 'null'
+          title: Cache Write Micro Usd Per Mtok
+      type: object
+      title: TokenPrice
     ValidationError:
       properties:
         loc:

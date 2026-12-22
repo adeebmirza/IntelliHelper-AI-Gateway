@@ -5,20 +5,32 @@ import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { errorMessage } from "../lib/api/errors";
 import { capabilityLabel } from "../lib/labels";
+import { formatUsdPerMillion, microToUsdInput, usdPerMillionToMicro } from "../lib/price";
 import {
   useCheckModelMutation,
   useCreateDeploymentMutation,
   useCredentialsQuery,
   useDeleteDeploymentMutation,
   useDeploymentsQuery,
+  usePricesQuery,
+  useProviderModelsQuery,
   useRoutesQuery,
   useSetDeploymentEnabledMutation,
+  useTeamsWithProjectsQuery,
   useUpdateDeploymentMutation,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
-import { CAPABILITIES, type Capability, type Deployment } from "../types";
+import {
+  CAPABILITIES,
+  type Capability,
+  type CatalogModel,
+  type Credential,
+  type Deployment,
+  type PriceRow,
+  type Route,
+} from "../types";
 import { Button } from "../ui-kit/components/ui/button";
 import { CheckIcon, CloseIcon } from "../ui-kit/components/ui/icons";
 import {
@@ -73,12 +85,119 @@ type Draft = {
   deploymentId: string | null;
   credentialId: string;
   providerModel: string;
+  alias: string;
+  projectId: string;
   capability: Capability;
+  inputUsd: string;
+  outputUsd: string;
+  cacheUsd: string;
+  typedModel: boolean;
 };
+
+function sameName(left: string, right: string): boolean {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+function nameTaken(alias: string, deploymentId: string | null, deployments: Deployment[], routes: Route[]): string | null {
+  const name = alias.trim();
+  if (!name) {
+    return null;
+  }
+  const otherModel = deployments.find(
+    (deployment) =>
+      deployment.id !== deploymentId &&
+      (sameName(deployment.alias ?? "", name) || sameName(deployment.provider_model, name)),
+  );
+  if (otherModel) {
+    return "That name is already used by another model.";
+  }
+  const otherRoute = routes.find((route) => {
+    if (!sameName(route.public_model, name)) {
+      return false;
+    }
+    return !(route.targets.length === 1 && route.targets[0]?.deployment_id === deploymentId);
+  });
+  if (otherRoute) {
+    return "That name is already used by another model.";
+  }
+  return null;
+}
+
+function ownedProject(deployment: Deployment, routes: Route[]): string {
+  if (!deployment.alias) {
+    return "";
+  }
+  const route = routes.find(
+    (item) =>
+      item.public_model === deployment.alias &&
+      item.targets.length === 1 &&
+      item.targets[0]?.deployment_id === deployment.id,
+  );
+  return route?.project_id ?? "";
+}
+
+function priceLabel(
+  deployment: Deployment,
+  providers: Map<string, Credential>,
+  rows: PriceRow[],
+): string {
+  const price = latestPrice(
+    rows,
+    providers.get(deployment.credential_id)?.provider ?? "",
+    deployment.provider_model,
+    deployment.capability,
+  );
+  if (!price) {
+    return "—";
+  }
+  return `${formatUsdPerMillion(price.input_micro_usd_per_mtok)} in / ${formatUsdPerMillion(price.output_micro_usd_per_mtok)} out`;
+}
 
 function asCapability(value: string): Capability {
   return (CAPABILITIES as readonly string[]).includes(value) ? (value as Capability) : "text.chat";
 }
+
+function latestPrice(rows: PriceRow[], provider: string, model: string, capability: string): PriceRow | undefined {
+  return rows
+    .filter((row) => row.provider === provider && row.provider_model === model && row.capability === capability)
+    .sort((left, right) => right.effective_from.localeCompare(left.effective_from))[0];
+}
+
+function priceDraft(row: PriceRow | undefined) {
+  return {
+    inputUsd: microToUsdInput(row?.input_micro_usd_per_mtok ?? null),
+    outputUsd: microToUsdInput(row?.output_micro_usd_per_mtok ?? null),
+    cacheUsd: microToUsdInput(row?.cache_read_micro_usd_per_mtok ?? null),
+  };
+}
+
+function pricePayload(draft: Draft): { ok: true; price: DraftPrice | null } | { ok: false; message: string } {
+  const input = usdPerMillionToMicro(draft.inputUsd);
+  const output = usdPerMillionToMicro(draft.outputUsd);
+  const cache = usdPerMillionToMicro(draft.cacheUsd);
+  if (input === "invalid" || output === "invalid" || cache === "invalid") {
+    return { ok: false, message: "Enter the price as USD per million tokens, with up to 6 decimal places." };
+  }
+  if (input == null && output == null && cache == null) {
+    return { ok: true, price: null };
+  }
+  return {
+    ok: true,
+    price: {
+      input_micro_usd_per_mtok: input,
+      output_micro_usd_per_mtok: output,
+      cache_read_micro_usd_per_mtok: cache,
+      cache_write_micro_usd_per_mtok: null,
+    },
+  };
+}
+
+type DraftPrice = {
+  input_micro_usd_per_mtok: number | null;
+  output_micro_usd_per_mtok: number | null;
+  cache_read_micro_usd_per_mtok: number | null;
+  cache_write_micro_usd_per_mtok: number | null;
+};
 
 export function ModelsPage() {
   const { me, orgId } = useSession();
@@ -95,20 +214,30 @@ export function ModelsPage() {
   const credentials = queryView(useCredentialsQuery(orgId));
   const deployments = queryView(useDeploymentsQuery(orgId));
   const routes = queryView(useRoutesQuery(orgId));
+  const teams = queryView(useTeamsWithProjectsQuery(orgId));
+  const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const createDeployment = useCreateDeploymentMutation(orgId);
   const updateDeployment = useUpdateDeploymentMutation(orgId);
   const deleteDeployment = useDeleteDeploymentMutation(orgId);
   const setEnabled = useSetDeploymentEnabledMutation(orgId);
   const checkModel = useCheckModelMutation(orgId);
   const canWrite = Boolean(me && orgId && allowsAnyTeam(me, "deployment.write", orgId));
+  const canPrice = Boolean(me && orgId && allowsAnyTeam(me, "price.read", orgId));
+  const prices = queryView(usePricesQuery(orgId, canPrice));
+  const catalog = useProviderModelsQuery(orgId, draft?.credentialId || null, draft !== null);
   const names = new Map((credentials.data ?? []).map((credential) => [credential.id, credential.name]));
+  const providers = new Map((credentials.data ?? []).map((credential) => [credential.id, credential]));
 
   const rows = (deployments.data ?? []).filter((deployment) => {
     if (providerId && deployment.credential_id !== providerId) {
       return false;
     }
     const needle = query.trim().toLowerCase();
-    return !needle || deployment.provider_model.toLowerCase().includes(needle);
+    return (
+      !needle ||
+      deployment.provider_model.toLowerCase().includes(needle) ||
+      (deployment.alias ?? "").toLowerCase().includes(needle)
+    );
   });
 
   function openAdd() {
@@ -117,7 +246,11 @@ export function ModelsPage() {
       deploymentId: null,
       credentialId: providerId,
       providerModel: "",
+      alias: "",
+      projectId: projects.length === 1 ? projects[0].id : "",
       capability: "text.chat",
+      typedModel: false,
+      ...priceDraft(undefined),
     });
     setFormError(null);
   }
@@ -128,7 +261,18 @@ export function ModelsPage() {
       deploymentId: deployment.id,
       credentialId: deployment.credential_id,
       providerModel: deployment.provider_model,
+      alias: deployment.alias ?? "",
+      projectId: ownedProject(deployment, routes.data ?? []) || (projects.length === 1 ? projects[0].id : ""),
       capability: asCapability(deployment.capability),
+      typedModel: false,
+      ...priceDraft(
+        latestPrice(
+          prices.data ?? [],
+          providers.get(deployment.credential_id)?.provider ?? "",
+          deployment.provider_model,
+          deployment.capability,
+        ),
+      ),
     });
     setFormError(null);
   }
@@ -218,9 +362,28 @@ export function ModelsPage() {
       return;
     }
     setFormError(null);
+    const alias = draft.alias.trim();
+    const taken = nameTaken(alias, draft.deploymentId, deployments.data ?? [], routes.data ?? []);
+    if (taken) {
+      setFormError(taken);
+      return;
+    }
+    const projectId = draft.projectId || (projects.length === 1 ? projects[0].id : "");
+    if (alias && !projectId) {
+      setFormError("Choose the project that should answer this name.");
+      return;
+    }
+    const priced = pricePayload(draft);
+    if (!priced.ok) {
+      setFormError(priced.message);
+      return;
+    }
     const body = {
       provider_model: draft.providerModel.trim(),
       capability: draft.capability,
+      alias,
+      project_id: alias ? projectId : null,
+      price: priced.price,
     };
     if (draft.mode === "add") {
       createDeployment.mutate(
@@ -267,7 +430,7 @@ export function ModelsPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <PageHeader
           title="Models"
-          description="A model is the id the provider expects. Edit that id here. Check sends a short request with the saved provider key. Publish a route before an app can call the model through the gateway."
+          description="The provider id is what the provider expects. Your name is what an app sends. That name belongs to this model only."
         />
         {canWrite ? (
           <Button type="button" variant="primary" onClick={openAdd} disabled={(credentials.data?.length ?? 0) === 0}>
@@ -307,7 +470,7 @@ export function ModelsPage() {
             <Input
               id="model-filter"
               value={query}
-              placeholder="Filter by model id"
+              placeholder="Filter by your name or provider id"
               onChange={(event) => setQuery(event.target.value)}
             />
           </Field>
@@ -324,9 +487,11 @@ export function ModelsPage() {
         <Table animated={false}>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Model id</TableHead>
+              <TableHead scope="col">Your name</TableHead>
+              <TableHead scope="col">Provider id</TableHead>
               <TableHead scope="col">Provider</TableHead>
               <TableHead scope="col">Used for</TableHead>
+              <TableHead scope="col">Price / 1M</TableHead>
               <TableHead scope="col">Status</TableHead>
               <TableHead scope="col">Actions</TableHead>
             </TableRow>
@@ -334,9 +499,11 @@ export function ModelsPage() {
           <TableBody animated={false}>
             {rows.map((deployment) => (
                 <TableRow key={deployment.id}>
-                  <TableCell className="font-medium">{deployment.provider_model}</TableCell>
+                  <TableCell className="font-medium">{deployment.alias ?? "—"}</TableCell>
+                  <TableCell>{deployment.provider_model}</TableCell>
                   <TableCell>{names.get(deployment.credential_id) ?? "Unknown provider"}</TableCell>
                   <TableCell>{capabilityLabel(deployment.capability)}</TableCell>
+                  <TableCell>{priceLabel(deployment, providers, prices.data ?? [])}</TableCell>
                   <TableCell>{deployment.enabled ? "On" : "Off"}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
@@ -394,7 +561,7 @@ export function ModelsPage() {
           <DialogHeader>
             <DialogTitle>{draft?.mode === "edit" ? "Edit model" : "Add a model"}</DialogTitle>
             <DialogDescription>
-              Use the model id the provider documents. Check tries that id before you save. Chat and embeddings send a tiny request. Other kinds only confirm the id exists.
+              The provider id is the upstream model. Your name is optional, and an app sends that instead. No other model can use it.
             </DialogDescription>
           </DialogHeader>
           {draft ? (
@@ -403,7 +570,14 @@ export function ModelsPage() {
                 <NativeSelect
                   id="deployment-credential"
                   value={draft.credentialId}
-                  onChange={(event) => patchDraft({ credentialId: event.target.value })}
+                  onChange={(event) =>
+                    patchDraft({
+                      credentialId: event.target.value,
+                      providerModel: draft.mode === "add" ? "" : draft.providerModel,
+                      typedModel: false,
+                      ...(draft.mode === "add" ? priceDraft(undefined) : {}),
+                    })
+                  }
                   required
                   disabled={draft.mode === "edit"}
                 >
@@ -415,14 +589,108 @@ export function ModelsPage() {
                   ))}
                 </NativeSelect>
               </Field>
-              <Field id="deployment-model" label="Model id" hint="This is the name the provider expects. You can change it later.">
+              <ModelPicker
+                draft={draft}
+                models={catalog.data?.models ?? []}
+                loading={catalog.isFetching}
+                note={catalog.isError ? errorMessage(catalog.error) : catalog.data?.note ?? null}
+                onPick={(model) =>
+                  patchDraft({
+                    providerModel: model.id,
+                    capability: asCapability(model.capability),
+                    typedModel: false,
+                    inputUsd: microToUsdInput(model.input_micro_usd_per_mtok),
+                    outputUsd: microToUsdInput(model.output_micro_usd_per_mtok),
+                    cacheUsd: microToUsdInput(model.cache_read_micro_usd_per_mtok),
+                  })
+                }
+                onType={() => patchDraft({ typedModel: true })}
+                onBrowse={() => patchDraft({ typedModel: false, providerModel: "" })}
+                onModelChange={(providerModel) => {
+                  const quote = catalog.data?.prices?.[providerModel];
+                  patchDraft({
+                    providerModel,
+                    ...(quote
+                      ? {
+                          inputUsd: microToUsdInput(quote.input_micro_usd_per_mtok),
+                          outputUsd: microToUsdInput(quote.output_micro_usd_per_mtok),
+                          cacheUsd: microToUsdInput(quote.cache_read_micro_usd_per_mtok),
+                        }
+                      : {}),
+                  });
+                }}
+              />
+              {canPrice ? (
+                <>
+                  <Field
+                    id="price-input"
+                    label="Input price"
+                    hint="USD per million tokens. Filled from LiteLLM's public price list when it knows this model. This is temporary. Leave all three blank to save no price."
+                  >
+                    <Input
+                      id="price-input"
+                      inputMode="decimal"
+                      value={draft.inputUsd}
+                      placeholder="0.15"
+                      onChange={(event) => patchDraft({ inputUsd: event.target.value })}
+                    />
+                  </Field>
+                  <Field id="price-output" label="Output price" hint="USD per million tokens.">
+                    <Input
+                      id="price-output"
+                      inputMode="decimal"
+                      value={draft.outputUsd}
+                      placeholder="0.60"
+                      onChange={(event) => patchDraft({ outputUsd: event.target.value })}
+                    />
+                  </Field>
+                  <Field id="price-cache" label="Cached input price" hint="Leave blank when the provider has no cached-input rate.">
+                    <Input
+                      id="price-cache"
+                      inputMode="decimal"
+                      value={draft.cacheUsd}
+                      placeholder="0.075"
+                      onChange={(event) => patchDraft({ cacheUsd: event.target.value })}
+                    />
+                  </Field>
+                </>
+              ) : null}
+              <Field
+                id="deployment-alias"
+                label="Your name"
+                hint="Apps send this in the model field. For example, Adeeb model. Leave it blank to keep using the provider id."
+              >
                 <Input
-                  id="deployment-model"
-                  value={draft.providerModel}
-                  onChange={(event) => patchDraft({ providerModel: event.target.value })}
-                  required
+                  id="deployment-alias"
+                  value={draft.alias}
+                  placeholder="Adeeb model"
+                  onChange={(event) => patchDraft({ alias: event.target.value })}
                 />
               </Field>
+              {draft.alias.trim() ? (
+                <Field id="deployment-project" label="Project" hint="Calls in this project use your name, and it still points at this model only.">
+                  <NativeSelect
+                    id="deployment-project"
+                    value={draft.projectId || (projects.length === 1 ? projects[0].id : "")}
+                    onChange={(event) => patchDraft({ projectId: event.target.value })}
+                    required
+                  >
+                    <option value="">Select a project</option>
+                    {projects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              ) : null}
+              {draft.alias.trim() && draft.deploymentId ? (
+                <AliasReplaceNote
+                  alias={draft.alias}
+                  deploymentId={draft.deploymentId}
+                  routes={routes.data ?? []}
+                />
+              ) : null}
               <Field id="deployment-capability" label="Used for">
                 <NativeSelect
                   id="deployment-capability"
@@ -500,6 +768,33 @@ export function ModelsPage() {
   );
 }
 
+function AliasReplaceNote({
+  alias,
+  deploymentId,
+  routes,
+}: {
+  alias: string;
+  deploymentId: string;
+  routes: Route[];
+}) {
+  const names = routes
+    .filter(
+      (route) =>
+        route.targets.some((target) => target.deployment_id === deploymentId) &&
+        !sameName(route.public_model, alias),
+    )
+    .map((route) => route.public_model);
+  const unique = [...new Set(names)];
+  if (unique.length === 0) {
+    return null;
+  }
+  return (
+    <p className="text-sm text-muted-foreground">
+      Saving removes the other name {unique.join(", ")} from this model, so an app cannot call it both ways.
+    </p>
+  );
+}
+
 function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => void }) {
   const answered = !report.pending && report.ok;
   const failed = !report.pending && !report.ok;
@@ -563,6 +858,85 @@ function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => 
       </DialogFooter>
     </div>
   );
+}
+
+function ModelPicker({
+  draft,
+  models,
+  loading,
+  note,
+  onPick,
+  onType,
+  onBrowse,
+  onModelChange,
+}: {
+  draft: Draft;
+  models: CatalogModel[];
+  loading: boolean;
+  note: string | null;
+  onPick: (model: CatalogModel) => void;
+  onType: () => void;
+  onBrowse: () => void;
+  onModelChange: (value: string) => void;
+}) {
+  const known = models.some((model) => model.id === draft.providerModel);
+  const useMenu = models.length > 0 && !draft.typedModel && (draft.providerModel === "" || known);
+  return (
+    <Field
+      id="deployment-model"
+      label="Model"
+      hint={note ?? "The id the provider documents, such as gemini-3.1-flash-lite."}
+    >
+      {useMenu ? (
+        <NativeSelect
+          id="deployment-model"
+          value={draft.providerModel}
+          required
+          onChange={(event) => {
+            if (event.target.value === "__typed__") {
+              onType();
+              return;
+            }
+            const model = models.find((item) => item.id === event.target.value);
+            if (model) {
+              onPick(model);
+            }
+          }}
+        >
+          <option value="">Select a model</option>
+          {models.map((model) => (
+            <option key={model.id} value={model.id}>
+              {modelOption(model)}
+            </option>
+          ))}
+          <option value="__typed__">Type an id</option>
+        </NativeSelect>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <Input
+            id="deployment-model"
+            value={draft.providerModel}
+            placeholder={loading ? "Loading models…" : "Provider model id"}
+            onChange={(event) => onModelChange(event.target.value)}
+            required
+          />
+          {models.length > 0 ? (
+            <Button type="button" variant="outline" size="sm" onClick={onBrowse}>
+              Choose from the list
+            </Button>
+          ) : null}
+        </div>
+      )}
+    </Field>
+  );
+}
+
+function modelOption(model: CatalogModel): string {
+  const name = model.label !== model.id ? `${model.label} (${model.id})` : model.id;
+  if (model.input_micro_usd_per_mtok == null && model.output_micro_usd_per_mtok == null) {
+    return name;
+  }
+  return `${name} — ${formatUsdPerMillion(model.input_micro_usd_per_mtok)} in / ${formatUsdPerMillion(model.output_micro_usd_per_mtok)} out`;
 }
 
 function CheckProblem({ report }: { report: CheckReport }) {

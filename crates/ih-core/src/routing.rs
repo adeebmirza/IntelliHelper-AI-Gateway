@@ -72,9 +72,12 @@ impl CompileError {
 
 pub fn credential_family(provider: CredentialProvider) -> DeploymentFamily {
     match provider {
-        CredentialProvider::Openai | CredentialProvider::OpenaiCompatible => {
-            DeploymentFamily::Openai
-        }
+        CredentialProvider::Openai
+        | CredentialProvider::OpenaiCompatible
+        | CredentialProvider::GoogleAiStudio
+        | CredentialProvider::VertexAi
+        | CredentialProvider::Bedrock
+        | CredentialProvider::BedrockMantle => DeploymentFamily::Openai,
         CredentialProvider::Anthropic | CredentialProvider::AnthropicCompatible => {
             DeploymentFamily::Anthropic
         }

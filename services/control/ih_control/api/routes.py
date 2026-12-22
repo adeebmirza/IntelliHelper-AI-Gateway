@@ -20,7 +20,6 @@ from ih_control.api.schemas import (
     CredentialCreate,
     DeploymentCreate,
     DeploymentPatch,
-    ModelCheck,
     IdpPut,
     InvitationAccept,
     InvitationCreate,
@@ -29,6 +28,7 @@ from ih_control.api.schemas import (
     MemberPatch,
     MembershipWrite,
     MemberWrite,
+    ModelCheck,
     NameBody,
     OrgPatch,
     PasswordBody,
@@ -65,6 +65,14 @@ from ih_control.db.models import (
 )
 from ih_control.db.models import Session as SessionRow
 from ih_control.ids import uuid7
+from ih_control.model_names import AliasError, apply_call_name, route_name_conflict
+from ih_control.providers.catalog import (
+    ProviderInputError,
+    canonical_base_url,
+    protocol_family,
+    validate_secret,
+)
+from ih_control.providers.catalog_list import list_provider_models
 from ih_control.providers.check import probe_model
 from ih_control.snapshot.compile import CATALOG
 from ih_control.ssrf import SsrfError, normalize_base_url
@@ -219,11 +227,10 @@ def _audit(db: Session, request: Request, actor: Actor | None, **kwargs) -> None
 
 
 def _family(provider: str) -> str:
-    if provider in {"openai", "openai_compatible"}:
-        return "openai"
-    if provider in {"anthropic", "anthropic_compatible"}:
-        return "anthropic"
-    raise HTTPException(status_code=400, detail="provider")
+    try:
+        return protocol_family(provider)
+    except ProviderInputError as err:
+        raise HTTPException(status_code=400, detail=err.code) from err
 
 
 def _scope_text(scope_type: str, scope_id: str) -> str:
@@ -386,6 +393,7 @@ def _deployment_json(row: Deployment) -> dict:
         "credential_id": str(row.credential_id),
         "provider_model": row.provider_model,
         "capability": row.capability,
+        "alias": row.alias,
         "enabled": row.enabled,
     }
 
@@ -1514,11 +1522,22 @@ def create_credential(
     if keys is None:
         raise HTTPException(status_code=503, detail="master_key")
     try:
+        chosen = canonical_base_url(
+            provider=body.provider,
+            base_url=body.base_url,
+            gcp_project=body.gcp_project,
+            gcp_location=body.gcp_location,
+            aws_region=body.aws_region,
+            mantle_route=body.mantle_route,
+        )
+        validate_secret(body.provider, body.secret)
         pinned = normalize_base_url(
-            body.base_url,
+            chosen,
             allow_insecure=request.app.state.runtime.settings.allow_insecure_upstream,
             resolve=request.app.state.runtime.resolve,
         )
+    except ProviderInputError as err:
+        raise HTTPException(status_code=400, detail=err.code) from err
     except SsrfError as err:
         raise HTTPException(status_code=400, detail={"code": err.code}) from err
     credential_id = uuid7()
@@ -1556,7 +1575,9 @@ def create_credential(
 def _drop_routes_for_deployment(db: Session, deployment_id: uuid.UUID) -> None:
     policy_ids = set(
         db.scalars(
-            select(RoutePolicyTarget.policy_id).where(RoutePolicyTarget.deployment_id == deployment_id)
+            select(RoutePolicyTarget.policy_id).where(
+                RoutePolicyTarget.deployment_id == deployment_id
+            )
         ).all()
     )
     if not policy_ids:
@@ -1619,6 +1640,64 @@ def list_deployments(
     return [_deployment_json(row) for row in rows]
 
 
+def _raise_alias(err: AliasError) -> None:
+    status = 409 if err.code in {"alias_taken", "alias_linked"} else 400
+    raise HTTPException(status_code=status, detail=err.code) from err
+
+
+def _apply_alias(
+    db: Session,
+    deployment: Deployment,
+    raw: str | None,
+    project_id: uuid.UUID | None,
+    actor: Actor,
+) -> None:
+    def ensure(owner: uuid.UUID) -> None:
+        _project(db, actor, owner, "policy.write", production="policy.write_production")
+
+    try:
+        apply_call_name(db, deployment, raw, project_id, ensure)
+    except AliasError as err:
+        _raise_alias(err)
+
+
+def _provider_id_taken(db: Session, deployment: Deployment, provider_model: str) -> bool:
+    key = provider_model.casefold()
+    rows = db.scalars(select(Deployment).where(Deployment.org_id == deployment.org_id)).all()
+    return any(
+        row.id != deployment.id and row.alias and row.alias.casefold() == key for row in rows
+    )
+
+
+def _guard_public_name(
+    db: Session, project: Project, model: str, target_ids: tuple[uuid.UUID, ...]
+) -> None:
+    projects = db.scalars(select(Project).where(Project.org_id == project.org_id)).all()
+    visible = [item.id for item in projects]
+    policies = (
+        db.scalars(select(RoutePolicy).where(RoutePolicy.project_id.in_(visible))).all()
+        if visible
+        else []
+    )
+    routes = []
+    for policy in policies:
+        if policy.project_id == project.id and policy.public_model == model:
+            continue
+        targets = db.scalars(
+            select(RoutePolicyTarget)
+            .where(RoutePolicyTarget.policy_id == policy.id)
+            .order_by(RoutePolicyTarget.position)
+        ).all()
+        routes.append((policy.public_model, tuple(target.deployment_id for target in targets)))
+    aliases = [
+        (row.id, row.alias)
+        for row in db.scalars(select(Deployment).where(Deployment.org_id == project.org_id)).all()
+    ]
+    conflict = route_name_conflict(model, target_ids, aliases=aliases, routes=routes)
+    if conflict is not None:
+        raise HTTPException(status_code=409, detail=conflict)
+
+
 @router.post("/orgs/{org_id}/deployments", status_code=201)
 def create_deployment(
     org_id: uuid.UUID,
@@ -1639,9 +1718,23 @@ def create_deployment(
         capability=body.capability,
         enabled=True,
         created_at=_now(),
+        alias=None,
     )
     db.add(row)
     _flush(db)
+    if body.alias is not None and body.alias.strip():
+        _apply_alias(db, row, body.alias, body.project_id, actor)
+    if body.price is not None:
+        _save_model_price(
+            db,
+            request,
+            actor,
+            org_id,
+            credential.provider,
+            row.provider_model,
+            row.capability,
+            body.price,
+        )
     _audit(
         db,
         request,
@@ -1667,14 +1760,42 @@ def patch_deployment(
     if row is None:
         _forbid()
     _need(actor, "deployment.write", row.org_id)
-    if body.enabled is None and body.provider_model is None and body.capability is None:
+    changing_alias = "alias" in body.model_fields_set
+    changing_price = "price" in body.model_fields_set and body.price is not None
+    if (
+        body.enabled is None
+        and body.provider_model is None
+        and body.capability is None
+        and not changing_alias
+        and not changing_price
+    ):
         raise HTTPException(status_code=400, detail="empty")
     if body.enabled is not None:
         row.enabled = body.enabled
     if body.provider_model is not None:
+        if _provider_id_taken(db, row, body.provider_model):
+            raise HTTPException(status_code=409, detail="alias_taken")
         row.provider_model = body.provider_model
     if body.capability is not None:
         row.capability = body.capability
+    if changing_alias:
+        _apply_alias(db, row, body.alias, body.project_id, actor)
+    elif body.capability is not None and row.alias:
+        _apply_alias(db, row, row.alias, None, actor)
+    if changing_price:
+        credential = db.get(ProviderCredential, row.credential_id)
+        if credential is None:
+            _forbid()
+        _save_model_price(
+            db,
+            request,
+            actor,
+            row.org_id,
+            credential.provider,
+            row.provider_model,
+            row.capability,
+            body.price,
+        )
     _audit(
         db,
         request,
@@ -1770,6 +1891,39 @@ def check_model(
     }
 
 
+@router.get("/orgs/{org_id}/credentials/{credential_id}/models")
+def list_credential_models(
+    org_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    request: Request,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
+    _org(db, actor, org_id, "deployment.read", any_team=True)
+    credential = db.get(ProviderCredential, credential_id)
+    if credential is None or credential.org_id != org_id:
+        _forbid()
+    keys = request.app.state.runtime.keys
+    if keys is None:
+        raise HTTPException(status_code=503, detail="master_key")
+    secret = decrypt_provider_secret(
+        keys,
+        credential_id=credential.id.bytes,
+        org_id=credential.org_id.bytes,
+        ciphertext=bytes(credential.ciphertext),
+        nonce=bytes(credential.nonce),
+        dek_wrapped=bytes(credential.dek_wrapped),
+        dek_nonce=bytes(credential.dek_nonce),
+    )
+    return list_provider_models(
+        provider=credential.provider,
+        base_url=credential.base_url,
+        secret=secret.reveal(),
+        allow_insecure=request.app.state.runtime.settings.allow_insecure_upstream,
+        resolve=request.app.state.runtime.resolve,
+    )
+
+
 def _route_json(policy: RoutePolicy, targets: list[RoutePolicyTarget]) -> dict:
     return {
         "project_id": str(policy.project_id),
@@ -1840,6 +1994,10 @@ def put_route(
         families.add(_family(credential.provider))
     if len(families) != 1:
         raise HTTPException(status_code=400, detail="family")
+    ordered = tuple(
+        target.deployment_id for target in sorted(body.targets, key=lambda item: item.position)
+    )
+    _guard_public_name(db, project, model, ordered)
     existing = db.scalar(
         select(RoutePolicy).where(
             RoutePolicy.project_id == project.id, RoutePolicy.public_model == model
@@ -2104,6 +2262,77 @@ def delete_limit(
     return Response(status_code=204)
 
 
+def _save_model_price(
+    db, request, actor, org_id, provider, provider_model, capability, price
+) -> None:
+    _need(actor, "price.write", org_id)
+    _upsert_price(
+        db,
+        provider=provider,
+        provider_model=provider_model,
+        capability=capability,
+        input_micro_usd_per_mtok=price.input_micro_usd_per_mtok,
+        output_micro_usd_per_mtok=price.output_micro_usd_per_mtok,
+        cache_read_micro_usd_per_mtok=price.cache_read_micro_usd_per_mtok,
+        cache_write_micro_usd_per_mtok=price.cache_write_micro_usd_per_mtok,
+    )
+    _audit(
+        db,
+        request,
+        actor,
+        action="price.write",
+        org_id=org_id,
+        target_type="price",
+        target_id=f"{provider}/{provider_model}/{capability}",
+        bump=True,
+    )
+
+
+def _upsert_price(
+    db: Session,
+    *,
+    provider: str,
+    provider_model: str,
+    capability: str,
+    input_micro_usd_per_mtok: int | None,
+    output_micro_usd_per_mtok: int | None,
+    cache_read_micro_usd_per_mtok: int | None,
+    cache_write_micro_usd_per_mtok: int | None,
+) -> Price:
+    today = date.today()
+    row = db.scalar(
+        select(Price).where(
+            Price.provider == provider,
+            Price.provider_model == provider_model,
+            Price.capability == capability,
+            Price.effective_from == today,
+        )
+    )
+    if row is None:
+        row = Price(
+            id=uuid7(),
+            provider=provider,
+            provider_model=provider_model,
+            capability=capability,
+            currency="USD",
+            input_micro_usd_per_mtok=input_micro_usd_per_mtok,
+            output_micro_usd_per_mtok=output_micro_usd_per_mtok,
+            cache_read_micro_usd_per_mtok=cache_read_micro_usd_per_mtok,
+            cache_write_micro_usd_per_mtok=cache_write_micro_usd_per_mtok,
+            effective_from=today,
+            source="operator",
+        )
+        db.add(row)
+    else:
+        row.input_micro_usd_per_mtok = input_micro_usd_per_mtok
+        row.output_micro_usd_per_mtok = output_micro_usd_per_mtok
+        row.cache_read_micro_usd_per_mtok = cache_read_micro_usd_per_mtok
+        row.cache_write_micro_usd_per_mtok = cache_write_micro_usd_per_mtok
+        row.source = "operator"
+    _flush(db)
+    return row
+
+
 def _price_json(row: Price) -> dict:
     return {
         "provider": row.provider,
@@ -2136,37 +2365,16 @@ def put_price(
     db: Session = Depends(get_db),
 ):
     _org(db, actor, org_id, "price.write")
-    today = date.today()
-    row = db.scalar(
-        select(Price).where(
-            Price.provider == body.provider,
-            Price.provider_model == body.provider_model,
-            Price.capability == body.capability,
-            Price.effective_from == today,
-        )
+    row = _upsert_price(
+        db,
+        provider=body.provider,
+        provider_model=body.provider_model,
+        capability=body.capability,
+        input_micro_usd_per_mtok=body.input_micro_usd_per_mtok,
+        output_micro_usd_per_mtok=body.output_micro_usd_per_mtok,
+        cache_read_micro_usd_per_mtok=body.cache_read_micro_usd_per_mtok,
+        cache_write_micro_usd_per_mtok=body.cache_write_micro_usd_per_mtok,
     )
-    if row is None:
-        row = Price(
-            id=uuid7(),
-            provider=body.provider,
-            provider_model=body.provider_model,
-            capability=body.capability,
-            currency="USD",
-            input_micro_usd_per_mtok=body.input_micro_usd_per_mtok,
-            output_micro_usd_per_mtok=body.output_micro_usd_per_mtok,
-            cache_read_micro_usd_per_mtok=body.cache_read_micro_usd_per_mtok,
-            cache_write_micro_usd_per_mtok=body.cache_write_micro_usd_per_mtok,
-            effective_from=today,
-            source="operator",
-        )
-        db.add(row)
-    else:
-        row.input_micro_usd_per_mtok = body.input_micro_usd_per_mtok
-        row.output_micro_usd_per_mtok = body.output_micro_usd_per_mtok
-        row.cache_read_micro_usd_per_mtok = body.cache_read_micro_usd_per_mtok
-        row.cache_write_micro_usd_per_mtok = body.cache_write_micro_usd_per_mtok
-        row.source = "operator"
-    _flush(db)
     _audit(
         db,
         request,

@@ -136,7 +136,7 @@
         "org_id": { "type": "string", "format": "uuid" },
         "provider": {
           "type": "string",
-          "enum": ["openai", "anthropic", "openai_compatible", "anthropic_compatible"]
+          "enum": ["openai", "anthropic", "openai_compatible", "anthropic_compatible", "google_ai_studio", "vertex_ai", "bedrock", "bedrock_mantle"]
         },
         "base_url": { "type": "string" },
         "server_name": { "type": "string" },

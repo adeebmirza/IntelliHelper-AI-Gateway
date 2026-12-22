@@ -243,6 +243,7 @@ class Deployment(Base):
     credential_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("provider_credentials.id"))
     provider_model: Mapped[str] = mapped_column(Text)
     capability: Mapped[str] = mapped_column(Text)
+    alias: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime]
 

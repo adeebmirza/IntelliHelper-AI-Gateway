@@ -1,4 +1,12 @@
-import type { Capability, Credential, Deployment, ProviderName } from "../../../types";
+import type {
+  Capability,
+  Credential,
+  Deployment,
+  ModelCatalog,
+  PriceRow,
+  ProviderName,
+  TokenPrice,
+} from "../../../types";
 import { pathId } from "../ids";
 import type { RestTransport } from "./transport";
 
@@ -14,6 +22,10 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         base_url: string;
         secret: string;
         anthropic_version_default: string | null;
+        gcp_project?: string | null;
+        gcp_location?: string | null;
+        aws_region?: string | null;
+        mantle_route?: "v1" | "openai" | null;
       },
     ) =>
       api<Credential>(`/api/v1/orgs/${pathId(orgId)}/credentials`, {
@@ -30,7 +42,14 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
 
     createDeployment: (
       orgId: string,
-      body: { credential_id: string; provider_model: string; capability: Capability },
+      body: {
+        credential_id: string;
+        provider_model: string;
+        capability: Capability;
+        alias?: string | null;
+        project_id?: string | null;
+        price?: TokenPrice | null;
+      },
     ) =>
       api<Deployment>(`/api/v1/orgs/${pathId(orgId)}/deployments`, {
         method: "POST",
@@ -45,7 +64,13 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
 
     updateDeployment: (
       deploymentId: string,
-      body: { provider_model: string; capability: Capability },
+      body: {
+        provider_model: string;
+        capability: Capability;
+        alias: string;
+        project_id: string | null;
+        price?: TokenPrice | null;
+      },
     ) =>
       api<Deployment>(`/api/v1/deployments/${pathId(deploymentId)}`, {
         method: "PATCH",
@@ -80,5 +105,13 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         `/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/check`,
         { method: "POST", body: JSON.stringify(body), timeoutMs: 70_000 },
       ),
+
+    providerModels: (orgId: string, credentialId: string) =>
+      api<ModelCatalog>(
+        `/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/models`,
+        { timeoutMs: 25_000 },
+      ),
+
+    prices: (orgId: string) => api<PriceRow[]>(`/api/v1/orgs/${pathId(orgId)}/prices`),
   };
 }

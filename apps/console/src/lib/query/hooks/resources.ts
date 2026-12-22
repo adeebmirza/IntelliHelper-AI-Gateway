@@ -100,6 +100,22 @@ export function useCredentialsQuery(orgId: string | null) {
   });
 }
 
+export function useProviderModelsQuery(orgId: string | null, credentialId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.providerModels(orgId ?? "", credentialId ?? ""),
+    enabled: enabled && enabledId(orgId) && enabledId(credentialId),
+    queryFn: () => rest.providerModels(orgId as string, credentialId as string),
+  });
+}
+
+export function usePricesQuery(orgId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.prices(orgId ?? ""),
+    enabled: enabled && enabledId(orgId),
+    queryFn: () => rest.prices(orgId as string),
+  });
+}
+
 export function useDeploymentsQuery(orgId: string | null) {
   return useQuery({
     queryKey: queryKeys.deployments(orgId ?? ""),
@@ -141,7 +157,12 @@ export function useCreateDeploymentMutation(orgId: string | null) {
     mutationFn: (body: Parameters<typeof rest.createDeployment>[1]) =>
       rest.createDeployment(orgId as string, body),
     onSuccess: async () => {
-      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+      if (!orgId) {
+        return;
+      }
+      await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.prices(orgId) });
     },
   });
 }
@@ -149,10 +170,25 @@ export function useCreateDeploymentMutation(orgId: string | null) {
 export function useUpdateDeploymentMutation(orgId: string | null) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { id: string; provider_model: string; capability: Capability }) =>
+    mutationFn: (body: {
+      id: string;
+      provider_model: string;
+      capability: Capability;
+      alias: string;
+      project_id: string | null;
+      price?: {
+        input_micro_usd_per_mtok: number | null;
+        output_micro_usd_per_mtok: number | null;
+        cache_read_micro_usd_per_mtok: number | null;
+        cache_write_micro_usd_per_mtok: number | null;
+      } | null;
+    }) =>
       rest.updateDeployment(body.id, {
         provider_model: body.provider_model,
         capability: body.capability,
+        alias: body.alias,
+        project_id: body.project_id,
+        price: body.price,
       }),
     onSuccess: async () => {
       if (!orgId) {
@@ -160,6 +196,7 @@ export function useUpdateDeploymentMutation(orgId: string | null) {
       }
       await client.invalidateQueries({ queryKey: queryKeys.deployments(orgId) });
       await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.prices(orgId) });
     },
   });
 }

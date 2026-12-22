@@ -28,6 +28,7 @@ import {
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import { PasswordInput } from "../ui-kit/components/ui/password-input";
+import { Textarea } from "../ui-kit/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -41,6 +42,18 @@ import { TypographyMuted } from "../ui-kit/components/ui/typography";
 const DEFAULT_BASE_URL: Partial<Record<ProviderName, string>> = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com",
+  google_ai_studio: "https://generativelanguage.googleapis.com/v1beta/openai",
+};
+
+const SECRET_HINT: Partial<Record<ProviderName, string>> = {
+  google_ai_studio:
+    "A Gemini API key from Google AI Studio. It is sent as a bearer token. A service-account file is not this key.",
+  vertex_ai:
+    "An access token from gcloud auth print-access-token, or a service-account JSON key. A JSON key is exchanged for a short-lived token and is not sent upstream.",
+  bedrock:
+    "An Amazon Bedrock API key. The gateway calls bedrock-runtime with Authorization: Bearer. An IAM access key id is not this key.",
+  bedrock_mantle:
+    "An Amazon Bedrock API key. Most Mantle models use the /v1 prefix. Use /openai/v1 only when the model card says that path.",
 };
 
 export function ProvidersPage() {
@@ -51,6 +64,10 @@ export function ProvidersPage() {
   const [baseUrl, setBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [anthropicVersion, setAnthropicVersion] = useState("");
+  const [gcpProject, setGcpProject] = useState("");
+  const [gcpLocation, setGcpLocation] = useState("global");
+  const [awsRegion, setAwsRegion] = useState("us-east-1");
+  const [mantleRoute, setMantleRoute] = useState<"v1" | "openai">("v1");
   const [error, setError] = useState<string | null>(null);
 
   const credentials = queryView(useCredentialsQuery(orgId));
@@ -59,6 +76,9 @@ export function ProvidersPage() {
   const deleteCredential = useDeleteCredentialMutation(orgId);
   const canWrite = Boolean(me && orgId && allowsAnyTeam(me, "credential.create", orgId));
   const anthropic = provider === "anthropic" || provider === "anthropic_compatible";
+  const vertex = provider === "vertex_ai";
+  const bedrock = provider === "bedrock" || provider === "bedrock_mantle";
+  const fixedEndpoint = provider === "google_ai_studio" || vertex || bedrock;
 
   const modelCount = new Map<string, number>();
   for (const deployment of deployments.data ?? []) {
@@ -82,6 +102,10 @@ export function ProvidersPage() {
     setName("");
     setSecret("");
     setAnthropicVersion("");
+    setGcpProject("");
+    setGcpLocation("global");
+    setAwsRegion("us-east-1");
+    setMantleRoute("v1");
   }
 
   function create(event: FormEvent) {
@@ -94,9 +118,13 @@ export function ProvidersPage() {
       {
         name,
         provider,
-        base_url: baseUrl,
+        base_url: fixedEndpoint ? (DEFAULT_BASE_URL[provider] ?? "https://example.com") : baseUrl,
         secret,
         anthropic_version_default: anthropic && anthropicVersion.trim() ? anthropicVersion.trim() : null,
+        gcp_project: vertex ? gcpProject.trim() : null,
+        gcp_location: vertex ? gcpLocation.trim() : null,
+        aws_region: bedrock ? awsRegion.trim() : null,
+        mantle_route: provider === "bedrock_mantle" ? mantleRoute : null,
       },
       {
         onSuccess: () => closeForm(),
@@ -215,23 +243,88 @@ export function ProvidersPage() {
                 ))}
               </NativeSelect>
             </Field>
-            <Field id="credential-base-url" label="Base URL" hint="The API root, starting with https.">
-              <Input
-                id="credential-base-url"
-                value={baseUrl}
-                placeholder="https://api.example.com/v1"
-                onChange={(event) => setBaseUrl(event.target.value)}
-                required
-              />
-            </Field>
-            <Field id="credential-secret" label="API key" hint="Stored encrypted. It cannot be shown again.">
-              <PasswordInput
-                id="credential-secret"
-                autoComplete="off"
-                value={secret}
-                onChange={(event) => setSecret(event.target.value)}
-                required
-              />
+            {vertex ? (
+              <>
+                <Field id="credential-gcp-project" label="Google Cloud project" hint="The project id, not the project number.">
+                  <Input
+                    id="credential-gcp-project"
+                    value={gcpProject}
+                    placeholder="my-vertex-project"
+                    onChange={(event) => setGcpProject(event.target.value)}
+                    required
+                  />
+                </Field>
+                <Field id="credential-gcp-location" label="Location" hint="global, or a region such as us-central1. This chooses the Vertex host.">
+                  <Input
+                    id="credential-gcp-location"
+                    value={gcpLocation}
+                    onChange={(event) => setGcpLocation(event.target.value)}
+                    required
+                  />
+                </Field>
+              </>
+            ) : null}
+            {bedrock ? (
+              <Field id="credential-aws-region" label="AWS region" hint="The region in the Bedrock hostname.">
+                <Input
+                  id="credential-aws-region"
+                  value={awsRegion}
+                  placeholder="us-east-1"
+                  onChange={(event) => setAwsRegion(event.target.value)}
+                  required
+                />
+              </Field>
+            ) : null}
+            {provider === "bedrock_mantle" ? (
+              <Field
+                id="credential-mantle-route"
+                label="Path prefix"
+                hint="Most models use /v1. Switch to /openai/v1 when the model card says the model is not served on /v1."
+              >
+                <NativeSelect
+                  id="credential-mantle-route"
+                  value={mantleRoute}
+                  onChange={(event) => setMantleRoute(event.target.value as "v1" | "openai")}
+                >
+                  <option value="v1">/v1</option>
+                  <option value="openai">/openai/v1</option>
+                </NativeSelect>
+              </Field>
+            ) : null}
+            {fixedEndpoint ? null : (
+              <Field id="credential-base-url" label="Base URL" hint="The API root, starting with https.">
+                <Input
+                  id="credential-base-url"
+                  value={baseUrl}
+                  placeholder="https://api.example.com/v1"
+                  onChange={(event) => setBaseUrl(event.target.value)}
+                  required
+                />
+              </Field>
+            )}
+            <Field
+              id="credential-secret"
+              label={vertex ? "Access token or service-account JSON" : "API key"}
+              hint={SECRET_HINT[provider] ?? "Stored encrypted. It cannot be shown again."}
+            >
+              {vertex ? (
+                <Textarea
+                  id="credential-secret"
+                  autoComplete="off"
+                  value={secret}
+                  rows={5}
+                  onChange={(event) => setSecret(event.target.value)}
+                  required
+                />
+              ) : (
+                <PasswordInput
+                  id="credential-secret"
+                  autoComplete="off"
+                  value={secret}
+                  onChange={(event) => setSecret(event.target.value)}
+                  required
+                />
+              )}
             </Field>
             {anthropic ? (
               <Field id="credential-anthropic-version" label="Anthropic version" hint="Optional. Leave blank to use the gateway default.">

@@ -30,6 +30,10 @@ const MESSAGES: Record<string, string> = {
   deployments_remain: "This provider still has models, so it was not deleted.",
   routes_remain: "A route still uses this model, so it was not deleted.",
   empty: "Nothing to change.",
+  alias: "Use a name without slashes. Spaces are fine.",
+  alias_taken: "That name is already used by another model.",
+  alias_linked: "This model has its own name, so it cannot share a route with another model.",
+  project: "Choose the project that should answer this name.",
   last_owner: "The last owner cannot be removed.",
   conflict: "That value is already used.",
   rate_limited: "Too many attempts. Try again in a few minutes.",
@@ -37,6 +41,16 @@ const MESSAGES: Record<string, string> = {
   sso_required: "This organization signs in with SSO. Continue with your identity provider.",
   not_implemented: "This is not available yet.",
   not_found: "Not found.",
+  gcp_project: "Enter a Google Cloud project id, such as my-vertex-project.",
+  gcp_location: "Enter a Vertex location, such as global or us-central1.",
+  aws_region: "Enter an AWS region, such as us-east-1.",
+  mantle_route: "Choose the Bedrock Mantle path prefix.",
+  studio_key: "Paste a Gemini API key from Google AI Studio. A service-account file is not that key.",
+  vertex_key: "Paste a Google access token, or a service-account JSON key.",
+  vertex_account:
+    "That service-account key must include a client email and a PKCS#8 private key, and it must use Google's token endpoint.",
+  bedrock_key:
+    "Paste an Amazon Bedrock API key. An IAM access key id is not accepted; Bedrock is called with a bearer token.",
 };
 
 const SSRF_MESSAGES: Record<string, string> = {

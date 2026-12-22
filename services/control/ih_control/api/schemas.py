@@ -18,7 +18,16 @@ Capability = Literal[
     "audio.transcribe",
     "audio.speech",
 ]
-ProviderName = Literal["openai", "anthropic", "openai_compatible", "anthropic_compatible"]
+ProviderName = Literal[
+    "openai",
+    "anthropic",
+    "openai_compatible",
+    "anthropic_compatible",
+    "google_ai_studio",
+    "vertex_ai",
+    "bedrock",
+    "bedrock_mantle",
+]
 Environment = Literal["production", "development"]
 TeamRole = Literal["team_admin", "developer", "viewer"]
 InviteOrgRole = Literal["member", "admin", "billing"]
@@ -120,21 +129,38 @@ class KeyCreate(APIModel):
 class CredentialCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     provider: ProviderName
-    base_url: str = Field(min_length=1, max_length=2048)
-    secret: str = Field(min_length=1, max_length=4096)
+    base_url: str = Field(default="", max_length=2048)
+    secret: str = Field(min_length=1, max_length=16384)
     anthropic_version_default: str | None = Field(default=None, max_length=64)
+    gcp_project: str | None = Field(default=None, max_length=64)
+    gcp_location: str | None = Field(default=None, max_length=40)
+    aws_region: str | None = Field(default=None, max_length=32)
+    mantle_route: Literal["v1", "openai"] | None = None
+
+
+class TokenPrice(APIModel):
+    input_micro_usd_per_mtok: int | None = Field(default=None, ge=0)
+    output_micro_usd_per_mtok: int | None = Field(default=None, ge=0)
+    cache_read_micro_usd_per_mtok: int | None = Field(default=None, ge=0)
+    cache_write_micro_usd_per_mtok: int | None = Field(default=None, ge=0)
 
 
 class DeploymentCreate(APIModel):
     credential_id: uuid.UUID
     provider_model: str = Field(min_length=1, max_length=200)
     capability: Capability
+    alias: str | None = Field(default=None, max_length=200)
+    project_id: uuid.UUID | None = None
+    price: TokenPrice | None = None
 
 
 class DeploymentPatch(APIModel):
     enabled: bool | None = None
     provider_model: str | None = Field(default=None, min_length=1, max_length=200)
     capability: Capability | None = None
+    alias: str | None = Field(default=None, max_length=200)
+    project_id: uuid.UUID | None = None
+    price: TokenPrice | None = None
 
 
 class ModelCheck(APIModel):

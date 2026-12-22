@@ -73,7 +73,10 @@ export function RoutesPage() {
   const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   const deploymentNames = new Map(
-    (deployments.data ?? []).map((deployment) => [deployment.id, deployment.provider_model]),
+    (deployments.data ?? []).map((deployment) => [
+      deployment.id,
+      deployment.alias ? `${deployment.alias} · ${deployment.provider_model}` : deployment.provider_model,
+    ]),
   );
   const selected = projects.find((project) => project.id === projectId) ?? null;
   const available = (deployments.data ?? []).filter(
@@ -150,11 +153,30 @@ export function RoutesPage() {
     if (!projectId || !publicModel) {
       return;
     }
+    const name = publicModel.trim();
+    const targetIds = targets.map((target) => target.deployment_id);
+    const named = (deployments.data ?? []).find(
+      (deployment) => deployment.alias && deployment.alias.toLowerCase() === name.toLowerCase(),
+    );
+    if (named && (targetIds.length !== 1 || targetIds[0] !== named.id || named.alias !== name)) {
+      setError("That name is already used by another model.");
+      return;
+    }
+    const linked = (deployments.data ?? []).find(
+      (deployment) =>
+        deployment.alias &&
+        targetIds.includes(deployment.id) &&
+        (targetIds.length !== 1 || deployment.alias !== name),
+    );
+    if (linked?.alias) {
+      setError(`Call this model “${linked.alias}”. It cannot share a route with another model.`);
+      return;
+    }
     setError(null);
     putRoute.mutate(
       {
         projectId,
-        model: publicModel,
+        model: name,
         policy: {
           capability,
           strategy,
@@ -333,7 +355,7 @@ export function RoutesPage() {
             <Field
               id="route-model"
               label="Model name"
-              hint="This is the model field in the app request. It can match the upstream model id."
+              hint="This is the model field in the app request. It can be your own name, and it cannot already belong to another model."
             >
               <Input
                 id="route-model"
@@ -393,7 +415,8 @@ export function RoutesPage() {
                         ),
                       );
                       if (index === 0 && !editing && deploymentId) {
-                        const model = deploymentNames.get(deploymentId);
+                        const selectedDeployment = (deployments.data ?? []).find((item) => item.id === deploymentId);
+                        const model = selectedDeployment?.alias || selectedDeployment?.provider_model;
                         setPublicModel((current) => (current === "" && model ? model : current));
                       }
                     }}

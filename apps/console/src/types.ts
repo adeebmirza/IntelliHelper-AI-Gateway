@@ -37,13 +37,25 @@ export function isReserved(capability: string): boolean {
   return RESERVED_CAPABILITIES.some((value) => value === capability);
 }
 
-export type ProviderName = "openai" | "anthropic" | "openai_compatible" | "anthropic_compatible";
+export type ProviderName =
+  | "openai"
+  | "anthropic"
+  | "openai_compatible"
+  | "anthropic_compatible"
+  | "google_ai_studio"
+  | "vertex_ai"
+  | "bedrock"
+  | "bedrock_mantle";
 
 export const PROVIDERS: ProviderName[] = [
   "openai",
   "anthropic",
   "openai_compatible",
   "anthropic_compatible",
+  "google_ai_studio",
+  "vertex_ai",
+  "bedrock",
+  "bedrock_mantle",
 ];
 
 export type Environment = "production" | "development";
@@ -131,7 +143,37 @@ export interface Deployment {
   credential_id: string;
   provider_model: string;
   capability: string;
+  alias: string | null;
   enabled: boolean;
+}
+
+export interface TokenPrice {
+  input_micro_usd_per_mtok: number | null;
+  output_micro_usd_per_mtok: number | null;
+  cache_read_micro_usd_per_mtok: number | null;
+  cache_write_micro_usd_per_mtok: number | null;
+}
+
+export interface CatalogModel extends TokenPrice {
+  id: string;
+  label: string;
+  capability: string;
+}
+
+export interface ModelCatalog {
+  mode: "list" | "manual";
+  price_source: "litellm" | "provider" | "none";
+  note: string;
+  models: CatalogModel[];
+  prices?: Record<string, TokenPrice>;
+}
+
+export interface PriceRow extends TokenPrice {
+  provider: string;
+  provider_model: string;
+  capability: string;
+  effective_from: string;
+  source: string;
 }
 
 export interface RouteTarget {

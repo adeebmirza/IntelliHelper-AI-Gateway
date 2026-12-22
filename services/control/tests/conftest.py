@@ -49,6 +49,12 @@ restart identity cascade
 def resolve(host: str, _port: int) -> list[str]:
     mapping = {
         "example.com": ["203.0.113.10"],
+        "generativelanguage.googleapis.com": ["203.0.113.20"],
+        "aiplatform.googleapis.com": ["203.0.113.21"],
+        "us-central1-aiplatform.googleapis.com": ["203.0.113.22"],
+        "bedrock-runtime.us-east-1.amazonaws.com": ["203.0.113.23"],
+        "bedrock-mantle.us-east-1.api.aws": ["203.0.113.24"],
+        "bedrock-mantle.eu-west-1.api.aws": ["203.0.113.25"],
         "evil.example": ["10.0.0.1"],
         "mapped.example": ["::ffff:169.254.169.254"],
         "localhost": ["127.0.0.1"],

@@ -740,10 +740,29 @@ pub async fn forward(
             family,
             capability,
         };
-        let prepared = match family {
-            ProtocolFamily::Openai => {
-                OpenAiAdapter::new(lane.upstream.api_key.clone()).prepare(&mut call)
+        let api_key = match crate::vertex_auth::upstream_bearer(
+            lane.upstream.provider,
+            &lane.upstream.api_key,
+            &lane.token,
+        )
+        .await
+        {
+            Ok(secret) => secret,
+            Err(()) => {
+                return fail(
+                    &mut ctx,
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::UpstreamConnect),
+                    Some(inflight),
+                );
             }
+        };
+        let prepared = match family {
+            ProtocolFamily::Openai => OpenAiAdapter::new(api_key).prepare(&mut call),
             ProtocolFamily::Anthropic => {
                 AnthropicAdapter::new(lane.upstream.api_key.clone(), lane.version_default.clone())
                     .prepare(&mut call)
