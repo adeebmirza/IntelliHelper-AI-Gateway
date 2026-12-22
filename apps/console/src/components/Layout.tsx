@@ -1,8 +1,24 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
+import type { ReactElement } from "react";
 
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
+import {
+  BoxesIcon,
+  EyeIcon,
+  FolderIcon,
+  KeyRoundIcon,
+  ListIcon,
+  LogOutIcon,
+  PlayIcon,
+  PlugIcon,
+  SlidersIcon,
+  SplitIcon,
+  TableIcon,
+  UsersIcon,
+  type IconProps,
+} from "../ui-kit/components/ui/icons";
 import { Label } from "../ui-kit/components/ui/label";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -24,35 +40,35 @@ import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 const GROUPS: {
   label: string;
-  links: { to: string; label: string; permission?: string }[];
+  links: { to: string; label: string; icon: (props: IconProps) => ReactElement; permission?: string }[];
 }[] = [
   {
     label: "Start",
-    links: [{ to: "/", label: "Get started" }],
+    links: [{ to: "/", label: "Get started", icon: PlayIcon }],
   },
   {
     label: "Call a model",
     links: [
-      { to: "/providers", label: "Providers" },
-      { to: "/models", label: "Models" },
-      { to: "/routes", label: "Routes" },
-      { to: "/keys", label: "API keys" },
+      { to: "/providers", label: "Providers", icon: PlugIcon },
+      { to: "/models", label: "Models", icon: BoxesIcon },
+      { to: "/routes", label: "Routes", icon: SplitIcon },
+      { to: "/keys", label: "API keys", icon: KeyRoundIcon },
     ],
   },
   {
     label: "Activity",
     links: [
-      { to: "/usage", label: "Usage" },
-      { to: "/logs", label: "Logs", permission: "request.read" },
+      { to: "/usage", label: "Usage", icon: TableIcon },
+      { to: "/logs", label: "Logs", icon: ListIcon, permission: "request.read" },
     ],
   },
   {
     label: "Access",
     links: [
-      { to: "/projects", label: "Projects" },
-      { to: "/teams", label: "Teams" },
-      { to: "/limits", label: "Limits" },
-      { to: "/audit", label: "Audit", permission: "audit.read" },
+      { to: "/projects", label: "Projects", icon: FolderIcon },
+      { to: "/teams", label: "Teams", icon: UsersIcon },
+      { to: "/limits", label: "Limits", icon: SlidersIcon },
+      { to: "/audit", label: "Audit", icon: EyeIcon, permission: "audit.read" },
     ],
   },
 ];
@@ -73,8 +89,12 @@ export function Layout() {
     <SidebarProvider>
       <Sidebar>
         <SidebarHeader className="gap-1 px-4 py-4">
-          <p className="text-sm font-semibold tracking-tight">IntelliHelper</p>
-          <TypographyMuted className="mt-0">Model gateway</TypographyMuted>
+          <p className="text-sm font-semibold tracking-tight group-data-[state=collapsed]/sidebar:hidden">
+            IntelliHelper
+          </p>
+          <TypographyMuted className="mt-0 group-data-[state=collapsed]/sidebar:hidden">
+            Model gateway
+          </TypographyMuted>
         </SidebarHeader>
         <SidebarContent>
           {groups.map((group) => (
@@ -84,9 +104,14 @@ export function Layout() {
                 <SidebarMenu>
                   {group.links.map((link) => (
                     <SidebarMenuItem key={link.to}>
-                      <SidebarMenuButton asChild active={location.pathname === link.to}>
+                      <SidebarMenuButton
+                        asChild
+                        active={location.pathname === link.to}
+                        tooltip={link.label}
+                      >
                         <NavLink to={link.to} end={link.to === "/"}>
-                          {link.label}
+                          <link.icon />
+                          <span>{link.label}</span>
                         </NavLink>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -97,9 +122,19 @@ export function Layout() {
           ))}
         </SidebarContent>
         <SidebarFooter className="gap-3 p-4">
-          <TypographyMuted className="mt-0 truncate">{me?.email}</TypographyMuted>
-          <Button type="button" variant="outline" size="sm" onClick={() => void logout()}>
-            Sign out
+          <TypographyMuted className="mt-0 truncate group-data-[state=collapsed]/sidebar:hidden">
+            {me?.email}
+          </TypographyMuted>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Sign out"
+            className="group-data-[state=collapsed]/sidebar:size-9 group-data-[state=collapsed]/sidebar:px-0"
+            onClick={() => void logout()}
+          >
+            <LogOutIcon className="hidden group-data-[state=collapsed]/sidebar:block" />
+            <span className="group-data-[state=collapsed]/sidebar:hidden">Sign out</span>
           </Button>
         </SidebarFooter>
       </Sidebar>

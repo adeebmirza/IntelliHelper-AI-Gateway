@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader } from "../components/PageHeader";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { errorMessage } from "../lib/api/errors";
 import { formatCount } from "../lib/format";
@@ -186,7 +187,12 @@ export function ProvidersPage() {
               return (
                 <TableRow key={credential.id}>
                   <TableCell className="font-medium">{credential.name}</TableCell>
-                  <TableCell>{providerLabel(credential.provider)}</TableCell>
+                  <TableCell>
+                    <span className="inline-flex items-center gap-2">
+                      <ProviderIcon provider={credential.provider} className="size-4 shrink-0" />
+                      {providerLabel(credential.provider)}
+                    </span>
+                  </TableCell>
                   <TableCell className="max-w-sm truncate">{credential.base_url}</TableCell>
                   <TableCell>
                     <Link className="underline-offset-4 hover:underline" to={`/models?provider=${credential.id}`}>
@@ -231,17 +237,20 @@ export function ProvidersPage() {
               <Input id="credential-name" value={name} onChange={(event) => setName(event.target.value)} required />
             </Field>
             <Field id="credential-provider" label="API">
-              <NativeSelect
-                id="credential-provider"
-                value={provider}
-                onChange={(event) => chooseProvider(event.target.value as ProviderName)}
-              >
-                {PROVIDERS.map((value) => (
-                  <option key={value} value={value}>
-                    {providerLabel(value)}
-                  </option>
-                ))}
-              </NativeSelect>
+              <div className="flex items-center gap-2">
+                <ProviderIcon provider={provider} className="size-5 shrink-0" />
+                <NativeSelect
+                  id="credential-provider"
+                  value={provider}
+                  onChange={(event) => chooseProvider(event.target.value as ProviderName)}
+                >
+                  {PROVIDERS.map((value) => (
+                    <option key={value} value={value}>
+                      {providerLabel(value)}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
             </Field>
             {vertex ? (
               <>

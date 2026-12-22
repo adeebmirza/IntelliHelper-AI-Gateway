@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "../components/PageHeader";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { errorMessage } from "../lib/api/errors";
 import { capabilityLabel } from "../lib/labels";
@@ -450,21 +451,27 @@ export function ModelsPage() {
       {(credentials.data?.length ?? 0) > 0 ? (
         <div className="flex flex-wrap gap-4">
           <Field id="model-provider" label="Provider">
-            <NativeSelect
-              id="model-provider"
-              value={providerId}
-              onChange={(event) => {
-                const next = event.target.value;
-                setParams(next ? { provider: next } : {});
-              }}
-            >
-              <option value="">All providers</option>
-              {(credentials.data ?? []).map((credential) => (
-                <option key={credential.id} value={credential.id}>
-                  {credential.name}
-                </option>
-              ))}
-            </NativeSelect>
+            <div className="flex items-center gap-2">
+              <ProviderIcon
+                provider={providers.get(providerId)?.provider ?? ""}
+                className="size-5 shrink-0"
+              />
+              <NativeSelect
+                id="model-provider"
+                value={providerId}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setParams(next ? { provider: next } : {});
+                }}
+              >
+                <option value="">All providers</option>
+                {(credentials.data ?? []).map((credential) => (
+                  <option key={credential.id} value={credential.id}>
+                    {credential.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
           </Field>
           <Field id="model-filter" label="Find a model">
             <Input
@@ -501,7 +508,15 @@ export function ModelsPage() {
                 <TableRow key={deployment.id}>
                   <TableCell className="font-medium">{deployment.alias ?? "—"}</TableCell>
                   <TableCell>{deployment.provider_model}</TableCell>
-                  <TableCell>{names.get(deployment.credential_id) ?? "Unknown provider"}</TableCell>
+                  <TableCell>
+                    <span className="inline-flex items-center gap-2">
+                      <ProviderIcon
+                        provider={providers.get(deployment.credential_id)?.provider ?? ""}
+                        className="size-4 shrink-0"
+                      />
+                      {names.get(deployment.credential_id) ?? "Unknown provider"}
+                    </span>
+                  </TableCell>
                   <TableCell>{capabilityLabel(deployment.capability)}</TableCell>
                   <TableCell>{priceLabel(deployment, providers, prices.data ?? [])}</TableCell>
                   <TableCell>{deployment.enabled ? "On" : "Off"}</TableCell>
@@ -567,27 +582,33 @@ export function ModelsPage() {
           {draft ? (
             <form className="mt-4 flex flex-col gap-4" onSubmit={save}>
               <Field id="deployment-credential" label="Provider">
-                <NativeSelect
-                  id="deployment-credential"
-                  value={draft.credentialId}
-                  onChange={(event) =>
-                    patchDraft({
-                      credentialId: event.target.value,
-                      providerModel: draft.mode === "add" ? "" : draft.providerModel,
-                      typedModel: false,
-                      ...(draft.mode === "add" ? priceDraft(undefined) : {}),
-                    })
-                  }
-                  required
-                  disabled={draft.mode === "edit"}
-                >
-                  <option value="">Select a provider</option>
-                  {(credentials.data ?? []).map((credential) => (
-                    <option key={credential.id} value={credential.id}>
-                      {credential.name}
-                    </option>
-                  ))}
-                </NativeSelect>
+                <div className="flex items-center gap-2">
+                  <ProviderIcon
+                    provider={providers.get(draft.credentialId)?.provider ?? ""}
+                    className="size-5 shrink-0"
+                  />
+                  <NativeSelect
+                    id="deployment-credential"
+                    value={draft.credentialId}
+                    onChange={(event) =>
+                      patchDraft({
+                        credentialId: event.target.value,
+                        providerModel: draft.mode === "add" ? "" : draft.providerModel,
+                        typedModel: false,
+                        ...(draft.mode === "add" ? priceDraft(undefined) : {}),
+                      })
+                    }
+                    required
+                    disabled={draft.mode === "edit"}
+                  >
+                    <option value="">Select a provider</option>
+                    {(credentials.data ?? []).map((credential) => (
+                      <option key={credential.id} value={credential.id}>
+                        {credential.name}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
               </Field>
               <ModelPicker
                 draft={draft}
