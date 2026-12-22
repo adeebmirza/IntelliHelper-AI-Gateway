@@ -6,6 +6,7 @@ from urllib.parse import quote
 from sqlalchemy import text
 
 from ih_control.tokens import b64_decode
+from tests.test_phase5_rbac import _path_id
 
 
 def _login(client, email: str, password: str) -> str:
@@ -99,7 +100,7 @@ def test_key_credential_and_inference_prefix(stack) -> None:
         client,
         csrf,
         "PATCH",
-        f"/api/v1/keys/{quote(key_id, safe='')}",
+        f"/api/v1/keys/{_path_id(key_id)}",
         json={"model_allowlist": ["chat", "chat"]},
     )
     assert patched.status_code == 200, patched.text
@@ -108,7 +109,7 @@ def test_key_credential_and_inference_prefix(stack) -> None:
         client,
         csrf,
         "PATCH",
-        f"/api/v1/keys/{quote(key_id, safe='')}",
+        f"/api/v1/keys/{_path_id(key_id)}",
         json={"model_allowlist": []},
     )
     assert cleared.status_code == 200, cleared.text
