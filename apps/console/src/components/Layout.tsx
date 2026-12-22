@@ -2,6 +2,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 
 import { BrandLogo } from "./BrandLogo";
+import { ModeToggle } from "./ModeToggle";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
@@ -169,6 +170,7 @@ export function Layout() {
                 </NativeSelect>
               </>
             )}
+            <ModeToggle />
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-auto p-6">
