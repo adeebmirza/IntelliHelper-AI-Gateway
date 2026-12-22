@@ -32,15 +32,19 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
 
   await page.getByRole("link", { name: "API keys" }).click();
   await page.getByLabel("Project").selectOption({ label: "Smoke team / Smoke project" });
-  await page.getByLabel("Name").fill("smoke-key");
   await page.getByRole("button", { name: "Issue key" }).click();
 
-  const dialog = page.getByRole("dialog");
+  const form = page.getByRole("dialog");
+  await expect(form).toBeVisible();
+  await form.getByLabel("Name").fill("smoke-key");
+  await form.getByRole("button", { name: "Issue key" }).click();
+
+  const dialog = page.getByRole("dialog").filter({ hasText: "Copy this key now" });
   await expect(dialog).toBeVisible();
   const token = (await dialog.locator("code").innerText()).trim();
   expect(token).toMatch(/^ihk_test_/);
 
-  await page.getByRole("button", { name: "I have copied it" }).click();
+  await dialog.getByRole("button", { name: "I have copied it" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(token);
 
