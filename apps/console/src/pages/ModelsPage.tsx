@@ -246,14 +246,16 @@ export function ModelsPage() {
   });
 
   function openAdd() {
+    const selected = providers.get(providerId);
+    const search = selected?.provider === "search";
     setDraft({
       mode: "add",
       deploymentId: null,
       credentialId: providerId,
-      providerModel: "",
+      providerModel: search ? (selected?.search_engine ?? "") : "",
       alias: "",
       projectId: projects.length === 1 ? projects[0].id : "",
-      capability: "text.chat",
+      capability: search ? "search.query" : "text.chat",
       typedModel: false,
       ...priceDraft(undefined),
     });
@@ -383,9 +385,11 @@ export function ModelsPage() {
       setFormError(priced.message);
       return;
     }
+    const selected = providers.get(draft.credentialId);
+    const search = selected?.provider === "search";
     const body = {
-      provider_model: draft.providerModel.trim(),
-      capability: draft.capability,
+      provider_model: search ? (selected?.search_engine ?? "") : draft.providerModel.trim(),
+      capability: search ? ("search.query" as const) : draft.capability,
       alias,
       project_id: alias ? projectId : null,
       price: priced.price,
@@ -591,14 +595,21 @@ export function ModelsPage() {
                   <NativeSelect
                     id="deployment-credential"
                     value={draft.credentialId}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const selected = providers.get(event.target.value);
+                      const search = selected?.provider === "search";
                       patchDraft({
                         credentialId: event.target.value,
-                        providerModel: draft.mode === "add" ? "" : draft.providerModel,
+                        providerModel: search
+                          ? (selected?.search_engine ?? "")
+                          : draft.mode === "add"
+                            ? ""
+                            : draft.providerModel,
+                        capability: search ? "search.query" : draft.mode === "add" ? "text.chat" : draft.capability,
                         typedModel: false,
                         ...(draft.mode === "add" ? priceDraft(undefined) : {}),
-                      })
-                    }
+                      });
+                    }}
                     required
                     disabled={draft.mode === "edit"}
                   >
@@ -611,37 +622,51 @@ export function ModelsPage() {
                   </NativeSelect>
                 </div>
               </Field>
-              <ModelPicker
-                draft={draft}
-                models={catalog.data?.models ?? []}
-                loading={catalog.isFetching}
-                note={catalog.isError ? errorMessage(catalog.error) : catalog.data?.note ?? null}
-                onPick={(model) =>
-                  patchDraft({
-                    providerModel: model.id,
-                    capability: asCapability(model.capability),
-                    typedModel: false,
-                    inputUsd: microToUsdInput(model.input_micro_usd_per_mtok),
-                    outputUsd: microToUsdInput(model.output_micro_usd_per_mtok),
-                    cacheUsd: microToUsdInput(model.cache_read_micro_usd_per_mtok),
-                  })
-                }
-                onType={() => patchDraft({ typedModel: true })}
-                onBrowse={() => patchDraft({ typedModel: false, providerModel: "" })}
-                onModelChange={(providerModel) => {
-                  const quote = catalog.data?.prices?.[providerModel];
-                  patchDraft({
-                    providerModel,
-                    ...(quote
-                      ? {
-                          inputUsd: microToUsdInput(quote.input_micro_usd_per_mtok),
-                          outputUsd: microToUsdInput(quote.output_micro_usd_per_mtok),
-                          cacheUsd: microToUsdInput(quote.cache_read_micro_usd_per_mtok),
-                        }
-                      : {}),
-                  });
-                }}
-              />
+              {providers.get(draft.credentialId)?.provider === "search" ? (
+                <Field
+                  id="deployment-model"
+                  label={TEXT.models.dialog.engineLabel}
+                  hint={TEXT.models.dialog.searchModelHint}
+                >
+                  <Input
+                    id="deployment-model"
+                    value={providers.get(draft.credentialId)?.search_engine ?? draft.providerModel}
+                    readOnly
+                  />
+                </Field>
+              ) : (
+                <ModelPicker
+                  draft={draft}
+                  models={catalog.data?.models ?? []}
+                  loading={catalog.isFetching}
+                  note={catalog.isError ? errorMessage(catalog.error) : catalog.data?.note ?? null}
+                  onPick={(model) =>
+                    patchDraft({
+                      providerModel: model.id,
+                      capability: asCapability(model.capability),
+                      typedModel: false,
+                      inputUsd: microToUsdInput(model.input_micro_usd_per_mtok),
+                      outputUsd: microToUsdInput(model.output_micro_usd_per_mtok),
+                      cacheUsd: microToUsdInput(model.cache_read_micro_usd_per_mtok),
+                    })
+                  }
+                  onType={() => patchDraft({ typedModel: true })}
+                  onBrowse={() => patchDraft({ typedModel: false, providerModel: "" })}
+                  onModelChange={(providerModel) => {
+                    const quote = catalog.data?.prices?.[providerModel];
+                    patchDraft({
+                      providerModel,
+                      ...(quote
+                        ? {
+                            inputUsd: microToUsdInput(quote.input_micro_usd_per_mtok),
+                            outputUsd: microToUsdInput(quote.output_micro_usd_per_mtok),
+                            cacheUsd: microToUsdInput(quote.cache_read_micro_usd_per_mtok),
+                          }
+                        : {}),
+                    });
+                  }}
+                />
+              )}
               {canPrice ? (
                 <>
                   <Field
@@ -728,10 +753,14 @@ export function ModelsPage() {
               <Field id="deployment-capability" label={TEXT.models.dialog.capabilityLabel}>
                 <NativeSelect
                   id="deployment-capability"
-                  value={draft.capability}
+                  value={providers.get(draft.credentialId)?.provider === "search" ? "search.query" : draft.capability}
                   onChange={(event) => patchDraft({ capability: event.target.value as Capability })}
+                  disabled={providers.get(draft.credentialId)?.provider === "search"}
                 >
-                  {CAPABILITIES.map((value) => (
+                  {(providers.get(draft.credentialId)?.provider === "search"
+                    ? CAPABILITIES.filter((value) => value === "search.query")
+                    : CAPABILITIES.filter((value) => value !== "search.query")
+                  ).map((value) => (
                     <option key={value} value={value}>
                       {capabilityLabel(value)}
                     </option>
@@ -740,14 +769,16 @@ export function ModelsPage() {
               </Field>
               {formError ? <FormError>{formError}</FormError> : null}
               <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={checkingKey === "draft" || !draft.credentialId || !draft.providerModel.trim()}
-                  onClick={() => runCheck("draft", draft.credentialId, draft.providerModel, draft.capability)}
-                >
-                  {checkingKey === "draft" ? TEXT.models.checking : TEXT.models.dialog.checkModel}
-                </Button>
+                {providers.get(draft.credentialId)?.provider === "search" ? null : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={checkingKey === "draft" || !draft.credentialId || !draft.providerModel.trim()}
+                    onClick={() => runCheck("draft", draft.credentialId, draft.providerModel, draft.capability)}
+                  >
+                    {checkingKey === "draft" ? TEXT.models.checking : TEXT.models.dialog.checkModel}
+                  </Button>
+                )}
                 <Button type="button" variant="outline" onClick={closeDraft}>
                   {TEXT.models.dialog.cancel}
                 </Button>

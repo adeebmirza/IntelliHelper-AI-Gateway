@@ -11,6 +11,7 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   "vision.ocr": "OCR",
   "audio.transcribe": "Transcribe audio",
   "audio.speech": "Speech",
+  "search.query": "Search",
 };
 
 export const PROVIDER_LABELS: Record<ProviderName, string> = {
@@ -22,6 +23,7 @@ export const PROVIDER_LABELS: Record<ProviderName, string> = {
   vertex_ai: "Google Vertex AI",
   bedrock: "Amazon Bedrock",
   bedrock_mantle: "Amazon Bedrock Mantle",
+  search: "Search",
 };
 
 export const STRATEGY_LABELS: Record<string, string> = {

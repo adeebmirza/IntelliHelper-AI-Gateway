@@ -100,7 +100,8 @@ python_bin() {
   fi
   echo "Creating $DEV/venv and installing ih-control..." >&2
   "$py" -m venv "$DEV/venv"
-  "$DEV/venv/bin/pip" install -e "$ROOT/services/control"
+  # python_bin's path is captured from stdout. Pip's transcript must stay on stderr.
+  "$DEV/venv/bin/pip" install -e "$ROOT/services/control" >&2
   echo "$DEV/venv/bin/python"
 }
 

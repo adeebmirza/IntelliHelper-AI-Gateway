@@ -44,6 +44,7 @@ services/control/           FastAPI control plane (ih_control), Alembic migratio
 apps/console/               React + Vite operator console, Vitest tests, Playwright e2e
 contracts/                  OpenAPI document, snapshot JSON Schema, protocol fixtures
 deploy/                     docker compose file, Dockerfiles, load/soak/privacy scripts
+deploy.sh                   one-command Docker Compose start
 docs/                       design document, threat model, ADRs, perf reports, runbooks
 scripts/                    generated-model and schema-drift helpers
 dev.sh                      one-command local stack (control + gateway + console)
@@ -51,47 +52,51 @@ dev.sh                      one-command local stack (control + gateway + console
 
 ## Quick start (Docker Compose)
 
-The compose file brings up Postgres 16, Redis (TLS + `requirepass`), `ih-control`, `ih-gateway`, and optional MinIO services.
+Docker and Docker Compose v2 are the only prerequisites. From a checkout:
 
-1. **Create the master key** (mode must be exactly `0600`; it is gitignored):
+```bash
+./deploy.sh
+```
 
-   ```bash
-   mkdir -p deploy/secrets
-   openssl rand -base64 32 > deploy/secrets/ih_master_key
-   chmod 600 deploy/secrets/ih_master_key
-   ```
+That writes `deploy/.env` and the master key (both mode `0600`, both gitignored), builds the images, and starts Postgres 16, Redis (TLS + `requirepass`), the console, and the gateway. It prints the console URL, the gateway URL, and the one-time admin password. Sign in as `owner@localhost` and change the password.
 
-2. **Set the required secrets** and start the stack:
+```bash
+./deploy.sh stop      # stop the stack; database and keys are kept
+./deploy.sh           # start it again
+./deploy.sh status
+./deploy.sh logs
+```
 
-   ```bash
-   export IH_POSTGRES_PASSWORD='...'
-   export IH_REDIS_PASSWORD='...'
-   export IH_BOOTSTRAP_ADMIN_EMAIL='owner@example.com'
-   export IH_INTERNAL_TOKEN="$(openssl rand -hex 32)"   # at least 32 characters
+The first build compiles the Rust gateway and can take several minutes. Listeners default to `127.0.0.1`. If `8000`, `8080`, `5432`, or `6379` is already taken, the script picks the next free port and records it in `deploy/.env`.
 
-   docker compose -f deploy/compose.yaml up -d --build
-   ```
+To bring the stack up yourself instead, create the master key and export the required variables, then compose:
 
-   To start only the core services without the bundled MinIO services, name them explicitly: `docker compose -f deploy/compose.yaml up -d --build postgres redis ih-control ih-gateway`.
+```bash
+mkdir -p deploy/secrets
+openssl rand -base64 32 > deploy/secrets/ih_master_key
+chmod 600 deploy/secrets/ih_master_key
 
-3. **Read the first-admin password** (written once, mode `0600`, never printed to logs):
+export IH_POSTGRES_PASSWORD='...'
+export IH_REDIS_PASSWORD='...'
+export IH_BOOTSTRAP_ADMIN_EMAIL='owner@example.com'
+export IH_INTERNAL_TOKEN="$(openssl rand -hex 32)"   # at least 32 characters
 
-   ```bash
-   docker compose -f deploy/compose.yaml exec -T ih-control cat /var/lib/ih/bootstrap-password
-   ```
+docker compose -f deploy/compose.yaml up -d --build postgres redis ih-control ih-gateway
+docker compose -f deploy/compose.yaml exec -T ih-control cat /var/lib/ih/bootstrap-password
+```
 
-4. Open `http://127.0.0.1:8000/` and sign in as `IH_BOOTSTRAP_ADMIN_EMAIL`. You will be asked to change the password.
+The bootstrap password is written once, mode `0600`, and is never printed to logs. `IH_DEV_INSECURE_COOKIES=1` is required for the session cookie over plain HTTP. Leave it unset behind HTTPS. MinIO is optional and is only for prompt-body retention: add `minio minio-init` to the compose command and set the `IH_OBJECT_STORE_*` variables.
 
 Compose publishes:
 
 | Port | Service | Notes |
 | --- | --- | --- |
-| `8000` | `ih-control` public | Console and `/api/v1/*`. Does **not** serve `/internal`. |
+| `8000` | `ih-control` public | Console and `/api/v1/*`. Does **not** serve `/internal`. Host port is `IH_CONTROL_PORT`. |
 | `8001` | `ih-control` private | Internal snapshot pull only. Not published on the host. |
-| `8080` | `ih-gateway` public | `/v1/*` and `GET /healthz`. |
+| `8080` | `ih-gateway` public | `/v1/*` and `GET /healthz`. Host port is `IH_GATEWAY_PORT`. |
 | `8081` | `ih-gateway` admin | Loopback inside the container: `/metrics`, `/readyz`, `POST /admin/drain`. Not published. |
-| `5432` | Postgres | |
-| `6379` | Redis | TLS enforced. |
+| `5432` | Postgres | Host port is `IH_POSTGRES_PORT` (default `5432`). Data is the `ih-postgres` volume. |
+| `6379` | Redis | TLS enforced. Host port is `IH_REDIS_PORT` (default `6379`). |
 
 ## Quick start (local development with `dev.sh`)
 

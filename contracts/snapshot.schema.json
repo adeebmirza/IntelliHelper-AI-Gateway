@@ -136,13 +136,19 @@
         "org_id": { "type": "string", "format": "uuid" },
         "provider": {
           "type": "string",
-          "enum": ["openai", "anthropic", "openai_compatible", "anthropic_compatible", "google_ai_studio", "vertex_ai", "bedrock", "bedrock_mantle"]
+          "enum": ["openai", "anthropic", "openai_compatible", "anthropic_compatible", "google_ai_studio", "vertex_ai", "bedrock", "bedrock_mantle", "search"]
         },
         "base_url": { "type": "string" },
         "server_name": { "type": "string" },
         "pinned_addr": { "type": "string" },
         "secret": { "type": "string" },
-        "anthropic_version_default": { "type": ["string", "null"] }
+        "anthropic_version_default": { "type": ["string", "null"] },
+        "search_engine": { "type": ["string", "null"] },
+        "search_options": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {}
+        }
       }
     },
     "Deployment": {
@@ -155,7 +161,7 @@
         "credential_id": { "type": "string", "format": "uuid" },
         "provider_model": { "type": "string" },
         "capability": { "$ref": "#/definitions/Capability" },
-        "family": { "type": "string", "enum": ["openai", "anthropic"] }
+        "family": { "type": "string", "enum": ["openai", "anthropic", "search"] }
       }
     },
     "RouteTarget": {
@@ -251,7 +257,8 @@
         "video.generate",
         "vision.ocr",
         "audio.transcribe",
-        "audio.speech"
+        "audio.speech",
+        "search.query"
       ]
     }
   }

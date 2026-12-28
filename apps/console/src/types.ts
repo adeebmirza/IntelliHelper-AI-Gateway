@@ -8,7 +8,8 @@ export type Capability =
   | "video.generate"
   | "vision.ocr"
   | "audio.transcribe"
-  | "audio.speech";
+  | "audio.speech"
+  | "search.query";
 
 export const CAPABILITIES: Capability[] = [
   "text.chat",
@@ -21,6 +22,7 @@ export const CAPABILITIES: Capability[] = [
   "vision.ocr",
   "audio.transcribe",
   "audio.speech",
+  "search.query",
 ];
 
 /** Capabilities whose only behavior is a 501 from the gateway. */
@@ -45,7 +47,8 @@ export type ProviderName =
   | "google_ai_studio"
   | "vertex_ai"
   | "bedrock"
-  | "bedrock_mantle";
+  | "bedrock_mantle"
+  | "search";
 
 export const PROVIDERS: ProviderName[] = [
   "openai",
@@ -56,6 +59,7 @@ export const PROVIDERS: ProviderName[] = [
   "vertex_ai",
   "bedrock",
   "bedrock_mantle",
+  "search",
 ];
 
 export type Environment = "production" | "development";
@@ -135,6 +139,7 @@ export interface Credential {
   provider: string;
   base_url: string;
   anthropic_version_default: string | null;
+  search_engine: string | null;
   created_at: string;
 }
 

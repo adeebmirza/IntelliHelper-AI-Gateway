@@ -9,7 +9,10 @@
 # The process refuses the file unless its mode is exactly 0600.
 # A bind mount that does not preserve that mode will fail the healthcheck.
 #
-# Passwords are required and are not stored in this file:
+# One command from a checkout: ./deploy.sh
+# That writes deploy/.env and this master key, then starts the stack.
+#
+# Or pass the required values yourself:
 #   IH_POSTGRES_PASSWORD=... IH_REDIS_PASSWORD=... docker compose -f deploy/compose.yaml up
 
 name: ih
@@ -22,7 +25,9 @@ services:
       POSTGRES_PASSWORD: ${IH_POSTGRES_PASSWORD:?set IH_POSTGRES_PASSWORD}
       POSTGRES_DB: ih
     ports:
-      - "5432:5432"
+      - "${IH_PUBLISH_HOST:-0.0.0.0}:${IH_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ih-postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ih -d ih"]
       interval: 5s
@@ -36,7 +41,7 @@ services:
     environment:
       REDIS_PASSWORD: ${IH_REDIS_PASSWORD:?set IH_REDIS_PASSWORD}
     ports:
-      - "6379:6379"
+      - "${IH_PUBLISH_HOST:-0.0.0.0}:${IH_REDIS_PORT:-6379}:6379"
     healthcheck:
       test:
         [
@@ -73,7 +78,7 @@ services:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
       - ih-bootstrap:/var/lib/ih
     ports:
-      - "8000:8000"
+      - "${IH_PUBLISH_HOST:-0.0.0.0}:${IH_CONTROL_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -117,7 +122,7 @@ services:
     volumes:
       - ./secrets/ih_master_key:/run/secrets/ih_master_key:ro
     ports:
-      - "8080:8080"
+      - "${IH_PUBLISH_HOST:-0.0.0.0}:${IH_GATEWAY_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,7 +142,7 @@ services:
       MINIO_ROOT_USER: ${IH_OBJECT_STORE_ACCESS_KEY:-ihminio}
       MINIO_ROOT_PASSWORD: ${IH_OBJECT_STORE_SECRET_KEY:-ihminio-secret}
     ports:
-      - "9000:9000"
+      - "${IH_PUBLISH_HOST:-0.0.0.0}:${IH_MINIO_PORT:-9000}:9000"
     volumes:
       - ih-bodies:/data
     healthcheck:
@@ -163,5 +168,6 @@ services:
         mc mb --ignore-existing "local/$$IH_OBJECT_STORE_BUCKET"
 
 volumes:
+  ih-postgres:
   ih-bootstrap:
   ih-bodies:

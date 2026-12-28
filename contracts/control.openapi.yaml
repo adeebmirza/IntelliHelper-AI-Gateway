@@ -805,6 +805,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/search-providers:
+    get:
+      summary: List Search Providers
+      operationId: list_search_providers_api_v1_search_providers_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
   /api/v1/orgs/{org_id}/credentials:
     get:
       summary: List Credentials
@@ -1670,6 +1680,7 @@ components:
           - vertex_ai
           - bedrock
           - bedrock_mantle
+          - search
           title: Provider
         base_url:
           type: string
@@ -1679,8 +1690,8 @@ components:
         secret:
           type: string
           maxLength: 16384
-          minLength: 1
           title: Secret
+          default: ''
         anthropic_version_default:
           anyOf:
           - type: string
@@ -1713,11 +1724,23 @@ components:
             - openai
           - type: 'null'
           title: Mantle Route
+        search_engine:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Search Engine
+        search_options:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Search Options
       type: object
       required:
       - name
       - provider
-      - secret
       title: CredentialCreate
     DeploymentCreate:
       properties:
@@ -1743,6 +1766,7 @@ components:
           - vision.ocr
           - audio.transcribe
           - audio.speech
+          - search.query
           title: Capability
         alias:
           anyOf:
@@ -1794,6 +1818,7 @@ components:
             - vision.ocr
             - audio.transcribe
             - audio.speech
+            - search.query
           - type: 'null'
           title: Capability
         alias:
@@ -1954,7 +1979,8 @@ components:
           title: Model Allowlist
       type: object
       title: KeyPatch
-      description: Replace the models a key may call. Null or an empty list means every published model.
+      description: Replace the models a key may call. Null or an empty list means
+        every published model.
     LoginBody:
       properties:
         email:
@@ -2042,6 +2068,7 @@ components:
           - vision.ocr
           - audio.transcribe
           - audio.speech
+          - search.query
           title: Capability
         generate:
           type: boolean
@@ -2129,6 +2156,7 @@ components:
           - vision.ocr
           - audio.transcribe
           - audio.speech
+          - search.query
           title: Capability
         input_micro_usd_per_mtok:
           anyOf:
@@ -2270,6 +2298,7 @@ components:
           - vision.ocr
           - audio.transcribe
           - audio.speech
+          - search.query
           title: Capability
         strategy:
           type: string

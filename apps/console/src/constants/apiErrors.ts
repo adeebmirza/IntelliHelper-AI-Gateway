@@ -40,6 +40,11 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
     "That service-account key must include a client email and a PKCS#8 private key, and it must use Google's token endpoint.",
   bedrock_key:
     "Paste an Amazon Bedrock API key. An IAM access key id is not accepted; Bedrock is called with a bearer token.",
+  search_engine: "Choose a search engine. A search deployment must use that engine id.",
+  search_base: "Enter the search API base URL. This engine has no vendor host until you set one, and Web IQ and Bing must use https.",
+  search_key: "Paste an API key of at least 8 characters, or leave it empty for a keyless engine.",
+  search_option: "Fill the extra fields for this search engine. AgentCore tool names end with ___WebSearch.",
+  search_secret: "DataForSEO uses login:password as the secret.",
 };
 
 export const SSRF_ERROR_MESSAGES: Record<string, string> = {

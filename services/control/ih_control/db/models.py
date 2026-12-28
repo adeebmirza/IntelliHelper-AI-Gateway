@@ -225,6 +225,8 @@ class ProviderCredential(Base):
     provider: Mapped[str] = mapped_column(Text)
     base_url: Mapped[str] = mapped_column(Text)
     anthropic_version_default: Mapped[str | None] = mapped_column(Text)
+    search_engine: Mapped[str | None] = mapped_column(Text)
+    search_options: Mapped[str | None] = mapped_column(Text)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
     dek_wrapped: Mapped[bytes] = mapped_column(LargeBinary)

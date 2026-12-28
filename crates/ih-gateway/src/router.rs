@@ -4,7 +4,7 @@
 
 use crate::body::RespBody;
 use crate::config::{snapshot_is_known, State};
-use crate::routes::{chat, models, reserved};
+use crate::routes::{chat, models, reserved, search};
 use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
@@ -84,6 +84,10 @@ async fn public(request: Request<Incoming>, state: Arc<State>) -> Response<RespB
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| !value.is_empty());
     let request_id = chat::request_id(request.headers());
+
+    if method == "POST" && (path == "/v1/search" || path.starts_with("/v1/search/")) {
+        return search::serve(request, state).await;
+    }
 
     if let Some(answer) = ih_modalities_reserved::route(method, path) {
         return reserved::serve(request, state, answer).await;

@@ -1634,12 +1634,12 @@ fn fail(
     error_response(&err, request_id)
 }
 
-enum ReadFail {
+pub(crate) enum ReadFail {
     TooLarge,
     Io,
 }
 
-async fn read_body(body: Incoming, limit: usize) -> Result<Bytes, ReadFail> {
+pub(crate) async fn read_body(body: Incoming, limit: usize) -> Result<Bytes, ReadFail> {
     let mut out = Vec::new();
     let mut body = body;
     while let Some(frame) = body.frame().await {
@@ -1688,14 +1688,14 @@ pub fn request_id(headers: &HeaderMap) -> String {
     Uuid::now_v7().to_string()
 }
 
-fn encoding_rejected(headers: &HeaderMap) -> bool {
+pub(crate) fn encoding_rejected(headers: &HeaderMap) -> bool {
     headers
         .get("content-encoding")
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| !value.trim().eq_ignore_ascii_case("identity"))
 }
 
-fn content_length_too_big(headers: &HeaderMap, limit: usize) -> bool {
+pub(crate) fn content_length_too_big(headers: &HeaderMap, limit: usize) -> bool {
     headers
         .get("content-length")
         .and_then(|value| value.to_str().ok())

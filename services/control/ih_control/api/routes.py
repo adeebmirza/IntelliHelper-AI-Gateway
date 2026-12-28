@@ -2,6 +2,7 @@
 
 import base64
 import ipaddress
+import json
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -70,11 +71,15 @@ from ih_control.model_names import AliasError, apply_call_name, route_name_confl
 from ih_control.providers.catalog import (
     ProviderInputError,
     canonical_base_url,
+    canonical_search_url,
     protocol_family,
+    validate_search_credential,
     validate_secret,
 )
 from ih_control.providers.catalog_list import list_provider_models
 from ih_control.providers.check import probe_model
+from ih_control.providers.search import BY_ID as SEARCH_ENGINES
+from ih_control.providers.search import engine_catalog
 from ih_control.snapshot.compile import CATALOG
 from ih_control.ssrf import SsrfError, normalize_base_url
 from ih_control.tokens import (
@@ -384,6 +389,7 @@ def _credential_json(row: ProviderCredential) -> dict:
         "provider": row.provider,
         "base_url": row.base_url,
         "anthropic_version_default": row.anthropic_version_default,
+        "search_engine": row.search_engine,
         "created_at": _iso(row.created_at),
     }
 
@@ -1531,6 +1537,25 @@ def revoke_key(
     return _key_json(key)
 
 
+@router.get("/search-providers")
+def list_search_providers(actor: Actor = Depends(require_actor)):
+    del actor
+    return engine_catalog()
+
+
+def _guard_search_deployment(
+    credential: ProviderCredential, provider_model: str, capability: str
+) -> None:
+    if credential.provider == "search":
+        if capability != "search.query" or provider_model != credential.search_engine:
+            raise HTTPException(status_code=400, detail="search_engine")
+        if credential.search_engine not in SEARCH_ENGINES:
+            raise HTTPException(status_code=400, detail="search_engine")
+        return
+    if capability == "search.query":
+        raise HTTPException(status_code=400, detail="capability")
+
+
 @router.get("/orgs/{org_id}/credentials")
 def list_credentials(
     org_id: uuid.UUID, actor: Actor = Depends(require_actor), db: Session = Depends(get_db)
@@ -1553,15 +1578,33 @@ def create_credential(
     if keys is None:
         raise HTTPException(status_code=503, detail="master_key")
     try:
-        chosen = canonical_base_url(
-            provider=body.provider,
-            base_url=body.base_url,
-            gcp_project=body.gcp_project,
-            gcp_location=body.gcp_location,
-            aws_region=body.aws_region,
-            mantle_route=body.mantle_route,
-        )
-        validate_secret(body.provider, body.secret)
+        search_options: dict[str, str] = {}
+        if body.provider == "search":
+            if body.search_engine is None:
+                raise ProviderInputError("search_engine")
+            supplied = body.base_url
+            if (
+                body.search_engine == "you_com"
+                and supplied.strip() == ""
+                and body.secret.strip() == ""
+            ):
+                supplied = "https://api.you.com/v1/agents/search"
+            chosen = canonical_search_url(body.search_engine, supplied)
+            search_options = validate_search_credential(
+                body.search_engine, body.secret, body.search_options
+            )
+        else:
+            if body.search_engine is not None or body.search_options:
+                raise ProviderInputError("search_engine")
+            chosen = canonical_base_url(
+                provider=body.provider,
+                base_url=body.base_url,
+                gcp_project=body.gcp_project,
+                gcp_location=body.gcp_location,
+                aws_region=body.aws_region,
+                mantle_route=body.mantle_route,
+            )
+            validate_secret(body.provider, body.secret)
         pinned = normalize_base_url(
             chosen,
             allow_insecure=request.app.state.runtime.settings.allow_insecure_upstream,
@@ -1582,6 +1625,10 @@ def create_credential(
         provider=body.provider,
         base_url=pinned.base_url,
         anthropic_version_default=body.anthropic_version_default,
+        search_engine=body.search_engine if body.provider == "search" else None,
+        search_options=json.dumps(search_options, separators=(",", ":"))
+        if body.provider == "search"
+        else None,
         ciphertext=ciphertext,
         nonce=nonce,
         dek_wrapped=dek_wrapped,
@@ -1741,6 +1788,7 @@ def create_deployment(
     credential = db.get(ProviderCredential, body.credential_id)
     if credential is None or credential.org_id != org_id:
         _forbid()
+    _guard_search_deployment(credential, body.provider_model, body.capability)
     row = Deployment(
         id=uuid7(),
         org_id=org_id,
@@ -1809,6 +1857,10 @@ def patch_deployment(
         row.provider_model = body.provider_model
     if body.capability is not None:
         row.capability = body.capability
+    credential = db.get(ProviderCredential, row.credential_id)
+    if credential is None:
+        _forbid()
+    _guard_search_deployment(credential, row.provider_model, row.capability)
     if changing_alias:
         _apply_alias(db, row, body.alias, body.project_id, actor)
     elif body.capability is not None and row.alias:

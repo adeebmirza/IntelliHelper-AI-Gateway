@@ -29,6 +29,7 @@ fn main() {
     let pretty = prettyplease::unparse(&file);
     let relaxed = allow_unknown_fields(&pretty);
     let redacted = redact_provider_secret(&relaxed);
+    let redacted = default_added_fields(&redacted);
     let output = rustfmt(&format!(
         "// Generated from contracts/snapshot.schema.json. Do not edit.\n\
          // Unknown keys are ignored so a higher schema minor still deserializes.\n\
@@ -102,6 +103,27 @@ fn redact_provider_secret(code: &str) -> String {
     }
     if replaced != 1 {
         panic!("expected exactly one provider secret field, found {replaced}");
+    }
+    out
+}
+
+/// Optional snapshot fields added after the first schema still load when an
+/// older document omits them.
+fn default_added_fields(code: &str) -> String {
+    const FIELDS: &[&str] = &["pub search_engine:", "pub search_options:"];
+    let mut out = String::with_capacity(code.len() + 64);
+    let mut previous_is_default = false;
+    for line in code.lines() {
+        let trimmed = line.trim();
+        let needs_default = FIELDS.iter().any(|field| trimmed.starts_with(field));
+        if needs_default && !previous_is_default {
+            let indent = line.len() - line.trim_start().len();
+            out.push_str(&" ".repeat(indent));
+            out.push_str("#[serde(default)]\n");
+        }
+        previous_is_default = trimmed.contains("serde(default");
+        out.push_str(line);
+        out.push('\n');
     }
     out
 }

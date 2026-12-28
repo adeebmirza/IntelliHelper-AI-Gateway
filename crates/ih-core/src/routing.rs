@@ -81,6 +81,7 @@ pub fn credential_family(provider: CredentialProvider) -> DeploymentFamily {
         CredentialProvider::Anthropic | CredentialProvider::AnthropicCompatible => {
             DeploymentFamily::Anthropic
         }
+        CredentialProvider::Search => DeploymentFamily::Search,
     }
 }
 

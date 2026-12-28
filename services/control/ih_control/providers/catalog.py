@@ -16,7 +16,13 @@ from __future__ import annotations
 import json
 import re
 
+from ih_control.providers.errors import ProviderInputError
 from ih_control.providers.google_token import ServiceAccountError, validate_service_account
+from ih_control.providers.search import (
+    canonical_search_base,
+    clean_search_options,
+    validate_search_secret,
+)
 
 OPENAI_FAMILY = frozenset(
     {
@@ -36,17 +42,13 @@ _GCP_LOCATION = re.compile(r"^[a-z]+(?:-[a-z0-9]+)*$")
 _AWS_REGION = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d+$")
 
 
-class ProviderInputError(Exception):
-    def __init__(self, code: str) -> None:
-        self.code = code
-        super().__init__(code)
-
-
 def protocol_family(provider: str) -> str:
     if provider in OPENAI_FAMILY:
         return "openai"
     if provider in ANTHROPIC_FAMILY:
         return "anthropic"
+    if provider == "search":
+        return "search"
     raise ProviderInputError("provider")
 
 
@@ -72,9 +74,16 @@ def canonical_base_url(
             raise ProviderInputError("mantle_route")
         prefix = "openai/v1" if route == "openai" else "v1"
         return f"https://bedrock-mantle.{_region(aws_region)}.api.aws/{prefix}"
+    if provider == "search":
+        raise ProviderInputError("search_engine")
     if provider in OPENAI_FAMILY or provider in ANTHROPIC_FAMILY:
         return base_url
     raise ProviderInputError("provider")
+
+
+def canonical_search_url(engine: str, base_url: str) -> str:
+    """Operator ``base_url`` wins over the vendor default."""
+    return canonical_search_base(engine, base_url)
 
 
 def validate_secret(provider: str, secret: str) -> None:
@@ -89,6 +98,8 @@ def validate_secret(provider: str, secret: str) -> None:
     if provider in {"bedrock", "bedrock_mantle"}:
         _validate_bedrock_key(secret)
         return
+    if provider == "search":
+        raise ProviderInputError("search_engine")
 
 
 def _vertex_base(project: str | None, location: str | None) -> str:
@@ -137,6 +148,13 @@ def _validate_vertex_secret(secret: str) -> None:
         validate_service_account(parsed)
     except ServiceAccountError as err:
         raise ProviderInputError("vertex_account") from err
+
+
+def validate_search_credential(
+    engine: str, secret: str, options: dict[str, str] | None
+) -> dict[str, str]:
+    validate_search_secret(engine, secret)
+    return clean_search_options(engine, options)
 
 
 def _validate_bedrock_key(secret: str) -> None:

@@ -26,6 +26,8 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         gcp_location?: string | null;
         aws_region?: string | null;
         mantle_route?: "v1" | "openai" | null;
+        search_engine?: string | null;
+        search_options?: Record<string, string> | null;
       },
     ) =>
       api<Credential>(`/api/v1/orgs/${pathId(orgId)}/credentials`, {

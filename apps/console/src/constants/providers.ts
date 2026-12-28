@@ -60,6 +60,16 @@ export const providers = {
     secretTokenLabel: "Access token or service-account JSON",
     secretKeyLabel: "API key",
     secretDefaultHint: "Stored encrypted. It cannot be shown again.",
+    searchEngineLabel: "Search engine",
+    searchEngineHint: "The base URL below replaces this engine's vendor host, including for a self-hosted server.",
+    searchBaseHint:
+      "Always editable. Leave the vendor URL, or replace it with your own https host. SearXNG, DuckDuckGo, and AgentCore need the host you run.",
+    searchKeyOptionalHint: "Optional for this engine. Leave it empty when the server does not use a key.",
+    secretBasicLabel: "Login:password",
+    searchBasicHint: "DataForSEO uses login:password.",
+    searchYouHint:
+      "Leave the key empty and clear the base URL to use the keyless You.com agent search URL.",
+    searchToolHint: "Defaults to web-search-tool___WebSearch. The name must end with ___WebSearch.",
     anthropicVersionLabel: "Anthropic version",
     anthropicVersionHint: "Optional. Leave blank to use the gateway default.",
     cancel: "Cancel",

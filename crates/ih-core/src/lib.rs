@@ -13,6 +13,7 @@ mod limits;
 mod provider;
 mod routing;
 mod scan;
+mod search;
 mod secret;
 mod snapshot_gen;
 mod stream_usage;
@@ -55,6 +56,10 @@ pub use routing::{
     CompileError, CompiledRoute, CompiledTarget, Pick, TargetGate, MAX_ATTEMPTS,
 };
 pub use scan::{include_usage_edit, scan, splice_edits, Scan, ScanError};
+pub use search::{
+    build_search, join_route, normalize_search_response, parse_search_body, SearchBuildError,
+    SearchCall, SearchQuery,
+};
 pub use secret::SecretString;
 pub use snapshot_gen::*;
 pub use stream_usage::StreamUsage;

@@ -31,7 +31,7 @@ from ih_control.snapshot.models import Snapshot
 from ih_control.ssrf import SsrfError, normalize_base_url
 from ih_control.tokens import b64_encode
 
-ADAPTERS = {"text.chat", "text.embeddings", "text.count_tokens"}
+ADAPTERS = {"text.chat", "text.embeddings", "text.count_tokens", "search.query"}
 # A catalog row may name a reserved capability. The gateway answers such a path
 # with 501 before any adapter, so the row is inert until an adapter lands.
 RESERVED = {
@@ -58,6 +58,20 @@ def _schema(path) -> Draft7Validator:
         document = json.loads(path.read_text(encoding="utf-8"))
         _SCHEMA = Draft7Validator(document, format_checker=Draft7Validator.FORMAT_CHECKER)
     return _SCHEMA
+
+
+def _search_options(raw: str | None) -> dict[str, str]:
+    if not raw:
+        return {}
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise CompileError("search_option")
+    cleaned: dict[str, str] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise CompileError("search_option")
+        cleaned[key] = value
+    return cleaned
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -140,6 +154,8 @@ def compile_snapshot(
                 "pinned_addr": pinned.pinned_addr,
                 "secret": secret.reveal(),
                 "anthropic_version_default": row.anthropic_version_default,
+                "search_engine": row.search_engine,
+                "search_options": _search_options(row.search_options),
             }
         )
 

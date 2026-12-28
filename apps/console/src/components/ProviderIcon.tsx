@@ -24,6 +24,8 @@ const AWS =
 
 const PLUG = "M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z";
 
+const SEARCH = "M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16ZM21 21l-4.35-4.35";
+
 const MARKS: Record<ProviderName, { path: string; stroked?: boolean }> = {
   openai: { path: OPENAI },
   anthropic: { path: ANTHROPIC },
@@ -33,6 +35,7 @@ const MARKS: Record<ProviderName, { path: string; stroked?: boolean }> = {
   vertex_ai: { path: GOOGLE_CLOUD },
   bedrock: { path: AWS },
   bedrock_mantle: { path: AWS },
+  search: { path: SEARCH, stroked: true },
 };
 
 export interface ProviderIconProps extends SVGProps<SVGSVGElement> {

@@ -68,6 +68,9 @@ export const models = {
     yourNameLabel: "Your name",
     yourNameHint:
       "Apps send this in the model field. For example, Adeeb model. Leave it blank to keep using the provider id.",
+    engineLabel: "Engine",
+    searchModelHint:
+      "A search deployment is locked to search.query and this engine id. Add a route next. The route's public name is the tool name for POST /v1/search/{name}.",
     yourNamePlaceholder: "Adeeb model",
     projectLabel: "Project",
     projectHint: "Calls in this project use your name, and it still points at this model only.",

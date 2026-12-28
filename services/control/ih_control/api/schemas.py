@@ -17,6 +17,7 @@ Capability = Literal[
     "vision.ocr",
     "audio.transcribe",
     "audio.speech",
+    "search.query",
 ]
 ProviderName = Literal[
     "openai",
@@ -27,6 +28,7 @@ ProviderName = Literal[
     "vertex_ai",
     "bedrock",
     "bedrock_mantle",
+    "search",
 ]
 Environment = Literal["production", "development"]
 TeamRole = Literal["team_admin", "developer", "viewer"]
@@ -155,12 +157,20 @@ class CredentialCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     provider: ProviderName
     base_url: str = Field(default="", max_length=2048)
-    secret: str = Field(min_length=1, max_length=16384)
+    secret: str = Field(default="", max_length=16384)
     anthropic_version_default: str | None = Field(default=None, max_length=64)
     gcp_project: str | None = Field(default=None, max_length=64)
     gcp_location: str | None = Field(default=None, max_length=40)
     aws_region: str | None = Field(default=None, max_length=32)
     mantle_route: Literal["v1", "openai"] | None = None
+    search_engine: str | None = Field(default=None, max_length=64)
+    search_options: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def secret_present_for_model_providers(self):
+        if self.provider != "search" and len(self.secret) < 1:
+            raise ValueError("secret")
+        return self
 
 
 class TokenPrice(APIModel):
