@@ -82,6 +82,7 @@ export type ProviderName =
   | "vertex_ai"
   | "bedrock"
   | "bedrock_mantle"
+  | "meta"
   | "search";
 
 export const PROVIDERS: ProviderName[] = [
@@ -93,6 +94,7 @@ export const PROVIDERS: ProviderName[] = [
   "vertex_ai",
   "bedrock",
   "bedrock_mantle",
+  "meta",
   "search",
 ];
 

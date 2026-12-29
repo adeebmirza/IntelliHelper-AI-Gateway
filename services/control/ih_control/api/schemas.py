@@ -28,6 +28,7 @@ ProviderName = Literal[
     "vertex_ai",
     "bedrock",
     "bedrock_mantle",
+    "meta",
     "search",
 ]
 Environment = Literal["production", "development"]

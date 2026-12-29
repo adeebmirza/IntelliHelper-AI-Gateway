@@ -19,7 +19,7 @@ const RULES: { family: ModelFamily; needles: string[] }[] = [
   { family: "nvidia", needles: ["nvidia", "nemotron"] },
   { family: "deepseek", needles: ["deepseek"] },
   { family: "qwen", needles: ["qwen"] },
-  { family: "meta", needles: ["meta-llama", "meta/", "llama"] },
+  { family: "meta", needles: ["meta-llama", "meta/", "llama", "muse"] },
   { family: "kimi", needles: ["kimi", "moonshot"] },
   { family: "minimax", needles: ["minimax"] },
   { family: "glm", needles: ["glm", "zai-org"] },

@@ -1738,6 +1738,7 @@ components:
           - vertex_ai
           - bedrock
           - bedrock_mantle
+          - meta
           - search
           title: Provider
         base_url:
@@ -2201,6 +2202,7 @@ components:
           - vertex_ai
           - bedrock
           - bedrock_mantle
+          - meta
           - search
           title: Provider
         provider_model:

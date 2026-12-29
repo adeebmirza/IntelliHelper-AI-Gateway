@@ -27,6 +27,7 @@ export const providers = {
       "An Amazon Bedrock API key. The gateway calls bedrock-runtime with Authorization: Bearer. An IAM access key id is not this key.",
     bedrock_mantle:
       "An Amazon Bedrock API key. Most Mantle models use the /v1 prefix. Use /openai/v1 only when the model card says that path.",
+    meta: "A Meta Model API key. It starts with LLM_ and is sent as a bearer token to api.meta.ai.",
   },
   deleteConfirm: (name: string, extra: string) => `Delete “${name}”?${extra}`,
   deleteCascade: (count: string, modelWord: string) =>

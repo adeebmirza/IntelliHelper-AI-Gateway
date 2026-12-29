@@ -10,5 +10,6 @@ describe("model family", () => {
     expect(modelFamily("deepseek-ai/DeepSeek-V4-Pro")).toBe("deepseek");
     expect(modelFamily("openai/gpt-oss-120b")).toBe("openai");
     expect(modelFamily("Qwen/Qwen3-30B")).toBe("qwen");
+    expect(modelFamily("muse-spark-1.3")).toBe("meta");
   });
 });

@@ -23,6 +23,7 @@ export const PROVIDER_LABELS: Record<ProviderName, string> = {
   vertex_ai: "Google Vertex AI",
   bedrock: "Amazon Bedrock",
   bedrock_mantle: "Amazon Bedrock Mantle",
+  meta: "Meta API",
   search: "Search",
 };
 

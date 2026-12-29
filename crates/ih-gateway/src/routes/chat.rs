@@ -1565,11 +1565,7 @@ fn note_usage(
     };
     let usage = crate::usage::settle_usage(meter.estimated, body);
     let cost_micro_usd = rates_for(published, deployment_id, meter.capability).and_then(|rates| {
-        ih_core::charge_micro_usd(
-            &usage,
-            &rates,
-            matches!(family, ProtocolFamily::Openai),
-        )
+        ih_core::charge_micro_usd(&usage, &rates, matches!(family, ProtocolFamily::Openai))
     });
     if usage.source == UsageSource::Estimated {
         state.metrics.add_usage_estimated();
