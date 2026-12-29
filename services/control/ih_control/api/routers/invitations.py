@@ -17,11 +17,14 @@ from ih_control.api.support import (
     _created_by,
     _flush,
     _forbid,
+    _ip,
+    _limited,
     _need,
     _now,
     _org,
+    _record_failure,
 )
-from ih_control.auth.passwords import hash_password
+from ih_control.auth.passwords import hash_password, verify_password
 from ih_control.auth.rbac import Actor
 from ih_control.clock import iso_z as _iso
 from ih_control.db.models import (
@@ -61,12 +64,49 @@ def create_invitation(
             _forbid()
         if actor.team_roles.get(body.team_id) != "team_admin":
             _forbid()
+    email = body.email.strip().lower()
+    existing = db.scalar(select(User).where(User.email == email))
+    if (
+        existing is not None
+        and body.team_id is not None
+        and body.team_role is not None
+        and db.get(OrgMembership, (org_id, existing.id)) is not None
+    ):
+        membership = db.get(TeamMembership, (body.team_id, existing.id))
+        if membership is None:
+            membership = TeamMembership(
+                team_id=body.team_id,
+                user_id=existing.id,
+                role=body.team_role,
+                created_at=_now(),
+            )
+            db.add(membership)
+        else:
+            membership.role = body.team_role
+        _flush(db)
+        _audit(
+            db,
+            request,
+            actor,
+            action="team.member.write",
+            org_id=org_id,
+            target_type="team_membership",
+            target_id=str(existing.id),
+        )
+        return {
+            "id": None,
+            "email": existing.email,
+            "expires_at": None,
+            "token": None,
+            "user_id": str(existing.id),
+            "role": body.team_role,
+        }
     token, digest = new_invite_token()
     now = _now()
     row = Invitation(
         id=uuid7(),
         org_id=org_id,
-        email=body.email.strip().lower(),
+        email=email,
         org_role=body.org_role,
         team_id=body.team_id,
         team_role=body.team_role,
@@ -140,24 +180,44 @@ def accept_invitation(
         or row.expires_at <= now
     ):
         raise HTTPException(status_code=400, detail="invitation_invalid")
-    if db.scalar(select(User.id).where(User.email == row.email)) is not None:
-        raise HTTPException(status_code=409, detail="conflict")
-    user = User(
-        id=uuid7(),
-        email=row.email,
-        name=body.name,
-        password_hash=hash_password(body.password),
-        must_change_password=False,
-        disabled_at=None,
-        created_at=now,
-    )
-    db.add(user)
-    _flush(db)
-    db.add(OrgMembership(org_id=row.org_id, user_id=user.id, role=row.org_role, created_at=now))
-    if row.team_id is not None and row.team_role is not None:
-        db.add(
-            TeamMembership(team_id=row.team_id, user_id=user.id, role=row.team_role, created_at=now)
+    existing = db.scalar(select(User).where(User.email == row.email))
+    if existing is None:
+        user = User(
+            id=uuid7(),
+            email=row.email,
+            name=body.name,
+            password_hash=hash_password(body.password),
+            must_change_password=False,
+            disabled_at=None,
+            created_at=now,
         )
+        db.add(user)
+        _flush(db)
+    else:
+        if not existing.password_hash:
+            raise HTTPException(status_code=403, detail="sso_required")
+        redis = request.app.state.runtime.redis
+        ip_key, email_key = _limited(redis, _ip(request) or "unknown", row.email)
+        if existing.disabled_at is not None or not verify_password(
+            existing.password_hash, body.password
+        ):
+            _record_failure(redis, ip_key, email_key)
+            raise HTTPException(status_code=401, detail="invalid_credentials")
+        user = existing
+    if db.get(OrgMembership, (row.org_id, user.id)) is None:
+        db.add(
+            OrgMembership(org_id=row.org_id, user_id=user.id, role=row.org_role, created_at=now)
+        )
+    if row.team_id is not None and row.team_role is not None:
+        membership = db.get(TeamMembership, (row.team_id, user.id))
+        if membership is None:
+            db.add(
+                TeamMembership(
+                    team_id=row.team_id, user_id=user.id, role=row.team_role, created_at=now
+                )
+            )
+        else:
+            membership.role = row.team_role
     row.accepted_at = now
     _audit(
         db,

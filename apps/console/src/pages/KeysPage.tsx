@@ -36,8 +36,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
-import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
   Table,
   TableBody,
@@ -480,18 +480,20 @@ export function KeysPage() {
       {options.length > 0 ? (
         <div className="flex flex-wrap gap-4">
           <Field id="key-project" label={TEXT.keys.projectLabel}>
-            <NativeSelect
+            <Combobox
               id="key-project"
+              options={[
+                { value: ALL_KEYS, label: TEXT.keys.allApiKeys },
+                ...options.map((option) => ({
+                  value: option.project.id,
+                  label: option.label,
+                })),
+              ]}
               value={viewingAll ? ALL_KEYS : selectedId}
-              onChange={(event) => setProjectId(event.target.value)}
-            >
-              <option value={ALL_KEYS}>{TEXT.keys.allApiKeys}</option>
-              {options.map((option) => (
-                <option key={option.project.id} value={option.project.id}>
-                  {option.label}
-                </option>
-              ))}
-            </NativeSelect>
+              searchPlaceholder={TEXT.common.search}
+              emptyMessage={TEXT.common.noMatch}
+              onValueChange={setProjectId}
+            />
           </Field>
         </div>
       ) : null}
@@ -624,21 +626,21 @@ export function KeysPage() {
             ) : null}
             {!editing && viewingAll ? (
               <Field id="key-issue-project" label={TEXT.keys.projectLabel}>
-                <NativeSelect
+                <Combobox
                   id="key-issue-project"
+                  options={creatable.map((option) => ({
+                    value: option.project.id,
+                    label: option.label,
+                  }))}
                   value={issueProjectId}
-                  onChange={(event) => {
-                    setIssueProjectId(event.target.value);
+                  placeholder={TEXT.keys.projectLabel}
+                  searchPlaceholder={TEXT.common.search}
+                  emptyMessage={TEXT.common.noMatch}
+                  onValueChange={(next) => {
+                    setIssueProjectId(next);
                     setSelectedModels([]);
                   }}
-                  required
-                >
-                  {creatable.map((option) => (
-                    <option key={option.project.id} value={option.project.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </NativeSelect>
+                />
               </Field>
             ) : null}
             {editing ? null : (

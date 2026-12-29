@@ -25,8 +25,8 @@ import {
   UsersIcon,
   type IconProps,
 } from "../ui-kit/components/ui/icons";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Label } from "../ui-kit/components/ui/label";
-import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
   Sidebar,
   SidebarContent,
@@ -55,9 +55,9 @@ const GROUPS: {
   {
     label: TEXT.layout.nav.groups.callModel,
     links: [
-      { to: "/providers", label: TEXT.layout.nav.links.providers, icon: PlugIcon },
-      { to: "/search", label: TEXT.layout.nav.links.searchTools, icon: SearchIcon },
-      { to: "/models", label: TEXT.layout.nav.links.models, icon: BoxesIcon },
+      { to: "/providers", label: TEXT.layout.nav.links.providers, icon: PlugIcon, permission: "credential.read" },
+      { to: "/search", label: TEXT.layout.nav.links.searchTools, icon: SearchIcon, permission: "credential.read" },
+      { to: "/models", label: TEXT.layout.nav.links.models, icon: BoxesIcon, permission: "deployment.read" },
       { to: "/routes", label: TEXT.layout.nav.links.routes, icon: SplitIcon },
       { to: "/keys", label: TEXT.layout.nav.links.apiKeys, icon: KeyRoundIcon },
     ],
@@ -160,19 +160,15 @@ export function Layout() {
             ) : (
               <>
                 <Label htmlFor="org-switcher">{TEXT.layout.organization}</Label>
-                <NativeSelect
+                <Combobox
                   id="org-switcher"
-                  width="fit"
-                  className="min-w-48"
+                  className="w-56"
+                  options={orgs.map((org) => ({ value: org.id, label: org.name }))}
                   value={orgId ?? ""}
-                  onChange={(event) => setOrgId(event.target.value)}
-                >
-                  {orgs.map((org) => (
-                    <option key={org.id} value={org.id}>
-                      {org.name}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  searchPlaceholder={TEXT.common.search}
+                  emptyMessage={TEXT.common.noMatch}
+                  onValueChange={setOrgId}
+                />
               </>
             )}
             <ModeToggle />

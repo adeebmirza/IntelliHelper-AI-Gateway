@@ -405,3 +405,102 @@ def test_last_owner_cannot_be_removed(stack) -> None:
     user_id = me["id"]
     response = _call(client, csrf, "DELETE", f"/api/v1/orgs/{org_id}/memberships/{user_id}")
     assert response.status_code == 409
+
+
+def test_inviting_an_org_member_adds_them_to_the_team(stack) -> None:
+    client, _runtime, password = stack
+    csrf = _login(client, "owner@example.com", password)
+    _call(
+        client,
+        csrf,
+        "POST",
+        "/api/v1/me/password",
+        json={"current_password": password, "new_password": "replacement-password"},
+    )
+    me = client.get("/api/v1/me").json()
+    org_id = me["org_memberships"][0]["org_id"]
+    team_id = client.get(f"/api/v1/orgs/{org_id}/teams").json()[0]["id"]
+    invited = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/invitations",
+        json={"email": "second@example.com", "org_role": "member", "team_id": None, "team_role": None},
+    )
+    assert invited.status_code == 201, invited.text
+    accepted = client.post(
+        f"/api/v1/invitations/{invited.json()['id']}/accept",
+        json={"token": invited.json()["token"], "name": "Second", "password": "second-password-ok"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    added = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/invitations",
+        json={
+            "email": "second@example.com",
+            "org_role": "member",
+            "team_id": team_id,
+            "team_role": "developer",
+        },
+    )
+    assert added.status_code == 201, added.text
+    body = added.json()
+    assert body["token"] is None
+    assert body["user_id"] == accepted.json()["user_id"]
+    members = client.get(f"/api/v1/teams/{team_id}/members").json()
+    assert {"user_id": body["user_id"], "email": "second@example.com", "role": "developer"} in members
+
+
+def test_existing_account_joins_a_team_with_its_password(stack) -> None:
+    client, _runtime, password = stack
+    csrf = _login(client, "owner@example.com", password)
+    _call(
+        client,
+        csrf,
+        "POST",
+        "/api/v1/me/password",
+        json={"current_password": password, "new_password": "replacement-password"},
+    )
+    me = client.get("/api/v1/me").json()
+    org_id = me["org_memberships"][0]["org_id"]
+    team_id = client.get(f"/api/v1/orgs/{org_id}/teams").json()[0]["id"]
+    invited = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/invitations",
+        json={"email": "second@example.com", "org_role": "member", "team_id": None, "team_role": None},
+    )
+    token = invited.json()["token"]
+    accepted = client.post(
+        f"/api/v1/invitations/{invited.json()['id']}/accept",
+        json={"token": token, "name": "Second", "password": "second-password-ok"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    user_id = accepted.json()["user_id"]
+    removed = _call(client, csrf, "DELETE", f"/api/v1/orgs/{org_id}/memberships/{user_id}")
+    assert removed.status_code == 204, removed.text
+    again = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/invitations",
+        json={
+            "email": "second@example.com",
+            "org_role": "member",
+            "team_id": team_id,
+            "team_role": "viewer",
+        },
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["token"]
+    joined = client.post(
+        f"/api/v1/invitations/{again.json()['id']}/accept",
+        json={"token": again.json()["token"], "name": "Ignored", "password": "second-password-ok"},
+    )
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["user_id"] == user_id
+    members = client.get(f"/api/v1/teams/{team_id}/members").json()
+    assert {"user_id": user_id, "email": "second@example.com", "role": "viewer"} in members

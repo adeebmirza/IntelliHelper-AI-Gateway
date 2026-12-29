@@ -12,7 +12,7 @@ import { useSession } from "../session";
 
 import { Badge } from "../ui-kit/components/ui/badge";
 import { Button } from "../ui-kit/components/ui/button";
-import { NativeSelect } from "../ui-kit/components/ui/native-select";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import {
   Table,
   TableBody,
@@ -61,18 +61,21 @@ export function LogsPage() {
           ) : null}
 
           <Field id="logs-project" label={TEXT.logs.projectLabel}>
-            <NativeSelect
+            <Combobox
               id="logs-project"
+              options={[
+                { value: "", label: TEXT.logs.allProjects },
+                ...projects.map((project) => ({
+                  value: project.id,
+                  label: TEXT.logs.projectOption(project.name, project.environment),
+                })),
+              ]}
               value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-            >
-              <option value="">{TEXT.logs.allProjects}</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {TEXT.logs.projectOption(project.name, project.environment)}
-                </option>
-              ))}
-            </NativeSelect>
+              placeholder={TEXT.logs.allProjects}
+              searchPlaceholder={TEXT.common.search}
+              emptyMessage={TEXT.common.noMatch}
+              onValueChange={setProjectId}
+            />
           </Field>
 
           {page.loading ? <Loading rows={4} /> : null}

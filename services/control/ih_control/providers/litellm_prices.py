@@ -26,6 +26,7 @@ _SLUGS = {
     "bedrock_mantle": "bedrock_mantle",
     "openai": "openai",
     "anthropic": "anthropic",
+    "openrouter": "openrouter",
 }
 
 _cached_map: dict | None = None

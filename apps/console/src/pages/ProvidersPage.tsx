@@ -27,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import { PasswordInput } from "../ui-kit/components/ui/password-input";
@@ -46,6 +47,7 @@ const DEFAULT_BASE_URL: Partial<Record<ProviderName, string>> = {
   anthropic: "https://api.anthropic.com",
   google_ai_studio: "https://generativelanguage.googleapis.com/v1beta/openai",
   meta: "https://api.meta.ai/v1",
+  openrouter: "https://openrouter.ai/api/v1",
 };
 
 const SECRET_HINT: Partial<Record<ProviderName, string>> = {
@@ -54,6 +56,7 @@ const SECRET_HINT: Partial<Record<ProviderName, string>> = {
   bedrock: TEXT.providers.secretHints.bedrock,
   bedrock_mantle: TEXT.providers.secretHints.bedrock_mantle,
   meta: TEXT.providers.secretHints.meta,
+  openrouter: TEXT.providers.secretHints.openrouter,
 };
 
 export function ProvidersPage() {
@@ -70,15 +73,21 @@ export function ProvidersPage() {
   const [mantleRoute, setMantleRoute] = useState<"v1" | "openai">("v1");
   const [error, setError] = useState<string | null>(null);
 
-  const credentials = queryView(useCredentialsQuery(orgId));
-  const deployments = queryView(useDeploymentsQuery(orgId));
+  const canRead = Boolean(me && orgId && allowsAnyTeam(me, "credential.read", orgId));
+  const credentials = queryView(useCredentialsQuery(orgId, canRead));
+  const deployments = queryView(useDeploymentsQuery(orgId, canRead));
   const createCredential = useCreateCredentialMutation(orgId);
   const deleteCredential = useDeleteCredentialMutation(orgId);
   const canWrite = Boolean(me && orgId && allowsAnyTeam(me, "credential.create", orgId));
   const anthropic = provider === "anthropic" || provider === "anthropic_compatible";
   const vertex = provider === "vertex_ai";
   const bedrock = provider === "bedrock" || provider === "bedrock_mantle";
-  const fixedEndpoint = provider === "google_ai_studio" || provider === "meta" || vertex || bedrock;
+  const fixedEndpoint =
+    provider === "google_ai_studio" ||
+    provider === "meta" ||
+    provider === "openrouter" ||
+    vertex ||
+    bedrock;
   const listed = (credentials.data ?? []).filter((credential) => credential.provider !== "search");
 
   const modelCount = new Map<string, number>();
@@ -165,11 +174,14 @@ export function ProvidersPage() {
         ) : null}
       </div>
 
-      {credentials.loading ? <Loading /> : null}
-      {credentials.error ? <ErrorBanner message={credentials.error} onRetry={credentials.reload} /> : null}
+      {!canRead ? <EmptyState>{TEXT.providers.restricted}</EmptyState> : null}
+      {canRead && credentials.loading ? <Loading /> : null}
+      {canRead && credentials.error ? (
+        <ErrorBanner message={credentials.error} onRetry={credentials.reload} />
+      ) : null}
       {error && !adding ? <FormError>{error}</FormError> : null}
 
-      {!credentials.loading && !credentials.error && listed.length === 0 ? (
+      {canRead && !credentials.loading && !credentials.error && listed.length === 0 ? (
         <EmptyState>{TEXT.providers.empty}</EmptyState>
       ) : null}
 
@@ -244,17 +256,18 @@ export function ProvidersPage() {
             <Field id="credential-provider" label={TEXT.providers.dialog.apiLabel}>
               <div className="flex items-center gap-2">
                 <ProviderIcon provider={provider} className="size-5 shrink-0" />
-                <NativeSelect
+                <Combobox
                   id="credential-provider"
+                  options={PROVIDERS.filter((value) => value !== "search").map((value) => ({
+                    value,
+                    label: providerLabel(value),
+                    keywords: [value],
+                  }))}
                   value={provider}
-                  onChange={(event) => chooseProvider(event.target.value as ProviderName)}
-                >
-                  {PROVIDERS.filter((value) => value !== "search").map((value) => (
-                    <option key={value} value={value}>
-                      {providerLabel(value)}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  searchPlaceholder={TEXT.providers.dialog.searchApis}
+                  emptyMessage={TEXT.providers.dialog.noApiMatch}
+                  onValueChange={(next) => chooseProvider(next as ProviderName)}
+                />
               </div>
             </Field>
             {vertex ? (

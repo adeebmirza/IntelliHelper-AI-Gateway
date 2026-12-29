@@ -78,7 +78,8 @@ pub fn credential_family(provider: CredentialProvider) -> DeploymentFamily {
         | CredentialProvider::VertexAi
         | CredentialProvider::Bedrock
         | CredentialProvider::BedrockMantle
-        | CredentialProvider::Meta => DeploymentFamily::Openai,
+        | CredentialProvider::Meta
+        | CredentialProvider::Openrouter => DeploymentFamily::Openai,
         CredentialProvider::Anthropic | CredentialProvider::AnthropicCompatible => {
             DeploymentFamily::Anthropic
         }

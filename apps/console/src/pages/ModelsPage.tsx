@@ -47,6 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -271,7 +272,8 @@ export function ModelsPage() {
   const [imageAsk, setImageAsk] = useState<ImageAsk | null>(null);
   const [checkingKey, setCheckingKey] = useState<string | null>(null);
 
-  const credentials = queryView(useCredentialsQuery(orgId));
+  const canCredentials = Boolean(me && orgId && allowsAnyTeam(me, "credential.read", orgId));
+  const credentials = queryView(useCredentialsQuery(orgId, canCredentials));
   const deployments = queryView(useDeploymentsQuery(orgId));
   const routes = queryView(useRoutesQuery(orgId));
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
@@ -291,7 +293,8 @@ export function ModelsPage() {
   const priceIndex = useMemo(() => latestPriceIndex(prices.data ?? []), [prices.data]);
 
   const rows = (deployments.data ?? []).filter((deployment) => {
-    if (providers.get(deployment.credential_id)?.provider === "search") {
+    const providerName = providers.get(deployment.credential_id)?.provider;
+    if (providerName === "search" || deployment.capability === "search.query") {
       return false;
     }
     if (providerId && deployment.credential_id !== providerId) {
@@ -519,39 +522,51 @@ export function ModelsPage() {
         ) : null}
       </div>
 
-      {credentials.loading || deployments.loading ? <Loading /> : null}
-      {credentials.error ? <ErrorBanner message={credentials.error} onRetry={credentials.reload} /> : null}
+      {(canCredentials && credentials.loading) || deployments.loading ? <Loading /> : null}
+      {canCredentials && credentials.error ? (
+        <ErrorBanner message={credentials.error} onRetry={credentials.reload} />
+      ) : null}
       {deployments.error ? <ErrorBanner message={deployments.error} onRetry={deployments.reload} /> : null}
 
-      {!credentials.loading && !credentials.error && modelCredentials.length === 0 ? (
-        <EmptyState>{TEXT.models.emptyNoProvider}</EmptyState>
+      {!deployments.loading &&
+      !deployments.error &&
+      rows.length === 0 &&
+      (!canCredentials || (!credentials.loading && !credentials.error && modelCredentials.length === 0)) ? (
+        <EmptyState>
+          {canCredentials && modelCredentials.length === 0
+            ? TEXT.models.emptyNoProvider
+            : TEXT.models.emptyNoModels}
+        </EmptyState>
       ) : null}
 
-      {modelCredentials.length > 0 ? (
+      {modelCredentials.length > 0 || rows.length > 0 ? (
         <div className="flex flex-wrap gap-4">
+          {modelCredentials.length > 0 ? (
           <Field id="model-provider" label={TEXT.models.providerFilterLabel}>
             <div className="flex items-center gap-2">
               <ProviderIcon
                 provider={providers.get(providerId)?.provider ?? ""}
                 className="size-5 shrink-0"
               />
-              <NativeSelect
+              <Combobox
                 id="model-provider"
+                options={[
+                  { value: "", label: TEXT.models.allProviders },
+                  ...modelCredentials.map((credential) => ({
+                    value: credential.id,
+                    label: credential.name,
+                    keywords: [providers.get(credential.id)?.provider ?? ""],
+                  })),
+                ]}
                 value={providerId}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  setParams(next ? { provider: next } : {});
-                }}
-              >
-                <option value="">{TEXT.models.allProviders}</option>
-                {modelCredentials.map((credential) => (
-                  <option key={credential.id} value={credential.id}>
-                    {credential.name}
-                  </option>
-                ))}
-              </NativeSelect>
+                placeholder={TEXT.models.allProviders}
+                searchPlaceholder={TEXT.common.search}
+                emptyMessage={TEXT.common.noMatch}
+                onValueChange={(next) => setParams(next ? { provider: next } : {})}
+              />
             </div>
           </Field>
+          ) : null}
           <Field id="model-filter" label={TEXT.models.findLabel}>
             <Input
               id="model-filter"
@@ -685,11 +700,23 @@ export function ModelsPage() {
                     provider={providers.get(draft.credentialId)?.provider ?? ""}
                     className="size-5 shrink-0"
                   />
-                  <NativeSelect
+                  <Combobox
                     id="deployment-credential"
+                    options={[
+                      { value: "", label: TEXT.models.dialog.selectProvider },
+                      ...modelCredentials.map((credential) => ({
+                        value: credential.id,
+                        label: credential.name,
+                        keywords: [credential.provider],
+                      })),
+                    ]}
                     value={draft.credentialId}
-                    onChange={(event) => {
-                      const selected = providers.get(event.target.value);
+                    placeholder={TEXT.models.dialog.selectProvider}
+                    searchPlaceholder={TEXT.common.search}
+                    emptyMessage={TEXT.common.noMatch}
+                    disabled={draft.mode === "edit"}
+                    onValueChange={(next) => {
+                      const selected = providers.get(next);
                       const search = selected?.provider === "search";
                       const providerModel = search
                         ? (selected?.search_engine ?? "")
@@ -697,7 +724,7 @@ export function ModelsPage() {
                           ? ""
                           : draft.providerModel;
                       patchDraft({
-                        credentialId: event.target.value,
+                        credentialId: next,
                         providerModel,
                         alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel) : draft.alias,
                         capability: search ? "search.query" : draft.mode === "add" ? "text.chat" : draft.capability,
@@ -705,16 +732,7 @@ export function ModelsPage() {
                         ...(draft.mode === "add" ? priceDraft(undefined) : {}),
                       });
                     }}
-                    required
-                    disabled={draft.mode === "edit"}
-                  >
-                    <option value="">{TEXT.models.dialog.selectProvider}</option>
-                    {modelCredentials.map((credential) => (
-                      <option key={credential.id} value={credential.id}>
-                        {credential.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
+                  />
                 </div>
               </Field>
               {providers.get(draft.credentialId)?.provider === "search" ? (
@@ -834,19 +852,21 @@ export function ModelsPage() {
                   label={TEXT.models.dialog.projectLabel}
                   hint={TEXT.models.dialog.projectHint}
                 >
-                  <NativeSelect
+                  <Combobox
                     id="deployment-project"
+                    options={[
+                      { value: "", label: TEXT.models.dialog.selectProject },
+                      ...projects.map((project) => ({
+                        value: project.id,
+                        label: project.name,
+                      })),
+                    ]}
                     value={draft.projectId}
-                    onChange={(event) => patchDraft({ projectId: event.target.value })}
-                    required
-                  >
-                    <option value="">{TEXT.models.dialog.selectProject}</option>
-                    {projects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </NativeSelect>
+                    placeholder={TEXT.models.dialog.selectProject}
+                    searchPlaceholder={TEXT.common.search}
+                    emptyMessage={TEXT.common.noMatch}
+                    onValueChange={(next) => patchDraft({ projectId: next })}
+                  />
                 </Field>
               ) : null}
               {draft.alias.trim() && draft.deploymentId ? (
@@ -1042,29 +1062,31 @@ function ModelPicker({
       hint={note ?? TEXT.models.modelPicker.defaultHint}
     >
       {useMenu ? (
-        <NativeSelect
+        <Combobox
           id="deployment-model"
+          options={[
+            ...models.map((model) => ({
+              value: model.id,
+              label: modelOption(model),
+              keywords: [model.id, model.label],
+            })),
+            { value: "__typed__", label: TEXT.models.modelPicker.typeAnId },
+          ]}
           value={draft.providerModel}
-          required
-          onChange={(event) => {
-            if (event.target.value === "__typed__") {
+          placeholder={TEXT.models.modelPicker.selectModel}
+          searchPlaceholder={TEXT.models.modelPicker.searchModels}
+          emptyMessage={TEXT.models.modelPicker.noMatch}
+          onValueChange={(next) => {
+            if (next === "__typed__") {
               onType();
               return;
             }
-            const model = models.find((item) => item.id === event.target.value);
+            const model = models.find((item) => item.id === next);
             if (model) {
               onPick(model);
             }
           }}
-        >
-          <option value="">{TEXT.models.modelPicker.selectModel}</option>
-          {models.map((model) => (
-            <option key={model.id} value={model.id}>
-              {modelOption(model)}
-            </option>
-          ))}
-          <option value="__typed__">{TEXT.models.modelPicker.typeAnId}</option>
-        </NativeSelect>
+        />
       ) : (
         <div className="flex flex-col gap-2">
           <Input

@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { Capability, Environment, Period, ScopeType, UsageRow } from "../../../types";
+import type { Capability, Environment, Period, ScopeType, TeamRole, UsageRow } from "../../../types";
 import { rest } from "../../api/singleton";
 import { loadScopeCatalog, loadTeamsWithProjects } from "../../catalog";
 import { queryKeys } from "../../query-keys";
@@ -35,6 +35,24 @@ export function useCreateTeamMutation(orgId: string | null) {
       await client.invalidateQueries({ queryKey: queryKeys.teams(orgId) });
       await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
       await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+    },
+  });
+}
+
+export function useCreateInvitationMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { email: string; teamId: string; teamRole: TeamRole }) =>
+      rest.createInvitation(orgId as string, {
+        email: body.email,
+        org_role: "member",
+        team_id: body.teamId,
+        team_role: body.teamRole,
+      }),
+    onSuccess: async (created, body) => {
+      if (created.user_id) {
+        await client.invalidateQueries({ queryKey: queryKeys.teamMembers(body.teamId) });
+      }
     },
   });
 }
@@ -309,18 +327,18 @@ export function usePutRouteMutation(orgId: string | null) {
   });
 }
 
-export function useRateLimitsQuery(scopeType: ScopeType, scopeId: string) {
+export function useRateLimitsQuery(scopeType: ScopeType, scopeId: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.rateLimits(scopeType, scopeId),
-    enabled: enabledId(scopeId),
+    enabled: enabled && enabledId(scopeId),
     queryFn: () => rest.rateLimits(scopeType, scopeId),
   });
 }
 
-export function useBudgetsQuery(scopeType: ScopeType, scopeId: string) {
+export function useBudgetsQuery(scopeType: ScopeType, scopeId: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.budgets(scopeType, scopeId),
-    enabled: enabledId(scopeId),
+    enabled: enabled && enabledId(scopeId),
     queryFn: () => rest.budgets(scopeType, scopeId),
   });
 }

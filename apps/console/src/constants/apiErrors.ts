@@ -25,6 +25,7 @@ export const API_ERROR_MESSAGES = {
   project: "Choose the project that should answer this name.",
   last_owner: "The last owner cannot be removed.",
   conflict: "That value is already used.",
+  invitation_invalid: "This invitation link is invalid or has expired.",
   rate_limited: "Too many attempts. Try again in a few minutes.",
   rate_limit_unavailable: "Sign-in is unavailable right now. Try again shortly.",
   sso_required: "This organization signs in with SSO. Continue with your identity provider.",
@@ -35,6 +36,7 @@ export const API_ERROR_MESSAGES = {
   aws_region: "Enter an AWS region, such as us-east-1.",
   mantle_route: "Choose the Bedrock Mantle path prefix.",
   studio_key: "Paste a Gemini API key from Google AI Studio. A service-account file is not that key.",
+  openrouter_key: "Paste an OpenRouter API key. It starts with sk-or-v1-.",
   vertex_key: "Paste a Google access token, or a service-account JSON key.",
   vertex_account:
     "That service-account key must include a client email and a PKCS#8 private key, and it must use Google's token endpoint.",

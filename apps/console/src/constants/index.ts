@@ -1,6 +1,6 @@
 import { app, layout, showOnce } from "./app";
 import { audit } from "./audit";
-import { changePassword, login } from "./auth";
+import { changePassword, join, login } from "./auth";
 import {
   common,
   errorBoundary,
@@ -30,6 +30,7 @@ export const TEXT = {
   home,
   login,
   changePassword,
+  join,
   keys,
   teams,
   projects,

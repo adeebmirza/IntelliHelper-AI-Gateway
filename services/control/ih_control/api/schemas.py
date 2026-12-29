@@ -29,6 +29,7 @@ ProviderName = Literal[
     "bedrock",
     "bedrock_mantle",
     "meta",
+    "openrouter",
     "search",
 ]
 Environment = Literal["production", "development"]

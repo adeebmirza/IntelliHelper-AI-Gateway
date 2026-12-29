@@ -1747,6 +1747,7 @@ components:
           - bedrock
           - bedrock_mantle
           - meta
+          - openrouter
           - search
           title: Provider
         base_url:
@@ -2211,6 +2212,7 @@ components:
           - bedrock
           - bedrock_mantle
           - meta
+          - openrouter
           - search
           title: Provider
         provider_model:

@@ -24,6 +24,7 @@ export const PROVIDER_LABELS: Record<ProviderName, string> = {
   bedrock: "Amazon Bedrock",
   bedrock_mantle: "Amazon Bedrock Mantle",
   meta: "Meta API",
+  openrouter: "OpenRouter",
   search: "Search",
 };
 

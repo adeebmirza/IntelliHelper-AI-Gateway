@@ -19,3 +19,17 @@ export const changePassword = {
   newHint: "At least 12 characters.",
   save: "Save password",
 } as const;
+
+export const join = {
+  title: "Join a team",
+  description:
+    "Choose the name and password you will use to sign in. If you already have an account, enter that password.",
+  nameLabel: "Name",
+  passwordLabel: "Password",
+  passwordHint: "At least 12 characters.",
+  submit: "Join",
+  missingToken: "Open the full invitation link. The token is part of the address.",
+  successTitle: "You joined",
+  success: "Sign in with the email from the invitation.",
+  signIn: "Sign in",
+} as const;

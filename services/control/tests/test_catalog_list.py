@@ -29,6 +29,24 @@ def test_nebius_id_keeps_its_slash_and_uses_litellm():
     assert stamped["models"][0]["output_micro_usd_per_mtok"] == 2_400_000
 
 
+def test_openrouter_price_keeps_the_vendor_slash():
+    stamped = attach_litellm_prices(
+        {"mode": "list", "price_source": "none", "note": "", "models": []},
+        provider="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        price_table={
+            "openrouter/anthropic/claude-sonnet-4": {
+                "litellm_provider": "openrouter",
+                "mode": "chat",
+                "input_cost_per_token": 3e-06,
+                "output_cost_per_token": 1.5e-05,
+            }
+        },
+    )
+    assert stamped["models"][0]["id"] == "anthropic/claude-sonnet-4"
+    assert stamped["models"][0]["input_micro_usd_per_mtok"] == 3_000_000
+
+
 def test_bedrock_dropdown_comes_from_litellm_map():
     table = {
         "bedrock/anthropic.claude-3-5-haiku-20241022-v1:0": {
