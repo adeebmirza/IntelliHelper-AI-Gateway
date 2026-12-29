@@ -220,10 +220,14 @@ async fn a_later_revision_still_dials_the_pin_and_not_the_metadata_address() {
     );
     let recorded = stack.mock.requests.lock().unwrap();
     let head = recorded.last().unwrap().head.to_ascii_lowercase();
-    assert!(
-        head.contains(&format!("host: {METADATA}")),
-        "the later revision still sends the credential name as a header only: {head}"
-    );
+    let host = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        (name == "host").then(|| value.trim().to_string())
+    });
+    let host = host.expect("host header");
+    let (name, port) = host.split_once(':').unwrap_or((host.as_str(), ""));
+    assert_eq!(name, METADATA.to_ascii_lowercase());
+    assert!(port.parse::<u16>().is_ok(), "host header: {host}");
 }
 
 #[test]

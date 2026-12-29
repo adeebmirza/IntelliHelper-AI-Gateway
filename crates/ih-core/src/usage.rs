@@ -6,6 +6,7 @@ use crate::{open_snapshot, seal_snapshot, Usage, UsageSource};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -320,16 +321,22 @@ impl<S: UsageStore> Pipeline<S> {
     }
 
     pub fn drain(&mut self, now_unix: i64) -> Result<(), ApplyError> {
-        let rows = decode_rows(&self.spill.plain);
-        let (keep, old) = split_age(&rows, now_unix);
-        self.dropped_old += old;
-        if keep.is_empty() {
-            self.spill = SpillFile::new();
-            if let Some(path) = &self.spill_path {
-                let _ = std::fs::remove_file(path);
-            }
-            return Ok(());
+        let (usage, meta, expired) = self.peek_spill(now_unix);
+        if !usage.is_empty() {
+            self.store.apply(&usage)?;
         }
+        if !meta.is_empty() {
+            self.store.apply_meta(&meta)?;
+        }
+        self.discard_spill(expired);
+        Ok(())
+    }
+
+    /// Rows still in the spill, minus ones older than the retention window.
+    /// Does not delete the file. `expired` is how many rows were skipped.
+    pub fn peek_spill(&self, now_unix: i64) -> (Vec<UsageRecord>, Vec<RequestMeta>, u64) {
+        let rows = decode_rows(&self.spill.plain);
+        let (keep, expired) = split_age(&rows, now_unix);
         let mut usage = Vec::new();
         let mut meta = Vec::new();
         for row in keep {
@@ -338,17 +345,16 @@ impl<S: UsageStore> Pipeline<S> {
                 SpillRow::Meta(row) => meta.push(row),
             }
         }
-        if !usage.is_empty() {
-            self.store.apply(&usage)?;
-        }
-        if !meta.is_empty() {
-            self.store.apply_meta(&meta)?;
-        }
+        (usage, meta, expired)
+    }
+
+    /// Drop the in-memory spill and its file after those rows are durable.
+    pub fn discard_spill(&mut self, expired: u64) {
+        self.dropped_old += expired;
         self.spill = SpillFile::new();
         if let Some(path) = &self.spill_path {
             let _ = std::fs::remove_file(path);
         }
-        Ok(())
     }
 
     fn spill_records(&mut self, batch: &[UsageRecord]) {
@@ -379,35 +385,61 @@ impl<S: UsageStore> Pipeline<S> {
         let nonce = fresh_nonce();
         self.spill.sealed = seal_snapshot(&self.master, 1, 0, 1, &nonce, &self.spill.plain);
         if let Some(path) = &self.spill_path {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if std::fs::write(path, &self.spill.sealed).is_ok() {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if let Ok(meta) = std::fs::metadata(path) {
-                        let mut perms = meta.permissions();
-                        perms.set_mode(0o600);
-                        let _ = std::fs::set_permissions(path, perms);
-                    }
-                }
-            }
+            let _ = write_sealed(path, &self.spill.sealed);
         }
     }
 }
 
+/// Eight random bytes identify this process. A counter fills the rest, so a
+/// restart cannot repeat a nonce under the same master key.
 fn fresh_nonce() -> [u8; 12] {
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    static PREFIX: OnceLock<[u8; 8]> = OnceLock::new();
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let prefix = PREFIX.get_or_init(|| {
+        let mut bytes = [0u8; 8];
+        if getrandom::getrandom(&mut bytes).is_err() {
+            let tick = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos() as u64)
+                .unwrap_or(0);
+            let mixed = tick
+                ^ u64::from(std::process::id()).wrapping_shl(17)
+                ^ (&bytes as *const u8 as u64);
+            bytes = mixed.to_le_bytes();
+        }
+        bytes
+    });
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tick = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos() as u64)
-        .unwrap_or(0);
     let mut nonce = [0u8; 12];
-    nonce[..8].copy_from_slice(&n.to_le_bytes());
-    nonce[8..].copy_from_slice(&(tick as u32).to_le_bytes());
+    nonce[..8].copy_from_slice(prefix);
+    nonce[8..].copy_from_slice(&(n as u32).to_le_bytes());
     nonce
+}
+
+fn write_sealed(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut tmp_name = path.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp_name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    use std::io::Write;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
 }
 
 /// One spill line. Metadata only in both kinds; a body never reaches this file.

@@ -472,6 +472,7 @@ fn build_published(
     snapshot: Snapshot,
     replicas: u64,
     degraded: bool,
+    previous: Option<&ih_core::Books>,
 ) -> Result<Published, BootError> {
     let routes =
         compile_routes(&snapshot).map_err(|err| BootError::SnapshotRoutes(err.as_str()))?;
@@ -552,7 +553,7 @@ fn build_published(
         })
         .collect();
     Ok(Published {
-        limits: books_for(&snapshot, replicas, degraded),
+        limits: books_for(&snapshot, replicas, degraded, previous),
         snapshot: Arc::new(snapshot),
         keys,
         routes,
@@ -561,7 +562,12 @@ fn build_published(
     })
 }
 
-fn books_for(snapshot: &Snapshot, replicas: u64, degraded: bool) -> Books {
+fn books_for(
+    snapshot: &Snapshot,
+    replicas: u64,
+    degraded: bool,
+    previous: Option<&Books>,
+) -> Books {
     let specs = snapshot
         .limits
         .iter()
@@ -582,7 +588,7 @@ fn books_for(snapshot: &Snapshot, replicas: u64, degraded: bool) -> Books {
                 .map(|value| u32::try_from(value.get()).unwrap_or(u32::MAX)),
         })
         .collect();
-    Books::from_specs(replicas, specs, degraded)
+    Books::from_specs_sharing(replicas, specs, degraded, previous)
 }
 
 fn adopt_live_lanes(previous: &Published, built: &mut Published) {
@@ -594,7 +600,10 @@ fn adopt_live_lanes(previous: &Published, built: &mut Published) {
         let Some(new) = built.lanes.get(&id) else {
             continue;
         };
-        if old.provider_model == new.provider_model && same_upstream(&old.upstream, &new.upstream) {
+        if old.provider_model == new.provider_model
+            && old.version_default == new.version_default
+            && same_upstream(&old.upstream, &new.upstream)
+        {
             built.lanes.insert(id, Arc::clone(old));
         }
     }
@@ -604,6 +613,7 @@ fn same_upstream(left: &UpstreamTarget, right: &UpstreamTarget) -> bool {
     left.pinned == right.pinned
         && left.tls == right.tls
         && left.server_name == right.server_name
+        && left.host_header == right.host_header
         && left.base_path == right.base_path
         && left.provider == right.provider
         && left.deployment_id == right.deployment_id
@@ -630,12 +640,20 @@ impl State {
     }
 
     pub fn try_publish(&self, snapshot: Snapshot) -> Result<(), BootError> {
-        let mut built = build_published(snapshot, self.replica_count, !self.redis_configured)?;
-        if let Some(current) = self.published() {
+        let current = self.published();
+        let mut built =
+            build_published(snapshot, self.replica_count, !self.redis_configured, None)?;
+        if let Some(current) = &current {
             if built.snapshot.revision <= current.snapshot.revision {
                 return Ok(());
             }
-            adopt_live_lanes(&current, &mut built);
+            built.limits = books_for(
+                &built.snapshot,
+                self.replica_count,
+                !self.redis_configured,
+                Some(&current.limits),
+            );
+            adopt_live_lanes(current, &mut built);
         }
         let built = Arc::new(built);
         self.metrics.set_deployment(min_deployment(&built));
@@ -772,6 +790,7 @@ impl Config {
                 snapshot,
                 replica_count,
                 !redis_configured,
+                None,
             )?)),
             None => None,
         };

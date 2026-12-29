@@ -157,6 +157,9 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
         .filter(|value| !value.is_empty())
         .map(|value| value.replace("postgresql+psycopg://", "postgresql://"));
     let mut client = None;
+    if let Some(url) = &database {
+        let _ = replay_spill(url, &mut client, &mut pipeline);
+    }
     while let Ok(message) = rx.recv() {
         let _held = block.lock().unwrap_or_else(|err| err.into_inner());
         match message {
@@ -182,7 +185,7 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                                 &rows,
                                 &metrics,
                             );
-                            let _ = ack.send(pipeline.drain(now_unix()).is_ok());
+                            let _ = ack.send(finish_drain(&database, &mut client, &mut pipeline));
                             usage.clear();
                             rows.clear();
                         }
@@ -225,7 +228,7 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                                 &rows,
                                 &metrics,
                             );
-                            let _ = ack.send(pipeline.drain(now_unix()).is_ok());
+                            let _ = ack.send(finish_drain(&database, &mut client, &mut pipeline));
                             rows.clear();
                         }
                         Err(_) => break,
@@ -236,7 +239,7 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                 }
             }
             Msg::Drain(ack) => {
-                let _ = ack.send(pipeline.drain(now_unix()).is_ok());
+                let _ = ack.send(finish_drain(&database, &mut client, &mut pipeline));
             }
         }
         metrics.set_usage_spill(pipeline.spilled());
@@ -319,6 +322,39 @@ fn set_body_object_key(
     Err(ApplyError::Unavailable)
 }
 
+fn finish_drain(
+    database: &Option<String>,
+    client: &mut Option<Client>,
+    pipeline: &mut Pipeline<MemoryUsage>,
+) -> bool {
+    if let Some(url) = database {
+        return replay_spill(url, client, pipeline);
+    }
+    pipeline.drain(now_unix()).is_ok()
+}
+
+fn replay_spill(
+    url: &str,
+    client: &mut Option<Client>,
+    pipeline: &mut Pipeline<MemoryUsage>,
+) -> bool {
+    let (usage, rows, expired) = pipeline.peek_spill(now_unix());
+    if usage.is_empty() && rows.is_empty() {
+        pipeline.discard_spill(expired);
+        return true;
+    }
+    match postgres_apply(client, url, &usage, &rows) {
+        Ok(_) => {
+            pipeline.discard_spill(expired);
+            true
+        }
+        Err(_) => {
+            *client = None;
+            false
+        }
+    }
+}
+
 fn apply_batch(
     database: &Option<String>,
     client: &mut Option<Client>,
@@ -329,7 +365,10 @@ fn apply_batch(
 ) {
     if let Some(url) = database {
         match postgres_apply(client, url, usage, rows) {
-            Ok(_) => return,
+            Ok(_) => {
+                let _ = replay_spill(url, client, pipeline);
+                return;
+            }
             Err(err) => {
                 *client = None;
                 pipeline.store_mut().fail_with(Some(err));

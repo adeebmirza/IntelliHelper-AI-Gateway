@@ -488,17 +488,6 @@ pub async fn forward(
     let mut rng = rng_seed();
     let first_roll = xorshift(&mut rng);
     let mut reuse_roll = Some(first_roll);
-    let limit_gates = target_gates(&published, &route.targets, &[], &[], &[]);
-    let priced = match choose(
-        route.strategy,
-        &route.targets,
-        &limit_gates,
-        None,
-        first_roll,
-    ) {
-        Pick::Use(index) | Pick::Force(index) => Some(route.targets[index].deployment_id),
-        Pick::None => None,
-    };
     if let Err(err) = apply_limits(
         &state,
         &published,
@@ -509,7 +498,6 @@ pub async fn forward(
             route,
             bytes: &bytes,
             scanned: &scanned,
-            deployment_id: priced,
         },
     ) {
         return fail(
@@ -1355,7 +1343,6 @@ struct LimitRequest<'a> {
     route: &'a CompiledRoute,
     bytes: &'a [u8],
     scanned: &'a Scan<'a>,
-    deployment_id: Option<Uuid>,
 }
 
 fn apply_limits(
@@ -1386,7 +1373,6 @@ fn apply_limits(
         published,
         key,
         request.route,
-        request.deployment_id,
         request.bytes.len() as u64,
         output_tokens,
     );
@@ -1421,7 +1407,6 @@ pub(crate) fn budget_charge(
     published: &Published,
     key: &AuthenticatedKey,
     route: &CompiledRoute,
-    deployment_id: Option<Uuid>,
     body_bytes: u64,
     output_tokens: u64,
 ) -> (u64, bool) {
@@ -1437,40 +1422,50 @@ pub(crate) fn budget_charge(
     if !applies {
         return (0, false);
     }
-    let Some(deployment_id) = deployment_id else {
+    if route.targets.is_empty() {
         return (0, true);
-    };
-    let Some(deployment) = published
+    }
+    let mut highest = 0u64;
+    for target in &route.targets {
+        let Some(charge) = deployment_charge(
+            published,
+            route,
+            target.deployment_id,
+            body_bytes,
+            output_tokens,
+        ) else {
+            return (0, true);
+        };
+        highest = highest.max(charge);
+    }
+    (highest, false)
+}
+
+fn deployment_charge(
+    published: &Published,
+    route: &CompiledRoute,
+    deployment_id: Uuid,
+    body_bytes: u64,
+    output_tokens: u64,
+) -> Option<u64> {
+    let deployment = published
         .snapshot
         .deployments
         .iter()
-        .find(|item| item.id == deployment_id)
-    else {
-        return (0, true);
-    };
-    let Some(credential) = published
+        .find(|item| item.id == deployment_id)?;
+    let credential = published
         .snapshot
         .credentials
         .iter()
-        .find(|item| item.id == deployment.credential_id)
-    else {
-        return (0, true);
-    };
-    let Some(price) = published.snapshot.prices.iter().find(|price| {
+        .find(|item| item.id == deployment.credential_id)?;
+    let price = published.snapshot.prices.iter().find(|price| {
         price.provider == credential.provider.to_string()
             && price.provider_model == deployment.provider_model
             && price.capability == route.capability
-    }) else {
-        return (0, true);
-    };
-    let input = body_bytes / 4;
-    let output = output_tokens;
+    })?;
     let input_rate = price.input_micro_usd_per_mtok.unwrap_or(0);
     let output_rate = price.output_micro_usd_per_mtok.unwrap_or(0);
-    (
-        ceil_micro(input, input_rate) + ceil_micro(output, output_rate),
-        false,
-    )
+    Some(ceil_micro(body_bytes / 4, input_rate) + ceil_micro(output_tokens, output_rate))
 }
 
 fn uuid_eq(id: Uuid, scope: &str) -> bool {

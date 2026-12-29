@@ -589,7 +589,7 @@ flowchart LR
   REQ -->|opt-in body, separate 32 MiB budget| BODY[Body queue]
   CH --> BAT[Usage task]
   BODY --> BAT
-  BAT -->|COPY staging, merge on request_id| PG[(usage_events)]
+  BAT -->|COPY session temp table, merge on request_id| PG[(usage_events)]
   BAT -->|additive delta for new request_ids| ROLL[(usage_rollups)]
   BAT -->|redact, encrypt, PUT| OBJ[(object storage)]
 ```
@@ -598,7 +598,7 @@ The request task never touches Postgres or Redis. It `try_send`s a `UsageEvent` 
 
 Write path:
 
-1. `COPY` the batch into `usage_events_staging` (unlogged, truncated at the start of each batch, not a system of record).
+1. `COPY` the batch into a session-local temporary table `usage_apply_batch` (`CREATE TEMP TABLE ... ON COMMIT DROP`, not the shared `usage_events_staging` table). Two appliers cannot truncate each other's rows. The table is not a system of record.
 2. `INSERT INTO usage_request_ids (request_id, created_at) SELECT ... ON CONFLICT (request_id) DO NOTHING RETURNING request_id`, then insert only those returned ids into the day's `usage_events` partition. Postgres will not enforce `UNIQUE (request_id)` on a table partitioned by `created_at`, because a unique constraint on a partitioned table must include the partition key. The idempotency key therefore lives in the non-partitioned `usage_request_ids` table.
 3. Apply **additive** rollup deltas only for those newly inserted `request_id`s. A retried batch whose `COPY` succeeded and whose connection died before the ack does not double-count.
 4. An hourly control-plane job **replaces** the open minute and the previous hour in `usage_rollups` by summing `usage_events`. It does not add a second time on top of the live deltas for those windows. A crash between the event insert and the rollup is repaired. The in-process aggregator is a hint, not the source of truth.
@@ -808,7 +808,8 @@ Anthropic family:
 | RPM, TPM, or budget | 429 | `rate_limit_exceeded` or `budget_exceeded` | `rate_limit_error` |
 | Body too large | 413 | `request_too_large` | `request_too_large` |
 | No route for this model | 404 | `model_not_found` | `not_found_error` |
-| Upstream headers timeout, or all attempts failed before commit | 504 | `upstream_timeout` | `timeout_error` |
+| Upstream headers timeout, or attempts exhausted after a timeout | 504 | `upstream_timeout` | `timeout_error` |
+| Upstream connection failure before a status line | 502 | `upstream_connect` | `api_error` |
 | Reserved route | 501 | `not_implemented` | `not_implemented_error` |
 | Snapshot not loaded yet | 503 | `gateway_not_ready` | `api_error` |
 
@@ -1799,7 +1800,7 @@ Each phase lists what is deliberately not built. A phase that starts early work 
 
 **Why now.** Metering before the console means the console has something to show, and the pipeline is proven without a UI papering over drops.
 
-**In scope.** Bounded metadata channel, separate 32 MiB body queue that stays unused because retention is still off, `COPY` into `usage_events_staging`, insert through `usage_request_ids`, additive rollup deltas, `metrics` jsonb, partition pre-create for today and the next three days, encrypted metadata spill, drain flush, `GET /api/v1/orgs/{org_id}/usage`. The hourly job replaces the open minute and the previous hour from events. The lease-task budget seed lives here: when Redis has answered and the budget key is absent, read `sum(usage_rollups.cost_micro_usd)` for that scope and period and `SETNX`. When Redis is down, the lease task records `ih_lease_degraded`, does not open Postgres, and does not seed. Budget denies follow the Redis-unavailable matrix. The request task still never touches Postgres or Redis.
+**In scope.** Bounded metadata channel, separate 32 MiB body queue that stays unused because retention is still off, `COPY` into session-local `usage_apply_batch`, insert through `usage_request_ids`, additive rollup deltas, `metrics` jsonb, partition pre-create for today and the next three days, encrypted metadata spill, drain flush, `GET /api/v1/orgs/{org_id}/usage`. The hourly job replaces the open minute and the previous hour from events. The lease-task budget seed lives here: when Redis has answered and the budget key is absent, read `sum(usage_rollups.cost_micro_usd)` for that scope and period and `SETNX`. When Redis is down, the lease task records `ih_lease_degraded`, does not open Postgres, and does not seed. Budget denies follow the Redis-unavailable matrix. The request task still never touches Postgres or Redis.
 
 **Out of scope.** Request body capture. Per-request log API. The console charts. Exact provider invoices.
 

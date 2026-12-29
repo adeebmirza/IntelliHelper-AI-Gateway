@@ -24,6 +24,16 @@ if existed == 0 then redis.call('EXPIRE', KEYS[1], ARGV[3]) end
 return grant
 ";
 
+const ADD: &str = "\
+local next = redis.call('INCRBY', KEYS[1], ARGV[1])
+if redis.call('TTL', KEYS[1]) < 0 then
+  if redis.call('EXPIRE', KEYS[1], ARGV[2]) == 0 then
+    return redis.error_reply('expire failed')
+  end
+end
+return next
+";
+
 pub struct RedisStore {
     url: RedisUrl,
     insecure: bool,
@@ -34,6 +44,7 @@ struct RedisUrl {
     tls: bool,
     host: String,
     port: u16,
+    username: Option<String>,
     password: Option<String>,
     db: i64,
 }
@@ -81,15 +92,28 @@ impl RedisStore {
     }
 
     fn roundtrip(&mut self, parts: &[&[u8]]) -> Result<Reply, StoreDown> {
+        self.exchange_retry(parts, true)
+    }
+
+    /// A lost reply must not run a mutating command twice.
+    fn roundtrip_once(&mut self, parts: &[&[u8]]) -> Result<Reply, StoreDown> {
+        self.exchange_retry(parts, false)
+    }
+
+    fn exchange_retry(&mut self, parts: &[&[u8]], replay: bool) -> Result<Reply, StoreDown> {
         if self.conn.is_none() {
             self.connect()?;
         }
         match self.exchange(parts) {
             Ok(reply) => Ok(reply),
-            Err(_) => {
+            Err(_) if replay => {
                 self.conn = None;
                 self.connect()?;
                 self.exchange(parts)
+            }
+            Err(_) => {
+                self.conn = None;
+                Err(StoreDown)
             }
         }
     }
@@ -114,8 +138,17 @@ impl RedisStore {
         } else {
             Conn::Plain(tcp)
         });
-        if let Some(password) = self.url.password.clone() {
-            let reply = self.exchange(&[b"AUTH", password.as_bytes()])?;
+        if self.url.username.is_some() || self.url.password.is_some() {
+            let user = self.url.username.clone();
+            let password = self.url.password.clone();
+            let reply = match (user.as_deref(), password.as_deref()) {
+                (Some(user), Some(password)) => {
+                    self.exchange(&[b"AUTH", user.as_bytes(), password.as_bytes()])?
+                }
+                (None, Some(password)) => self.exchange(&[b"AUTH", password.as_bytes()])?,
+                (Some(user), None) => self.exchange(&[b"AUTH", user.as_bytes()])?,
+                (None, None) => unreachable!("auth is set"),
+            };
             if matches!(reply, Reply::Err) {
                 self.conn = None;
                 return Err(StoreDown);
@@ -148,8 +181,8 @@ impl RedisStore {
         read_reply(conn)
     }
 
-    fn integer(&mut self, parts: &[&[u8]]) -> Result<i64, StoreDown> {
-        match self.roundtrip(parts)? {
+    fn integer(&mut self, parts: &[&[u8]], replay: bool) -> Result<i64, StoreDown> {
+        match self.exchange_retry(parts, replay)? {
             Reply::Int(value) => Ok(value),
             Reply::Bulk(Some(bytes)) => {
                 let text = std::str::from_utf8(&bytes).map_err(|_| StoreDown)?;
@@ -172,26 +205,35 @@ impl Store for RedisStore {
         let limit = limit.to_string();
         let requested = requested.to_string();
         let ttl = ttl_secs.to_string();
-        let value = self.integer(&[
-            b"EVAL",
-            GRANT.as_bytes(),
-            b"1",
-            key.as_bytes(),
-            limit.as_bytes(),
-            requested.as_bytes(),
-            ttl.as_bytes(),
-        ])?;
+        let value = self.integer(
+            &[
+                b"EVAL",
+                GRANT.as_bytes(),
+                b"1",
+                key.as_bytes(),
+                limit.as_bytes(),
+                requested.as_bytes(),
+                ttl.as_bytes(),
+            ],
+            false,
+        )?;
         Ok(value.max(0) as u64)
     }
 
     fn add(&mut self, key: &str, delta: i64, ttl_secs: u64) -> Result<u64, StoreDown> {
         let delta = delta.to_string();
-        let next = self.integer(&[b"INCRBY", key.as_bytes(), delta.as_bytes()])?;
         let ttl = ttl_secs.to_string();
-        let current = self.integer(&[b"TTL", key.as_bytes()]).unwrap_or(-1);
-        if current < 0 {
-            let _ = self.roundtrip(&[b"EXPIRE", key.as_bytes(), ttl.as_bytes()]);
-        }
+        let next = self.integer(
+            &[
+                b"EVAL",
+                ADD.as_bytes(),
+                b"1",
+                key.as_bytes(),
+                delta.as_bytes(),
+                ttl.as_bytes(),
+            ],
+            false,
+        )?;
         Ok(next.max(0) as u64)
     }
 
@@ -207,13 +249,13 @@ impl Store for RedisStore {
     }
 
     fn exists(&mut self, key: &str) -> Result<bool, StoreDown> {
-        Ok(self.integer(&[b"EXISTS", key.as_bytes()])? == 1)
+        Ok(self.integer(&[b"EXISTS", key.as_bytes()], true)? == 1)
     }
 
     fn setnx(&mut self, key: &str, value: u64, ttl_secs: u64) -> Result<bool, StoreDown> {
         let value = value.to_string();
         let ttl = ttl_secs.to_string();
-        match self.roundtrip(&[
+        match self.roundtrip_once(&[
             b"SET",
             key.as_bytes(),
             value.as_bytes(),
@@ -428,17 +470,31 @@ fn parse_redis_url(raw: &str) -> Result<RedisUrl, ()> {
         Some((userinfo, hostport)) => (Some(userinfo), hostport),
         None => (None, authority),
     };
-    let password = userinfo.and_then(|info| {
-        info.split_once(':')
-            .map(|(_, password)| password.to_string())
-            .or_else(|| {
+    let (username, password) = match userinfo {
+        Some(info) => match info.split_once(':') {
+            Some((user, password)) => (
+                if user.is_empty() {
+                    None
+                } else {
+                    Some(user.to_string())
+                },
+                if password.is_empty() {
+                    None
+                } else {
+                    Some(password.to_string())
+                },
+            ),
+            None => (
+                None,
                 if info.is_empty() {
                     None
                 } else {
                     Some(info.to_string())
-                }
-            })
-    });
+                },
+            ),
+        },
+        None => (None, None),
+    };
     let (host, port) = if let Some(host) = hostport.strip_prefix('[') {
         let (host, rest) = host.split_once(']').ok_or(())?;
         let port = rest
@@ -460,6 +516,7 @@ fn parse_redis_url(raw: &str) -> Result<RedisUrl, ()> {
         tls,
         host,
         port,
+        username,
         password,
         db,
     })
@@ -473,8 +530,12 @@ mod tests {
     fn redis_urls_keep_the_password_host_and_db() {
         let url = parse_redis_url("redis://:secret@127.0.0.1:6379/2").unwrap();
         assert!(!url.tls);
+        assert_eq!(url.username, None);
         assert_eq!(url.password.as_deref(), Some("secret"));
         assert_eq!(url.host, "127.0.0.1");
+        let acl = parse_redis_url("redis://app:secret@cache.internal/0").unwrap();
+        assert_eq!(acl.username.as_deref(), Some("app"));
+        assert_eq!(acl.password.as_deref(), Some("secret"));
         assert_eq!(url.port, 6379);
         assert_eq!(url.db, 2);
         let tls = parse_redis_url("rediss://cache.internal").unwrap();

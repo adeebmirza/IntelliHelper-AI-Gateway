@@ -15,9 +15,9 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use ih_core::{
     build_search, choose, find_route, normalize_search_response, parse_search_body, route_error,
-    shaped_error, AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny, DeploymentFamily,
-    ErrorBody, ErrorShape, Pick, ProtocolFamily, RequestMeta, RouteError, SearchBuildError,
-    TargetGate, Usage, UsageRecord, DEPLOYMENT_INFLIGHT, MAX_INFLIGHT,
+    AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny, DeploymentFamily, ErrorBody,
+    ErrorShape, Pick, ProtocolFamily, RequestMeta, RouteError, SearchBuildError, TargetGate, Usage,
+    UsageRecord, DEPLOYMENT_INFLIGHT, MAX_INFLIGHT,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -178,20 +178,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     });
     let mut rng = rng_seed();
     let first_roll = xorshift(&mut rng);
-    let open_gates = search_gates(&published, route, &[], &[], &[]);
-    let priced = match choose(
-        route.strategy,
-        &route.targets,
-        &open_gates,
-        None,
-        first_roll,
-    ) {
-        Pick::Use(index) | Pick::Force(index) => Some(route.targets[index].deployment_id),
-        Pick::None => None,
-    };
     if let Some(key) = &authed {
-        let (budget, missing) =
-            budget_charge(&published, key, route, priced, bytes.len() as u64, 0);
+        let (budget, missing) = budget_charge(&published, key, route, bytes.len() as u64, 0);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -214,7 +202,7 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                     &state,
                     &request_id,
                     started,
-                    shaped_error(shape, RouteError::Overloaded),
+                    ih_core::rate_limited(family, true, 60),
                 );
             }
             Err(Deny::Rate { retry_after }) => {
@@ -236,17 +224,42 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     let mut attempts = 0u8;
     let mut reused = false;
     let mut last_connect = false;
+    let mut saved_429: Option<(u16, Bytes, String)> = None;
     loop {
         if attempts >= max_attempts
             || (attempts > 0
                 && deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(1))
         {
+            if let Some((status, body, deployment)) = saved_429 {
+                return finish_upstream(
+                    &state,
+                    &request_id,
+                    started,
+                    SearchOutcome {
+                        authed: authed.as_ref(),
+                        billing,
+                        tool: &tool,
+                        ids: &ids,
+                        deployment_id: &deployment,
+                    },
+                    status,
+                    body,
+                );
+            }
             let kind = if last_connect {
                 RouteError::UpstreamConnect
             } else {
                 RouteError::UpstreamTimeout
             };
-            return fail(&state, &request_id, started, route_error(family, kind));
+            return fail_admitted(
+                &state,
+                &request_id,
+                started,
+                route_error(family, kind),
+                authed.as_ref(),
+                billing,
+                &tool,
+            );
         }
         let gates = search_gates(&published, route, &failed, &skip_cap, &skip_probe);
         let roll = reuse_roll.take().unwrap_or_else(|| xorshift(&mut rng));
@@ -260,6 +273,22 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                 continue;
             }
             Pick::None => {
+                if let Some((status, body, deployment)) = saved_429 {
+                    return finish_upstream(
+                        &state,
+                        &request_id,
+                        started,
+                        SearchOutcome {
+                            authed: authed.as_ref(),
+                            billing,
+                            tool: &tool,
+                            ids: &ids,
+                            deployment_id: &deployment,
+                        },
+                        status,
+                        body,
+                    );
+                }
                 let kind = if attempts == 0 {
                     RouteError::Overloaded
                 } else if last_connect {
@@ -267,16 +296,27 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                 } else {
                     RouteError::UpstreamTimeout
                 };
-                return fail(&state, &request_id, started, route_error(family, kind));
+                return fail_admitted(
+                    &state,
+                    &request_id,
+                    started,
+                    route_error(family, kind),
+                    authed.as_ref(),
+                    billing,
+                    &tool,
+                );
             }
         };
         let target = &route.targets[index];
         let Some(lane) = published.lanes.get(&target.deployment_id).cloned() else {
-            return fail(
+            return fail_admitted(
                 &state,
                 &request_id,
                 started,
                 route_error(family, RouteError::UpstreamConnect),
+                authed.as_ref(),
+                billing,
+                &tool,
             );
         };
         let mut guard = None;
@@ -313,11 +353,14 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                     .unwrap_or(lane.id)
             }
         }) else {
-            return fail(
+            return fail_admitted(
                 &state,
                 &request_id,
                 started,
                 route_error(family, RouteError::UpstreamConnect),
+                authed.as_ref(),
+                billing,
+                &tool,
             );
         };
         let engine = credential
@@ -333,19 +376,25 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
         ) {
             Ok(call) => call,
             Err(SearchBuildError::UnknownEngine) => {
-                return fail(
+                return fail_admitted(
                     &state,
                     &request_id,
                     started,
                     route_error(family, RouteError::NotImplemented),
+                    authed.as_ref(),
+                    billing,
+                    &tool,
                 );
             }
             Err(_) => {
-                return fail(
+                return fail_admitted(
                     &state,
                     &request_id,
                     started,
                     route_error(family, RouteError::WrongType("search")),
+                    authed.as_ref(),
+                    billing,
+                    &tool,
                 );
             }
         };
@@ -398,11 +447,14 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                 if let Some(guard) = guard.as_mut() {
                     guard.settle();
                 }
-                return fail(
+                return fail_admitted(
                     &state,
                     &request_id,
                     started,
                     route_error(family, RouteError::RequestTooLarge),
+                    authed.as_ref(),
+                    billing,
+                    &tool,
                 );
             }
             Err(_) => {
@@ -421,13 +473,20 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                 upstream.reusable && matches!(mode, BodyMode::Length(0) | BodyMode::Close);
             release_complete(&lane.pool, socket, reusable && upstream.status < 500);
         }
-        let retry = matches!(upstream.status, 502..=504);
+        let class = ih_core::classify_status(upstream.status);
         settle_breaker(&lane, upstream.status < 500);
         if let Some(guard) = guard.as_mut() {
             guard.settle();
         }
         drop(permit);
-        if retry && attempts < max_attempts {
+        let another = route.targets.iter().any(|candidate| {
+            candidate.deployment_id != lane.id && !failed.contains(&candidate.deployment_id)
+        });
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if ih_core::start_another(attempts, max_attempts, remaining, class, false, another) {
+            if class == ih_core::AttemptClass::Fallback429 {
+                saved_429 = Some((upstream.status, raw, lane.id.to_string()));
+            }
             failed.push(lane.id);
             last_connect = false;
             continue;
@@ -442,34 +501,86 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
         } else {
             raw
         };
-        record_search(
+        return finish_upstream(
             &state,
-            authed.as_ref(),
-            billing,
-            &tool,
-            status.as_u16(),
-            started,
-            status.as_u16() != 429,
-        );
-        let logged = ids.unwrap_or_default();
-        state
-            .metrics
-            .observe_duration(ROUTE, status.as_u16(), started.elapsed());
-        access_log(
             &request_id,
-            &logged,
-            Some(&lane.id.to_string()),
+            started,
+            SearchOutcome {
+                authed: authed.as_ref(),
+                billing,
+                tool: &tool,
+                ids: &ids,
+                deployment_id: &lane.id.to_string(),
+            },
             status.as_u16(),
-            started.elapsed(),
+            response_body,
         );
-        drop(inflight);
-        return Response::builder()
-            .status(status)
-            .header("content-type", "application/json")
-            .header("x-request-id", request_id)
-            .body(RespBody::full(response_body))
-            .expect("search response");
     }
+}
+
+struct SearchOutcome<'a> {
+    authed: Option<&'a AuthenticatedKey>,
+    billing: Uuid,
+    tool: &'a str,
+    ids: &'a Option<LogIds>,
+    deployment_id: &'a str,
+}
+
+fn finish_upstream(
+    state: &State,
+    request_id: &str,
+    started: Instant,
+    outcome: SearchOutcome<'_>,
+    status: u16,
+    body: Bytes,
+) -> Response<RespBody> {
+    record_search(
+        state,
+        outcome.authed,
+        outcome.billing,
+        outcome.tool,
+        status,
+        started,
+        status != 429,
+    );
+    let logged = outcome.ids.clone().unwrap_or_default();
+    state
+        .metrics
+        .observe_duration(ROUTE, status, started.elapsed());
+    access_log(
+        request_id,
+        &logged,
+        Some(outcome.deployment_id),
+        status,
+        started.elapsed(),
+    );
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .header("x-request-id", request_id)
+        .body(RespBody::full(body))
+        .expect("search response")
+}
+
+fn fail_admitted(
+    state: &State,
+    request_id: &str,
+    started: Instant,
+    err: ErrorBody,
+    authed: Option<&AuthenticatedKey>,
+    billing: Uuid,
+    tool: &str,
+) -> Response<RespBody> {
+    record_search(
+        state,
+        authed,
+        billing,
+        tool,
+        err.status,
+        started,
+        err.status != 429,
+    );
+    fail_model(state, request_id, started, err, tool)
 }
 
 fn search_gates(
