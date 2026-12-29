@@ -72,7 +72,10 @@ pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), 
         None => None,
         Some(Value::String(code)) => {
             let code = code.trim();
-            if code.len() < 2 || code.len() > 8 || !code.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+            if code.len() < 2
+                || code.len() > 8
+                || !code.chars().all(|ch| ch.is_ascii_alphanumeric())
+            {
                 return Err(());
             }
             Some(code.to_string())
@@ -156,7 +159,10 @@ pub fn build_search(
             header("x-api-key", key)?,
             {
                 let mut body = Map::new();
-                body.insert("search_queries".into(), Value::Array(vec![Value::String(query.text.clone())]));
+                body.insert(
+                    "search_queries".into(),
+                    Value::Array(vec![Value::String(query.text.clone())]),
+                );
                 body.insert("objective".into(), Value::String(query.text.clone()));
                 body.insert("mode".into(), Value::String("basic".into()));
                 let mut advanced = Map::new();
@@ -242,13 +248,14 @@ pub fn build_search(
             }),
         ),
         "you_com" => {
-            let path = if base_path.ends_with("/v1/agents/search") || base_path.ends_with("/v1/search") {
-                base_path.to_string()
-            } else if key.is_empty() {
-                return Err(SearchBuildError::MissingKey);
-            } else {
-                join_route(base_path, &["/v1/search"])
-            };
+            let path =
+                if base_path.ends_with("/v1/agents/search") || base_path.ends_with("/v1/search") {
+                    base_path.to_string()
+                } else if key.is_empty() {
+                    return Err(SearchBuildError::MissingKey);
+                } else {
+                    join_route(base_path, &["/v1/search"])
+                };
             let mut headers = vec![("content-type".into(), "application/json".into())];
             if !key.is_empty() {
                 headers.push(("x-api-key".into(), key.to_string()));
@@ -286,7 +293,10 @@ pub fn build_search(
                 let mut body = Map::new();
                 body.insert("contentFormat".into(), Value::String("passage".into()));
                 body.insert("maxLength".into(), json_u(5000));
-                body.insert("query".into(), Value::String(with_sites(&query.text, &query.domains)));
+                body.insert(
+                    "query".into(),
+                    Value::String(with_sites(&query.text, &query.domains)),
+                );
                 if let Some(max) = query.max_results {
                     body.insert("maxResults".into(), json_u(max));
                 }
@@ -342,7 +352,10 @@ pub fn build_search(
             },
         ),
         "google_pse" => {
-            let cx = options.get("cx").map(String::as_str).filter(|value| !value.is_empty());
+            let cx = options
+                .get("cx")
+                .map(String::as_str)
+                .filter(|value| !value.is_empty());
             let Some(cx) = cx else {
                 return Err(SearchBuildError::MissingOption("cx"));
             };
@@ -394,18 +407,13 @@ pub fn build_search(
                 params,
             )
         }
-        "tinyfish" => get_query(
-            base_path,
-            &[],
-            header_only("X-API-Key", key)?,
-            {
-                let mut params = vec![("query".into(), with_sites(&query.text, &query.domains))];
-                if let Some(country) = &query.country {
-                    params.push(("location".into(), country.clone()));
-                }
-                params
-            },
-        ),
+        "tinyfish" => get_query(base_path, &[], header_only("X-API-Key", key)?, {
+            let mut params = vec![("query".into(), with_sites(&query.text, &query.domains))];
+            if let Some(country) = &query.country {
+                params.push(("location".into(), country.clone()));
+            }
+            params
+        }),
         "dataforseo" => {
             let (login, password) = key.split_once(':').ok_or(SearchBuildError::MissingKey)?;
             if login.is_empty() || password.is_empty() {
@@ -476,7 +484,10 @@ pub fn build_search(
                 return Err(SearchBuildError::MissingOption("tool_name"));
             }
             let mut headers = bearer(key)?;
-            headers.push(("accept".into(), "application/json, text/event-stream".into()));
+            headers.push((
+                "accept".into(),
+                "application/json, text/event-stream".into(),
+            ));
             headers.push(("mcp-protocol-version".into(), "2025-03-26".into()));
             let text = query.text.chars().take(200).collect::<String>();
             post_with(
@@ -565,7 +576,14 @@ fn as_result(value: &Value) -> Option<Value> {
     let title = first_str(object, &["title", "name", "Heading"]).unwrap_or("");
     let snippet = first_str(
         object,
-        &["snippet", "content", "description", "text", "AbstractText", "body"],
+        &[
+            "snippet",
+            "content",
+            "description",
+            "text",
+            "AbstractText",
+            "body",
+        ],
     )
     .unwrap_or("");
     let mut result = Map::new();
@@ -606,7 +624,11 @@ fn perplexity_body(query: &SearchQuery) -> Value {
     })
 }
 
-fn object_with(query: &SearchQuery, query_field: &str, extra: impl FnOnce(&mut Map<String, Value>)) -> Value {
+fn object_with(
+    query: &SearchQuery,
+    query_field: &str,
+    extra: impl FnOnce(&mut Map<String, Value>),
+) -> Value {
     let mut body = Map::new();
     body.insert(query_field.into(), Value::String(query.text.clone()));
     extra(&mut body);
@@ -642,12 +664,20 @@ fn brave_params(query: &SearchQuery) -> Vec<(String, String)> {
     params
 }
 
-fn post_json(path: String, mut headers: Vec<(String, String)>, body: Value) -> Result<SearchCall, SearchBuildError> {
+fn post_json(
+    path: String,
+    mut headers: Vec<(String, String)>,
+    body: Value,
+) -> Result<SearchCall, SearchBuildError> {
     headers.push(("content-type".into(), "application/json".into()));
     post_with(path, headers, body)
 }
 
-fn post_with(path: String, headers: Vec<(String, String)>, body: Value) -> Result<SearchCall, SearchBuildError> {
+fn post_with(
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Value,
+) -> Result<SearchCall, SearchBuildError> {
     Ok(SearchCall {
         method: "POST",
         path_and_query: path,
@@ -674,7 +704,11 @@ fn get_query(
         .join("&");
     Ok(SearchCall {
         method: "GET",
-        path_and_query: if query.is_empty() { path } else { format!("{path}?{query}") },
+        path_and_query: if query.is_empty() {
+            path
+        } else {
+            format!("{path}?{query}")
+        },
         headers,
         body: Vec::new(),
     })
@@ -723,10 +757,18 @@ pub fn join_route(base_path: &str, suffixes: &[&str]) -> String {
             continue;
         }
         if base.ends_with(&format!("/{suffix}")) || base == suffix {
-            return if base.is_empty() { "/".into() } else { base.to_string() };
+            return if base.is_empty() {
+                "/".into()
+            } else {
+                base.to_string()
+            };
         }
     }
-    let suffix = suffixes.first().copied().unwrap_or("").trim_start_matches('/');
+    let suffix = suffixes
+        .first()
+        .copied()
+        .unwrap_or("")
+        .trim_start_matches('/');
     if suffix.is_empty() {
         return base_path_or_root(base);
     }
@@ -756,7 +798,8 @@ fn base64_basic(login: &str, password: &str) -> String {
     let mut out = String::new();
     let mut index = 0;
     while index + 3 <= raw.len() {
-        let chunk = ((raw[index] as u32) << 16) | ((raw[index + 1] as u32) << 8) | raw[index + 2] as u32;
+        let chunk =
+            ((raw[index] as u32) << 16) | ((raw[index + 1] as u32) << 8) | raw[index + 2] as u32;
         out.push(TABLE[((chunk >> 18) & 63) as usize] as char);
         out.push(TABLE[((chunk >> 12) & 63) as usize] as char);
         out.push(TABLE[((chunk >> 6) & 63) as usize] as char);
@@ -797,10 +840,24 @@ mod tests {
 
     #[test]
     fn a_custom_base_replaces_the_vendor_host_and_the_suffix_is_appended_once() {
-        let call = build_search("tavily", "/selfhosted", "secret-key", &HashMap::new(), &query()).unwrap();
+        let call = build_search(
+            "tavily",
+            "/selfhosted",
+            "secret-key",
+            &HashMap::new(),
+            &query(),
+        )
+        .unwrap();
         assert_eq!(call.method, "POST");
         assert_eq!(call.path_and_query, "/selfhosted/search");
-        let again = build_search("tavily", "/selfhosted/search", "secret-key", &HashMap::new(), &query()).unwrap();
+        let again = build_search(
+            "tavily",
+            "/selfhosted/search",
+            "secret-key",
+            &HashMap::new(),
+            &query(),
+        )
+        .unwrap();
         assert_eq!(again.path_and_query, "/selfhosted/search");
         let searx = build_search("searxng", "", "", &HashMap::new(), &query()).unwrap();
         assert!(searx.path_and_query.starts_with("/search?"));
@@ -828,7 +885,8 @@ mod tests {
 
     #[test]
     fn responses_collapse_to_the_unified_result_list() {
-        let raw = br#"{"results":[{"title":"Paper","url":"https://arxiv.org/a","snippet":"text"}]}"#;
+        let raw =
+            br#"{"results":[{"title":"Paper","url":"https://arxiv.org/a","snippet":"text"}]}"#;
         let body = normalize_search_response(raw, Some(10));
         let parsed: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(parsed["object"], "search");

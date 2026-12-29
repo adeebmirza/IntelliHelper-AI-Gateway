@@ -7,8 +7,8 @@ use crate::config::{snapshot_is_known, State};
 use crate::pool::{release_complete, request_head, BodyMode, Buffered};
 use crate::router::error_response;
 use crate::routes::chat::{
-    admit, allowlist_error, content_length_too_big, drain, encoding_rejected, read_body, request_id,
-    ReadFail,
+    admit, allowlist_error, content_length_too_big, drain, encoding_rejected, read_body,
+    request_id, ReadFail,
 };
 use bytes::Bytes;
 use hyper::body::Incoming;
@@ -83,7 +83,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
         };
         return fail(&state, &request_id, started, route_error(family, kind));
     }
-    let Some(mut inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT) else {
+    let Some(mut inflight) = Inflight::try_acquire(&state.inflight, &state.metrics, MAX_INFLIGHT)
+    else {
         drain(body, BODY_MAX).await;
         return fail(
             &state,
@@ -179,13 +180,18 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
         match published.limits.admit(&charge) {
             Ok(hold) => inflight.set_hold(hold),
             Err(Deny::Budget) => {
-                return fail(&state, &request_id, started, shaped_error(shape, RouteError::Overloaded));
+                return fail(
+                    &state,
+                    &request_id,
+                    started,
+                    shaped_error(shape, RouteError::Overloaded),
+                );
             }
             Err(Deny::Rate { retry_after }) => {
                 return fail(
                     &state,
                     &request_id,
-                        started,
+                    started,
                     ih_core::rate_limited(family, false, retry_after),
                 );
             }
@@ -197,18 +203,25 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
         .map(|target| {
             let lane = published.lanes.get(&target.deployment_id);
             let open = lane.is_some_and(|lane| {
-                lane.breaker.lock().unwrap_or_else(|err| err.into_inner()).state(Instant::now())
+                lane.breaker
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .state(Instant::now())
                     == BreakerState::Open
             });
             ih_core::TargetGate {
                 blocked: lane.is_none(),
                 open,
                 probe_busy: false,
-                at_cap: lane.is_some_and(|lane| lane.inflight.load(Ordering::Relaxed) >= DEPLOYMENT_INFLIGHT),
+                at_cap: lane.is_some_and(|lane| {
+                    lane.inflight.load(Ordering::Relaxed) >= DEPLOYMENT_INFLIGHT
+                }),
             }
         })
         .collect();
-    let (Pick::Use(index) | Pick::Force(index)) = choose(route.strategy, &route.targets, &gates, None, 0) else {
+    let (Pick::Use(index) | Pick::Force(index)) =
+        choose(route.strategy, &route.targets, &gates, None, 0)
+    else {
         return fail(
             &state,
             &request_id,
@@ -225,11 +238,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             route_error(family, RouteError::UpstreamConnect),
         );
     };
-    let Some(credential) = published
-        .snapshot
-        .credentials
-        .iter()
-        .find(|item| item.id == {
+    let Some(credential) = published.snapshot.credentials.iter().find(|item| {
+        item.id == {
             published
                 .snapshot
                 .deployments
@@ -237,8 +247,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                 .find(|item| item.id == lane.id)
                 .map(|item| item.credential_id)
                 .unwrap_or(lane.id)
-        })
-    else {
+        }
+    }) else {
         return fail(
             &state,
             &request_id,
@@ -246,7 +256,10 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             route_error(family, RouteError::UpstreamConnect),
         );
     };
-    let engine = credential.search_engine.as_deref().unwrap_or(lane.provider_model.as_str());
+    let engine = credential
+        .search_engine
+        .as_deref()
+        .unwrap_or(lane.provider_model.as_str());
     let call = match build_search(
         engine,
         &lane.upstream.base_path,
@@ -256,7 +269,12 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     ) {
         Ok(call) => call,
         Err(SearchBuildError::UnknownEngine) => {
-            return fail(&state, &request_id, started, route_error(family, RouteError::NotImplemented));
+            return fail(
+                &state,
+                &request_id,
+                started,
+                route_error(family, RouteError::NotImplemented),
+            );
         }
         Err(_) => {
             return fail(
@@ -277,13 +295,7 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     let deadline = Instant::now() + route.total;
     let upstream = lane
         .pool
-        .send(
-            &head,
-            &call.body,
-            started,
-            route.per_try,
-            deadline,
-        )
+        .send(&head, &call.body, started, route.per_try, deadline)
         .await;
     let upstream = match upstream {
         Ok(upstream) => upstream,
@@ -300,7 +312,12 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     let mut conn = upstream.conn;
     let read = if let Some(socket) = conn.as_mut() {
         socket
-            .buffer_error(&mut mode, RESPONSE_MAX, lane.upstream.idle_timeout, deadline)
+            .buffer_error(
+                &mut mode,
+                RESPONSE_MAX,
+                lane.upstream.idle_timeout,
+                deadline,
+            )
             .await
     } else {
         Ok(Buffered::Fits(Bytes::new()))
@@ -378,7 +395,9 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             );
         }
     }
-    state.metrics.observe_duration(ROUTE, status.as_u16(), started.elapsed());
+    state
+        .metrics
+        .observe_duration(ROUTE, status.as_u16(), started.elapsed());
     access_log(
         &request_id,
         &LogIds::default(),
@@ -400,12 +419,16 @@ fn tool_name(path: &str, body_tool: Option<&str>) -> Option<String> {
         return ih_core::single_segment(rest);
     }
     if path == "/v1/search" {
-        return body_tool.map(str::to_string).filter(|name| !name.is_empty());
+        return body_tool
+            .map(str::to_string)
+            .filter(|name| !name.is_empty());
     }
     None
 }
 
 fn fail(state: &State, request_id: &str, started: Instant, err: ErrorBody) -> Response<RespBody> {
-    state.metrics.observe_duration(ROUTE, err.status, started.elapsed());
+    state
+        .metrics
+        .observe_duration(ROUTE, err.status, started.elapsed());
     error_response(&err, request_id)
 }
