@@ -215,9 +215,19 @@ async fn a_later_revision_still_dials_the_pin_and_not_the_metadata_address() {
     }
     assert_eq!(
         stack.mock.connection_count(),
-        2,
-        "a fresh pool must dial the pin once and reuse it"
+        1,
+        "an unchanged pin keeps the warm pool, which already dialed the pin"
     );
+    let recorded = stack.mock.requests.lock().unwrap();
+    let head = recorded.last().unwrap().head.to_ascii_lowercase();
+    let host = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        (name == "host").then(|| value.trim().to_string())
+    });
+    let host = host.expect("host header");
+    let (name, port) = host.split_once(':').unwrap_or((host.as_str(), ""));
+    assert_eq!(name, METADATA.to_ascii_lowercase());
+    assert!(port.parse::<u16>().is_ok(), "host header: {host}");
 }
 
 #[test]

@@ -16,6 +16,7 @@ use tokio::time::timeout;
 
 const HEADER_CAP: usize = 16 * 1024;
 const CHUNK: usize = 16 * 1024;
+const MAX_CHUNK: usize = 8 * 1024 * 1024;
 
 pub struct Pool {
     pinned: SocketAddr,
@@ -352,6 +353,9 @@ impl Conn {
         let line = self.read_line().await?;
         let size_token = line.split(|byte| *byte == b';').next().unwrap_or(&line);
         let size = parse_hex(size_token)?;
+        if size > MAX_CHUNK {
+            return Err(io::Error::new(ErrorKind::InvalidData, "chunk"));
+        }
         if size == 0 {
             loop {
                 let trailer = self.read_line().await?;
@@ -420,11 +424,15 @@ fn parse_head(raw: &[u8]) -> io::Result<Head> {
         let value = value.trim();
         match name.as_str() {
             "content-length" => {
-                length = Some(
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "length"))?,
-                );
+                let parsed = value
+                    .parse::<u64>()
+                    .map_err(|_| io::Error::new(ErrorKind::InvalidData, "length"))?;
+                if let Some(existing) = length {
+                    if existing != parsed {
+                        return Err(io::Error::new(ErrorKind::InvalidData, "length"));
+                    }
+                }
+                length = Some(parsed);
             }
             "transfer-encoding" if value.to_ascii_lowercase().contains("chunked") => {
                 chunked = true;

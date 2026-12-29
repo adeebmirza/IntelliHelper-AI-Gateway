@@ -109,6 +109,7 @@ fn ids_for(key: &AuthenticatedKey) -> LogIds {
         org_id: Some(key.org_id.to_string()),
         project_id: Some(key.project_id.to_string()),
         key_id: Some(key.key_id.clone()),
+        model: None,
     }
 }
 

@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import text
 
+from ih_control.providers.check import ProbeResult
 from ih_control.tokens import b64_decode
 from ih_control.usage.partitions import ensure_partitions
 from tests.test_phase5_rbac import _call, _login, _path_id, _ready
@@ -253,6 +254,143 @@ def test_request_metadata_read_is_team_scoped_and_paginates(stack) -> None:
     assert {item["request_id"] for item in first["requests"]}.isdisjoint(
         item["request_id"] for item in second["requests"]
     )
+
+
+def test_a_model_check_is_listed_with_the_model_and_without_the_reply(stack, monkeypatch) -> None:
+    client, _runtime, password = stack
+    csrf = _ready(client, password)
+    org_id = client.get("/api/v1/me").json()["org_memberships"][0]["org_id"]
+    team_id = client.get(f"/api/v1/orgs/{org_id}/teams").json()[0]["id"]
+    projects = {}
+    for name, environment in (
+        ("Dev", "development"),
+        ("Prod", "production"),
+        ("Spare", "development"),
+    ):
+        created = _call(
+            client,
+            csrf,
+            "POST",
+            f"/api/v1/teams/{team_id}/projects",
+            json={"name": name, "slug": name.lower(), "environment": environment},
+        )
+        assert created.status_code == 201, created.text
+        projects[name] = created.json()["id"]
+    credential = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/credentials",
+        json={
+            "name": "openai",
+            "provider": "openai",
+            "base_url": "https://example.com/v1",
+            "secret": "provider-secret-plaintext",
+        },
+    )
+    assert credential.status_code == 201, credential.text
+    routed = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/deployments",
+        json={
+            "credential_id": credential.json()["id"],
+            "provider_model": "gemini-3.5-flash-lite",
+            "capability": "text.chat",
+        },
+    )
+    assert routed.status_code == 201, routed.text
+    for name, public in (("Dev", "dev-chat"), ("Prod", "prod-chat")):
+        route = _call(
+            client,
+            csrf,
+            "PUT",
+            f"/api/v1/projects/{projects[name]}/routes/{public}",
+            json={
+                "capability": "text.chat",
+                "strategy": "priority",
+                "max_attempts": 1,
+                "per_try_timeout_ms": 1000,
+                "total_timeout_ms": 1000,
+                "targets": [
+                    {"position": 0, "deployment_id": routed.json()["id"], "weight": 1}
+                ],
+            },
+        )
+        assert route.status_code == 200, route.text
+    loose = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/deployments",
+        json={
+            "credential_id": credential.json()["id"],
+            "provider_model": "unchecked-model",
+            "capability": "text.chat",
+        },
+    )
+    assert loose.status_code == 201, loose.text
+
+    reply = "pong-from-the-provider"
+    monkeypatch.setattr(
+        "ih_control.api.routers.credentials.probe_model",
+        lambda **_kwargs: ProbeResult(True, 200, "ok", "ping", reply),
+    )
+    checked = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/credentials/{credential.json()['id']}/check",
+        json={"provider_model": "gemini-3.5-flash-lite", "capability": "text.chat"},
+    )
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["reply"] == reply
+
+    listed = client.get(f"/api/v1/orgs/{org_id}/requests", params={"limit": 500}).json()
+    rows = listed["requests"]
+    assert len(rows) == 2
+    assert {row["project_id"] for row in rows} == {projects["Dev"], projects["Prod"]}
+    assert reply not in json.dumps(listed)
+    for row in rows:
+        assert row["public_model"] == "gemini-3.5-flash-lite"
+        assert row["status"] == "ok"
+        assert row["http_status"] == 200
+        assert row["route"] == "/v1/chat/completions"
+        assert row["protocol"] == "openai"
+        assert row["stream"] is False
+        assert row["error_code"] is None
+        assert row["body_object_key"] is None
+        assert row["latency_ms"] is not None
+        assert row["latency_ms"] >= 0
+
+    monkeypatch.setattr(
+        "ih_control.api.routers.credentials.probe_model",
+        lambda **_kwargs: ProbeResult(False, 404, "missing", None, None),
+    )
+    failed = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/credentials/{credential.json()['id']}/check",
+        json={"provider_model": "unchecked-model", "capability": "text.chat"},
+    )
+    assert failed.status_code == 200, failed.text
+    again = client.get(f"/api/v1/orgs/{org_id}/requests", params={"limit": 500}).json()
+    newest = again["requests"][0]
+    assert newest["public_model"] == "unchecked-model"
+    assert newest["project_id"] == projects["Dev"]
+    assert newest["status"] == "error"
+    assert newest["http_status"] == 404
+    assert newest["error_code"] == "upstream_404"
+    assert {row["public_model"] for row in again["requests"]} == {
+        "gemini-3.5-flash-lite",
+        "unchecked-model",
+    }
+    spare = client.get(
+        f"/api/v1/orgs/{org_id}/requests", params={"project_id": projects["Spare"]}
+    ).json()
+    assert spare["requests"] == []
 
 
 def test_request_metadata_partitions_exist_for_four_days(stack) -> None:

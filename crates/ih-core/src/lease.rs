@@ -129,12 +129,19 @@ impl Drop for LimitHold {
 struct BooksInner {
     replicas: u64,
     degraded: AtomicBool,
-    scopes: HashMap<(ScopeKind, String), Mutex<ScopeState>>,
+    scopes: HashMap<(ScopeKind, String), Arc<Mutex<ScopeState>>>,
+    shared: Arc<SharedLive>,
+    overshoot: AtomicU64,
+    rollup_reads: AtomicU64,
+}
+
+/// Refunds and the budget latch outlive one published generation. In-flight
+/// requests still hold the previous books, and their refunds have to reach
+/// the lease task after the swap.
+struct SharedLive {
     refunds: Mutex<VecDeque<Refund>>,
     budget_blocked: AtomicBool,
     dropped_deltas: AtomicU64,
-    overshoot: AtomicU64,
-    rollup_reads: AtomicU64,
 }
 
 struct ScopeState {
@@ -150,6 +157,7 @@ struct ScopeState {
     month: Counter,
 }
 
+#[derive(Clone)]
 struct Counter {
     period: String,
     remaining: u64,
@@ -177,6 +185,7 @@ impl Counter {
     }
 }
 
+#[derive(Clone)]
 struct Refund {
     kind: ScopeKind,
     id: String,
@@ -215,32 +224,67 @@ pub struct Books {
 
 impl Books {
     pub fn from_specs(replicas: u64, specs: Vec<ScopeSpec>, degraded: bool) -> Self {
+        Self::from_specs_sharing(replicas, specs, degraded, None)
+    }
+
+    /// Carry counters, concurrency, and the refund queue from `previous`.
+    /// A lower limit caps grants already copied. Requests still holding the
+    /// previous books mutate the same scope state.
+    pub fn from_specs_sharing(
+        replicas: u64,
+        specs: Vec<ScopeSpec>,
+        degraded: bool,
+        previous: Option<&Books>,
+    ) -> Self {
         let mut scopes = HashMap::new();
         for spec in specs {
-            scopes.insert(
-                (spec.kind, spec.id),
-                Mutex::new(ScopeState {
-                    rpm_limit: spec.rpm,
-                    tpm_limit: spec.tpm,
-                    day_limit: spec.day_micro_usd,
-                    month_limit: spec.month_micro_usd,
-                    max_concurrent: spec.max_concurrent,
-                    concurrent: 0,
-                    rpm: Counter::fresh(),
-                    tpm: Counter::fresh(),
-                    day: Counter::fresh(),
-                    month: Counter::fresh(),
-                }),
-            );
+            let key = (spec.kind, spec.id.clone());
+            if let Some(shared) = previous.and_then(|books| books.inner.scopes.get(&key).cloned()) {
+                {
+                    let mut guard = shared.lock();
+                    guard.rpm_limit = spec.rpm;
+                    guard.tpm_limit = spec.tpm;
+                    guard.day_limit = spec.day_micro_usd;
+                    guard.month_limit = spec.month_micro_usd;
+                    guard.max_concurrent = spec.max_concurrent;
+                    cap_grant(&mut guard.rpm, spec.rpm);
+                    cap_grant(&mut guard.tpm, spec.tpm);
+                    cap_grant(&mut guard.day, spec.day_micro_usd);
+                    cap_grant(&mut guard.month, spec.month_micro_usd);
+                }
+                scopes.insert(key, shared);
+            } else {
+                scopes.insert(
+                    key,
+                    Arc::new(Mutex::new(ScopeState {
+                        rpm_limit: spec.rpm,
+                        tpm_limit: spec.tpm,
+                        day_limit: spec.day_micro_usd,
+                        month_limit: spec.month_micro_usd,
+                        max_concurrent: spec.max_concurrent,
+                        concurrent: 0,
+                        rpm: Counter::fresh(),
+                        tpm: Counter::fresh(),
+                        day: Counter::fresh(),
+                        month: Counter::fresh(),
+                    })),
+                );
+            }
         }
         Self {
             inner: Arc::new(BooksInner {
                 replicas: replicas.max(1),
                 degraded: AtomicBool::new(degraded),
                 scopes,
-                refunds: Mutex::new(VecDeque::new()),
-                budget_blocked: AtomicBool::new(false),
-                dropped_deltas: AtomicU64::new(0),
+                shared: previous
+                    .map(|books| Arc::clone(&books.inner.shared))
+                    .unwrap_or_else(|| {
+                        Arc::new(SharedLive {
+                            refunds: Mutex::new(VecDeque::new()),
+                            budget_blocked: AtomicBool::new(false),
+                            dropped_deltas: AtomicU64::new(0),
+                        })
+                    }),
                 overshoot: AtomicU64::new(0),
                 rollup_reads: AtomicU64::new(0),
             }),
@@ -260,7 +304,7 @@ impl Books {
     }
 
     pub fn dropped_deltas(&self) -> u64 {
-        self.inner.dropped_deltas.load(Ordering::Relaxed)
+        self.inner.shared.dropped_deltas.load(Ordering::Relaxed)
     }
 
     pub fn overshoot(&self) -> u64 {
@@ -275,8 +319,9 @@ impl Books {
             (ScopeKind::Project, charge.project_id.as_str()),
             (ScopeKind::Key, charge.key_id.as_str()),
         ] {
-            if self.inner.scopes.contains_key(&(kind, id.to_string())) {
-                keys.push((kind, id.to_string()));
+            let key = (kind, id.to_string());
+            if self.inner.scopes.contains_key(&key) {
+                keys.push(key);
             }
         }
         keys.sort_by_key(|(kind, _)| *kind);
@@ -312,7 +357,7 @@ impl Books {
         if budget_applies
             && (charge.price_missing
                 || (charge.budget_micro_usd > 0
-                    && self.inner.budget_blocked.load(Ordering::Relaxed)))
+                    && self.inner.shared.budget_blocked.load(Ordering::Relaxed)))
         {
             return Err(Deny::Budget);
         }
@@ -388,12 +433,19 @@ impl Books {
         if amount == 0 {
             return;
         }
-        let mut queue = self.inner.refunds.lock();
+        let mut queue = self.inner.shared.refunds.lock();
         if queue.len() >= REFUND_CAP {
             match dim {
-                Dim::Day | Dim::Month => self.inner.budget_blocked.store(true, Ordering::Relaxed),
+                Dim::Day | Dim::Month => self
+                    .inner
+                    .shared
+                    .budget_blocked
+                    .store(true, Ordering::Relaxed),
                 Dim::Rpm | Dim::Tpm => {
-                    self.inner.dropped_deltas.fetch_add(1, Ordering::Relaxed);
+                    self.inner
+                        .shared
+                        .dropped_deltas
+                        .fetch_add(1, Ordering::Relaxed);
                 }
             }
             return;
@@ -587,6 +639,70 @@ impl<S: Store> Engine<S> {
     }
 
     pub fn set_books(&mut self, books: Books) {
+        if Arc::ptr_eq(&self.books.inner, &books.inner) {
+            return;
+        }
+        if Arc::ptr_eq(&self.books.inner.shared, &books.inner.shared) {
+            self.books = books;
+            return;
+        }
+        {
+            let moved = {
+                let mut from = self.books.inner.shared.refunds.lock();
+                from.drain(..).collect::<Vec<_>>()
+            };
+            let mut into = books.inner.shared.refunds.lock();
+            into.extend(moved);
+        }
+        if self
+            .books
+            .inner
+            .shared
+            .budget_blocked
+            .load(Ordering::Relaxed)
+        {
+            books
+                .inner
+                .shared
+                .budget_blocked
+                .store(true, Ordering::Relaxed);
+        }
+        let dropped = self
+            .books
+            .inner
+            .shared
+            .dropped_deltas
+            .load(Ordering::Relaxed);
+        books
+            .inner
+            .shared
+            .dropped_deltas
+            .fetch_add(dropped, Ordering::Relaxed);
+        for (key, old) in &self.books.inner.scopes {
+            let Some(next) = books.inner.scopes.get(key) else {
+                continue;
+            };
+            if Arc::ptr_eq(old, next) {
+                continue;
+            }
+            let carried = {
+                let src = old.lock();
+                (
+                    src.rpm.clone(),
+                    src.tpm.clone(),
+                    src.day.clone(),
+                    src.month.clone(),
+                    src.concurrent,
+                )
+            };
+            let mut dst = next.lock();
+            let limits = (dst.rpm_limit, dst.tpm_limit, dst.day_limit, dst.month_limit);
+            copy_counter(&carried.0, &mut dst.rpm, limits.0);
+            copy_counter(&carried.1, &mut dst.tpm, limits.1);
+            copy_counter(&carried.2, &mut dst.day, limits.2);
+            copy_counter(&carried.3, &mut dst.month, limits.3);
+            dst.concurrent = carried.4;
+        }
         self.books = books;
     }
 
@@ -596,7 +712,7 @@ impl<S: Store> Engine<S> {
 
     pub fn tick(&mut self, now: i64) {
         let refunds = {
-            let mut queue = self.books.inner.refunds.lock();
+            let mut queue = self.books.inner.shared.refunds.lock();
             queue.drain(..).collect::<Vec<_>>()
         };
         if self.flush_refunds(now, refunds).is_err() {
@@ -608,11 +724,17 @@ impl<S: Store> Engine<S> {
             return;
         }
         self.books.set_degraded(false);
+        self.books
+            .inner
+            .shared
+            .budget_blocked
+            .store(false, Ordering::Relaxed);
     }
 
     fn flush_refunds(&mut self, now: i64, refunds: Vec<Refund>) -> Result<(), StoreDown> {
         let window = ((now.max(0) as u64) / 60).to_string();
-        for refund in refunds {
+        let mut rest = std::collections::VecDeque::from(refunds);
+        while let Some(refund) = rest.pop_front() {
             if matches!(refund.dim, Dim::Rpm | Dim::Tpm) && refund.period != window {
                 continue;
             }
@@ -624,20 +746,42 @@ impl<S: Store> Engine<S> {
             else {
                 continue;
             };
-            let surplus = {
+            let (keep, surplus) = {
                 let mut guard = book.lock();
                 let counter = counter_mut(&mut guard, refund.dim);
                 let room = counter.last_grant.saturating_sub(counter.remaining);
                 let keep = refund.amount.min(room);
                 counter.remaining += keep;
-                refund.amount - keep
+                (keep, refund.amount - keep)
             };
             if surplus == 0 {
                 continue;
             }
             let key = redis_key(refund.kind, &refund.id, refund.dim, &refund.period);
-            self.store
-                .add(&key, -(surplus as i64), ttl(refund.dim, now))?;
+            if self
+                .store
+                .add(&key, -(surplus as i64), ttl(refund.dim, now))
+                .is_err()
+            {
+                if let Some(book) = self
+                    .books
+                    .inner
+                    .scopes
+                    .get(&(refund.kind, refund.id.clone()))
+                {
+                    let mut guard = book.lock();
+                    let counter = counter_mut(&mut guard, refund.dim);
+                    counter.remaining = counter.remaining.saturating_sub(keep);
+                }
+                let mut prefix = std::collections::VecDeque::new();
+                prefix.push_back(refund);
+                prefix.append(&mut rest);
+                let mut queue = self.books.inner.shared.refunds.lock();
+                while let Some(item) = prefix.pop_back() {
+                    queue.push_front(item);
+                }
+                return Err(StoreDown);
+            }
         }
         Ok(())
     }
@@ -746,6 +890,23 @@ fn plan_line(
     (dim, limit, period.to_string(), remaining)
 }
 
+fn copy_counter(src: &Counter, dst: &mut Counter, limit: Option<u64>) {
+    dst.period = src.period.clone();
+    dst.remaining = src.remaining;
+    dst.last_grant = src.last_grant;
+    dst.local_used = src.local_used;
+    dst.pending = src.pending;
+    cap_grant(dst, limit);
+}
+
+fn cap_grant(counter: &mut Counter, limit: Option<u64>) {
+    let Some(limit) = limit else {
+        return;
+    };
+    counter.remaining = counter.remaining.min(limit);
+    counter.last_grant = counter.last_grant.min(limit);
+}
+
 fn counter_mut(guard: &mut ScopeState, dim: Dim) -> &mut Counter {
     match dim {
         Dim::Rpm => &mut guard.rpm,
@@ -781,9 +942,38 @@ pub struct MemoryStore {
     inner: Arc<Mutex<MemInner>>,
 }
 
+struct MemEntry {
+    value: u64,
+    expires: Option<std::time::Instant>,
+}
+
 struct MemInner {
-    values: HashMap<String, u64>,
+    values: HashMap<String, MemEntry>,
     down: bool,
+}
+
+impl MemInner {
+    fn sweep(&mut self, now: std::time::Instant) {
+        self.values.retain(|_, entry| match entry.expires {
+            Some(expires) => now < expires,
+            None => true,
+        });
+    }
+
+    fn live(&mut self, key: &str) -> Option<&mut MemEntry> {
+        let now = std::time::Instant::now();
+        if self.values.len() > 1024 {
+            self.sweep(now);
+        }
+        let expired = self
+            .values
+            .get(key)
+            .is_some_and(|entry| entry.expires.is_some_and(|expires| now >= expires));
+        if expired {
+            self.values.remove(key);
+        }
+        self.values.get_mut(key)
+    }
 }
 
 impl MemoryStore {
@@ -801,7 +991,8 @@ impl MemoryStore {
     }
 
     pub fn get_shared(&self, key: &str) -> u64 {
-        self.inner.lock().values.get(key).copied().unwrap_or(0)
+        let mut inner = self.inner.lock();
+        inner.live(key).map(|entry| entry.value).unwrap_or(0)
     }
 }
 
@@ -817,62 +1008,93 @@ impl Store for MemoryStore {
         key: &str,
         limit: u64,
         requested: u64,
-        _ttl_secs: u64,
+        ttl_secs: u64,
     ) -> Result<u64, StoreDown> {
         let mut inner = self.inner.lock();
         if inner.down {
             return Err(StoreDown);
         }
-        let used = inner.values.get(key).copied().unwrap_or(0);
+        let used = inner.live(key).map(|entry| entry.value).unwrap_or(0);
         let granted = lua_grant(used, limit, requested);
         if granted > 0 {
-            inner.values.insert(key.to_string(), used + granted);
+            let next = used + granted;
+            if let Some(entry) = inner.values.get_mut(key) {
+                entry.value = next;
+            } else {
+                inner.values.insert(
+                    key.to_string(),
+                    MemEntry {
+                        value: next,
+                        expires: expiry(ttl_secs),
+                    },
+                );
+            }
         }
         Ok(granted)
     }
 
-    fn add(&mut self, key: &str, delta: i64, _ttl_secs: u64) -> Result<u64, StoreDown> {
+    fn add(&mut self, key: &str, delta: i64, ttl_secs: u64) -> Result<u64, StoreDown> {
         let mut inner = self.inner.lock();
         if inner.down {
             return Err(StoreDown);
         }
-        let used = inner.values.get(key).copied().unwrap_or(0);
+        let used = inner.live(key).map(|entry| entry.value).unwrap_or(0);
         let next = if delta >= 0 {
             used.saturating_add(delta as u64)
         } else {
             used.saturating_sub(delta.unsigned_abs())
         };
-        inner.values.insert(key.to_string(), next);
+        if let Some(entry) = inner.values.get_mut(key) {
+            entry.value = next;
+        } else {
+            inner.values.insert(
+                key.to_string(),
+                MemEntry {
+                    value: next,
+                    expires: expiry(ttl_secs),
+                },
+            );
+        }
         Ok(next)
     }
 
     fn get(&mut self, key: &str) -> Result<u64, StoreDown> {
-        let inner = self.inner.lock();
-        if inner.down {
-            return Err(StoreDown);
-        }
-        Ok(inner.values.get(key).copied().unwrap_or(0))
-    }
-
-    fn exists(&mut self, key: &str) -> Result<bool, StoreDown> {
-        let inner = self.inner.lock();
-        if inner.down {
-            return Err(StoreDown);
-        }
-        Ok(inner.values.contains_key(key))
-    }
-
-    fn setnx(&mut self, key: &str, value: u64, _ttl_secs: u64) -> Result<bool, StoreDown> {
         let mut inner = self.inner.lock();
         if inner.down {
             return Err(StoreDown);
         }
-        if inner.values.contains_key(key) {
+        Ok(inner.live(key).map(|entry| entry.value).unwrap_or(0))
+    }
+
+    fn exists(&mut self, key: &str) -> Result<bool, StoreDown> {
+        let mut inner = self.inner.lock();
+        if inner.down {
+            return Err(StoreDown);
+        }
+        Ok(inner.live(key).is_some())
+    }
+
+    fn setnx(&mut self, key: &str, value: u64, ttl_secs: u64) -> Result<bool, StoreDown> {
+        let mut inner = self.inner.lock();
+        if inner.down {
+            return Err(StoreDown);
+        }
+        if inner.live(key).is_some() {
             return Ok(false);
         }
-        inner.values.insert(key.to_string(), value);
+        inner.values.insert(
+            key.to_string(),
+            MemEntry {
+                value,
+                expires: expiry(ttl_secs),
+            },
+        );
         Ok(true)
     }
+}
+
+fn expiry(ttl_secs: u64) -> Option<std::time::Instant> {
+    Some(std::time::Instant::now() + std::time::Duration::from_secs(ttl_secs))
 }
 
 #[cfg(test)]
@@ -907,6 +1129,142 @@ mod tests {
             price_missing: false,
             now_unix: now,
         }
+    }
+
+    #[test]
+    fn a_zero_ttl_does_not_keep_the_counter() {
+        let mut store = MemoryStore::new();
+        assert_eq!(store.grant("k", 10, 4, 0).unwrap(), 4);
+        assert_eq!(store.get("k").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_budget_deny_latch_clears_once_refunds_flush() {
+        let books = Books::from_specs(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: None,
+                tpm: None,
+                day_micro_usd: Some(1_000_000),
+                month_micro_usd: None,
+                max_concurrent: None,
+            }],
+            false,
+        );
+        let mut engine = Engine::new(books.clone(), MemoryStore::new());
+        let now = 1_700_000_000;
+        engine.tick(now);
+        for _ in 0..REFUND_CAP {
+            books.enqueue_refund(ScopeKind::Org, "org", Dim::Day, "2023-11-14", 1);
+        }
+        books.enqueue_refund(ScopeKind::Org, "org", Dim::Day, "2023-11-14", 1);
+        let mut request = charge(now);
+        request.budget_micro_usd = 1;
+        assert!(matches!(books.admit(&request), Err(Deny::Budget)));
+        engine.tick(now);
+        assert!(books.admit(&request).is_ok());
+    }
+
+    #[test]
+    fn a_lower_limit_caps_carried_grants_and_keeps_concurrency() {
+        let now = 1_700_000_000;
+        let books = Books::from_specs(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: Some(60),
+                tpm: None,
+                day_micro_usd: None,
+                month_micro_usd: None,
+                max_concurrent: Some(1),
+            }],
+            false,
+        );
+        let mut engine = Engine::new(books.clone(), MemoryStore::new());
+        engine.tick(now);
+        let hold = books.admit(&charge(now)).unwrap();
+        assert!(hold.is_some());
+        let next = Books::from_specs_sharing(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: Some(60),
+                tpm: None,
+                day_micro_usd: None,
+                month_micro_usd: None,
+                max_concurrent: Some(1),
+            }],
+            false,
+            Some(&books),
+        );
+        assert!(matches!(next.admit(&charge(now)), Err(Deny::Rate { .. })));
+        drop(hold);
+        let capped = Books::from_specs_sharing(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: Some(2),
+                tpm: None,
+                day_micro_usd: None,
+                month_micro_usd: None,
+                max_concurrent: None,
+            }],
+            false,
+            Some(&next),
+        );
+        engine.set_books(capped.clone());
+        assert!(capped.admit(&charge(now)).is_ok());
+        assert!(capped.admit(&charge(now)).is_ok());
+        assert!(matches!(books.admit(&charge(now)), Err(Deny::Rate { .. })));
+    }
+
+    #[test]
+    fn a_refund_enqueued_on_the_previous_books_still_flushes() {
+        let now = 1_700_000_000;
+        let books = Books::from_specs(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: None,
+                tpm: None,
+                day_micro_usd: Some(1_000_000),
+                month_micro_usd: None,
+                max_concurrent: None,
+            }],
+            false,
+        );
+        let mut engine = Engine::new(books.clone(), MemoryStore::new());
+        engine.tick(now);
+        let next = Books::from_specs_sharing(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: None,
+                tpm: None,
+                day_micro_usd: Some(1_000_000),
+                month_micro_usd: None,
+                max_concurrent: None,
+            }],
+            false,
+            Some(&books),
+        );
+        engine.set_books(next.clone());
+        for _ in 0..REFUND_CAP {
+            books.enqueue_refund(ScopeKind::Org, "org", Dim::Day, "2023-11-14", 1);
+        }
+        books.enqueue_refund(ScopeKind::Org, "org", Dim::Day, "2023-11-14", 1);
+        let mut request = charge(now);
+        request.budget_micro_usd = 1;
+        assert!(matches!(next.admit(&request), Err(Deny::Budget)));
+        engine.tick(now);
+        assert!(next.admit(&request).is_ok());
     }
 
     #[test]

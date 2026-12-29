@@ -1,10 +1,12 @@
 """Provider credentials and model checks."""
 
 import json
+import time
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ih_control.api.deps import get_db, require_actor
@@ -37,12 +39,141 @@ from ih_control.providers.catalog import (
     validate_secret,
 )
 from ih_control.providers.catalog_list import list_provider_models
-from ih_control.providers.check import probe_model
+from ih_control.providers.check import ProbeResult, probe_model
 from ih_control.providers.search import engine_catalog
 from ih_control.providers.search_probe import probe_search
 from ih_control.ssrf import SsrfError, normalize_base_url
+from ih_control.usage.partitions import ensure_partitions
 
 router = APIRouter()
+
+# A console check has no virtual key. The metadata row still needs the column.
+_NO_KEY = b"\x00" * 16
+
+
+def _check_route(capability: str, generate: bool) -> str:
+    if capability == "image.generate" and generate:
+        return "/v1/images/generations"
+    if capability == "text.embeddings":
+        return "/v1/embeddings"
+    if capability in {"text.chat", "text.completions"}:
+        return "/v1/chat/completions"
+    return "/v1/models"
+
+
+def _check_error_code(result: ProbeResult) -> str | None:
+    if result.ok:
+        return None
+    if result.http_status >= 400:
+        return f"upstream_{result.http_status}"
+    if result.http_status == 0:
+        return "provider_unreachable"
+    return "model_check_failed"
+
+
+def _check_projects(
+    db: Session,
+    org_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    model: str,
+    capability: str,
+):
+    routed = (
+        db.execute(
+            text(
+                "select distinct p.id as project_id, p.team_id as team_id "
+                "from deployments d "
+                "join route_policy_targets t on t.deployment_id = d.id "
+                "join route_policies r on r.id = t.policy_id "
+                "join projects p on p.id = r.project_id and p.org_id = d.org_id "
+                "where d.org_id = :org and d.credential_id = :credential "
+                "and d.provider_model = :model and d.capability = :capability "
+                "order by p.id"
+            ),
+            {
+                "org": org_id,
+                "credential": credential_id,
+                "model": model,
+                "capability": capability,
+            },
+        )
+        .mappings()
+        .all()
+    )
+    if routed:
+        return routed
+    return (
+        db.execute(
+            text(
+                "select id as project_id, team_id from projects "
+                "where org_id = :org order by created_at, id limit 1"
+            ),
+            {"org": org_id},
+        )
+        .mappings()
+        .all()
+    )
+
+
+def _record_model_check(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    credential: ProviderCredential,
+    model: str,
+    capability: str,
+    generate: bool,
+    result: ProbeResult,
+    latency_ms: int,
+) -> None:
+    """One metadata row per project that routes this model, with no prompt or reply."""
+    projects = _check_projects(db, org_id, credential.id, model, capability)
+    if not projects:
+        return
+    now = datetime.now(UTC)
+    protocol = "anthropic" if credential.provider.startswith("anthropic") else "openai"
+    http_status = result.http_status if result.http_status else None
+    rows = [
+        {
+            "created_at": now,
+            "request_id": uuid7(),
+            "org": org_id,
+            "team": project["team_id"],
+            "project": project["project_id"],
+            "key": _NO_KEY,
+            "protocol": protocol,
+            "route": _check_route(capability, generate),
+            "model": model,
+            "status": "ok" if result.ok else "error",
+            "http_status": http_status,
+            "latency_ms": latency_ms,
+            "error_code": _check_error_code(result),
+        }
+        for project in projects
+    ]
+    try:
+        with db.begin_nested():
+            ensure_partitions(db.connection(), now.date())
+            db.execute(
+                text(
+                    "insert into request_metadata (created_at, request_id, org_id, team_id, "
+                    "project_id, key_id, protocol, route, public_model, status, http_status, "
+                    "latency_ms, ttfb_ms, stream, error_code, body_object_key) values "
+                    "(:created_at, :request_id, :org, :team, :project, :key, :protocol, "
+                    ":route, :model, :status, :http_status, :latency_ms, :latency_ms, false, "
+                    ":error_code, null)"
+                ),
+                rows,
+            )
+    except Exception as err:
+        print(
+            json.dumps(
+                {"event": "model_check_metadata", "stored": False, "error": type(err).__name__},
+                separators=(",", ":"),
+            ),
+            flush=True,
+        )
+
 
 @router.get("/search-providers")
 def list_search_providers(actor: Actor = Depends(require_actor)):
@@ -201,6 +332,7 @@ def check_model(
         dek_wrapped=bytes(credential.dek_wrapped),
         dek_nonce=bytes(credential.dek_nonce),
     )
+    started = time.perf_counter()
     result = probe_model(
         base_url=credential.base_url,
         secret=secret.reveal(),
@@ -211,6 +343,17 @@ def check_model(
         allow_insecure=request.app.state.runtime.settings.allow_insecure_upstream,
         resolve=request.app.state.runtime.resolve,
         generate=body.generate,
+    )
+    latency_ms = min(int((time.perf_counter() - started) * 1000), 2_147_483_647)
+    _record_model_check(
+        db,
+        org_id=org_id,
+        credential=credential,
+        model=body.provider_model,
+        capability=body.capability,
+        generate=body.generate,
+        result=result,
+        latency_ms=latency_ms,
     )
     return {
         "ok": result.ok,

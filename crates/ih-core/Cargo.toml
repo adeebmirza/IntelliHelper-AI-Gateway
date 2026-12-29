@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 aes-gcm = "0.10"
 base64 = "0.22"
+getrandom = "0.2"
 bytes = "1"
 hkdf = "0.12"
 parking_lot = "0.12"

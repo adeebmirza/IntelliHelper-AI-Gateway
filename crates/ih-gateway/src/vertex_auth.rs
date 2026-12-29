@@ -28,6 +28,8 @@ pub async fn upstream_bearer(
     if provider != CredentialProvider::VertexAi || !stored.expose().trim_start().starts_with('{') {
         return Ok(stored.clone());
     }
+    let gate = token_flight(cache);
+    let _held = gate.lock().await;
     let now = std::time::Instant::now();
     if let Some(hit) = cache
         .lock()
@@ -44,8 +46,24 @@ pub async fn upstream_bearer(
     cache
         .lock()
         .unwrap_or_else(|err| err.into_inner())
-        .store(bearer.clone(), ttl);
+        .store(bearer.clone(), ttl, now);
     Ok(bearer)
+}
+
+fn token_flight(cache: &Mutex<TokenCache>) -> Arc<tokio::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static FLIGHTS: OnceLock<Mutex<HashMap<usize, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let flights = FLIGHTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = cache as *const Mutex<TokenCache> as usize;
+    let mut guard = flights.lock().unwrap_or_else(|err| err.into_inner());
+    if guard.len() > 1024 {
+        guard.clear();
+    }
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
 }
 
 fn exchange(secret: &str) -> Result<(String, Duration), ()> {
@@ -150,17 +168,11 @@ fn post_token(body: &str) -> Result<String, ()> {
     stream.write_all(request.as_bytes()).map_err(|_| ())?;
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).map_err(|_| ())?;
-    let text = String::from_utf8(raw).map_err(|_| ())?;
-    let (head, payload) = text.split_once("\r\n\r\n").ok_or(())?;
-    let status = head
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .ok_or(())?;
-    if status != "200" {
+    let (status, body) = crate::http::decode_response(&raw).ok_or(())?;
+    if status != 200 {
         return Err(());
     }
-    Ok(payload.to_string())
+    String::from_utf8(body).map_err(|_| ())
 }
 
 fn public_token_addr() -> Result<std::net::SocketAddr, ()> {
@@ -174,18 +186,26 @@ fn public_token_addr() -> Result<std::net::SocketAddr, ()> {
     found.ok_or(())
 }
 
+fn v4_blocked(value: std::net::Ipv4Addr) -> bool {
+    let octets = value.octets();
+    let cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+    cgnat
+        || value.is_private()
+        || value.is_loopback()
+        || value.is_link_local()
+        || value.is_broadcast()
+        || value.is_documentation()
+        || value.is_unspecified()
+        || value.is_multicast()
+}
+
 fn blocked(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(value) => {
-            value.is_private()
-                || value.is_loopback()
-                || value.is_link_local()
-                || value.is_broadcast()
-                || value.is_documentation()
-                || value.is_unspecified()
-                || value.is_multicast()
-        }
+        IpAddr::V4(value) => v4_blocked(value),
         IpAddr::V6(value) => {
+            if value.to_ipv4_mapped().is_some() {
+                return true;
+            }
             value.is_loopback()
                 || value.is_unspecified()
                 || value.is_multicast()
@@ -204,6 +224,9 @@ mod tests {
         assert!(blocked("10.1.2.3".parse().unwrap()));
         assert!(blocked("127.0.0.1".parse().unwrap()));
         assert!(blocked("169.254.1.1".parse().unwrap()));
+        assert!(blocked("100.64.0.1".parse().unwrap()));
+        assert!(blocked("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(blocked("::ffff:8.8.8.8".parse().unwrap()));
         assert!(!blocked("8.8.8.8".parse().unwrap()));
     }
 
