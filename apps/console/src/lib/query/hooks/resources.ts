@@ -47,13 +47,15 @@ export function useTeamsWithProjectsQuery(orgId: string | null) {
   });
 }
 
-export function useCreateProjectMutation(teamId: string) {
+export function useCreateProjectMutation(orgId: string | null, teamId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (body: { name: string; slug: string; environment: Environment }) =>
       rest.createProject(teamId, body.name, body.slug, body.environment),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["org"] });
+      if (!orgId) return;
+      await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
     },
   });
 }
@@ -359,10 +361,10 @@ export function useDeleteBudgetMutation(scopeType: ScopeType, scopeId: string) {
   });
 }
 
-export function useUsageQuery(orgId: string | null, projectId: string) {
+export function useUsageQuery(orgId: string | null, projectId: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.usage(orgId ?? "", projectId),
-    enabled: enabledId(orgId),
+    enabled: enabledId(orgId) && enabled,
     queryFn: () => rest.usage(orgId as string, projectId || undefined),
   });
 }

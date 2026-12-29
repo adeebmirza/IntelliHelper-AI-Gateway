@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
@@ -39,8 +39,8 @@ export function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
-  const activeTeamId = teamId || (teams.data?.length === 1 ? teams.data[0].team.id : "");
-  const createProject = useCreateProjectMutation(activeTeamId);
+  const activeTeamId = teamId || (teams.data?.length === 1 ? (teams.data[0]?.team.id ?? "") : "");
+  const createProject = useCreateProjectMutation(orgId, activeTeamId);
   const selected = teams.data?.find((entry) => entry.team.id === activeTeamId) ?? null;
   const canCreate = Boolean(
     me && orgId && activeTeamId && allows(me, "project.create", { orgId, teamId: activeTeamId }),
@@ -54,7 +54,7 @@ export function ProjectsPage() {
     setEnvironment("development");
   }
 
-  function create(event: FormEvent) {
+  function create(event: SubmitEvent) {
     event.preventDefault();
     if (!activeTeamId) {
       return;

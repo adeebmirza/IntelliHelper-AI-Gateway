@@ -25,6 +25,40 @@ export const CAPABILITIES: Capability[] = [
   "search.query",
 ];
 
+export function asCapability(value: string): Capability {
+  return (CAPABILITIES as readonly string[]).includes(value) ? (value as Capability) : "text.chat";
+}
+
+export interface CheckLink {
+  href: string;
+  label: string;
+}
+
+export interface CheckProblem {
+  code: number | null;
+  status: string | null;
+  summary: string;
+  detail: string | null;
+  links: CheckLink[];
+}
+
+export interface ModelCheckResult {
+  ok: boolean;
+  http_status: number;
+  message: string;
+  prompt: string | null;
+  reply: string | null;
+  image: string | null;
+  error: CheckProblem | null;
+}
+
+export interface SearchCheckResult {
+  ok: boolean;
+  http_status: number;
+  message: string;
+  reply: string | null;
+}
+
 /** Capabilities whose only behavior is a 501 from the gateway. */
 export const RESERVED_CAPABILITIES: Capability[] = [
   "image.generate",

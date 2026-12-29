@@ -31,6 +31,10 @@
     --content-text: oklch(0.99 0 0);
     --content-text-muted: oklch(0.99 0 0 / 0.72);
 
+    /* Status. Dark mode overrides these on .dark so the text stays readable. */
+    --success: oklch(0.46 0.13 155);
+    --success-foreground: oklch(0.32 0.08 155);
+
     /* Z-index scale */
     --z-dropdown: 50;
     --z-sticky: 100;

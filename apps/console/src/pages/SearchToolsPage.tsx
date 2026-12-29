@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { Link } from "react-router-dom";
 
+import { CheckExchange, CheckResult } from "../components/CheckResult";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { TEXT } from "../constants";
@@ -22,7 +23,6 @@ import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import type { Credential, Deployment, Project, Route } from "../types";
 import { Button } from "../ui-kit/components/ui/button";
-import { CheckIcon, CloseIcon } from "../ui-kit/components/ui/icons";
 import {
   Dialog,
   DialogContent,
@@ -67,6 +67,11 @@ export function SearchToolsPage() {
     message: string;
     reply: string | null;
   } | null>(null);
+  const created = useRef<{ credentialId: string | null; deployment: Deployment | null }>({
+    credentialId: null,
+    deployment: null,
+  });
+  const saveAttempt = useRef(0);
 
   const credentials = queryView(useCredentialsQuery(orgId));
   const deployments = queryView(useDeploymentsQuery(orgId));
@@ -97,8 +102,21 @@ export function SearchToolsPage() {
     );
   }
 
+  function resetCreated() {
+    created.current = { credentialId: null, deployment: null };
+  }
+
+  function soleProjectId(): string {
+    const only = projects.length === 1 ? projects[0] : undefined;
+    return only?.id ?? "";
+  }
+
   function openAdd() {
     const engine = SEARCH_ENGINES[0];
+    if (!engine) {
+      return;
+    }
+    resetCreated();
     setError(null);
     setDraft({
       engine,
@@ -107,7 +125,7 @@ export function SearchToolsPage() {
       baseUrl: engine.defaultBase,
       secret: "",
       callName: engine.id,
-      projectId: projects.length === 1 ? projects[0].id : "",
+      projectId: soleProjectId(),
       options: {},
     });
   }
@@ -128,6 +146,7 @@ export function SearchToolsPage() {
   }
 
   function openPublish(engine: SearchEngine, credential: Credential) {
+    resetCreated();
     setError(null);
     setDraft({
       engine,
@@ -136,17 +155,23 @@ export function SearchToolsPage() {
       baseUrl: credential.base_url,
       secret: "",
       callName: engine.id,
-      projectId: projects.length === 1 ? projects[0].id : "",
+      projectId: soleProjectId(),
       options: {},
     });
   }
 
-  async function save(event: FormEvent) {
+  function closeDraft() {
+    saveAttempt.current += 1;
+    resetCreated();
+    setDraft(null);
+  }
+
+  async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!draft || !orgId) {
       return;
     }
-    const projectId = draft.projectId || (projects.length === 1 ? projects[0].id : "");
+    const projectId = draft.projectId || soleProjectId();
     if (!projectId) {
       setError(TEXT.searchTools.noProject);
       return;
@@ -156,12 +181,13 @@ export function SearchToolsPage() {
       setError(TEXT.searchTools.dialog.callNameHint);
       return;
     }
+    const ticket = saveAttempt.current;
     setSaving(true);
     setError(null);
     try {
-      let credentialId = draft.credentialId;
+      let credentialId = draft.credentialId ?? created.current.credentialId;
       if (!credentialId) {
-        const created = await createCredential.mutateAsync({
+        const credential = await createCredential.mutateAsync({
           name: draft.name.trim(),
           provider: "search",
           base_url: draft.baseUrl.trim(),
@@ -170,15 +196,29 @@ export function SearchToolsPage() {
           search_engine: draft.engine.id,
           search_options: draft.options,
         });
-        credentialId = created.id;
+        if (saveAttempt.current !== ticket) {
+          return;
+        }
+        credentialId = credential.id;
+        created.current.credentialId = credentialId;
+        setDraft((current) => (current ? { ...current, credentialId } : current));
       }
-      let deployment = engineDeployments(credentialId)[0];
+      let deployment =
+        created.current.deployment ??
+        engineDeployments(credentialId).find((item) => item.capability === "search.query");
       if (!deployment) {
         deployment = await createDeployment.mutateAsync({
           credential_id: credentialId,
           provider_model: draft.engine.id,
           capability: "search.query",
         });
+        if (saveAttempt.current !== ticket) {
+          return;
+        }
+        created.current.deployment = deployment;
+      }
+      if (saveAttempt.current !== ticket) {
+        return;
       }
       await putRoute.mutateAsync({
         projectId,
@@ -192,9 +232,14 @@ export function SearchToolsPage() {
           targets: [{ position: 0, deployment_id: deployment.id, weight: 1 }],
         },
       });
-      setDraft(null);
+      if (saveAttempt.current !== ticket) {
+        return;
+      }
+      closeDraft();
     } catch (err) {
-      setError(errorMessage(err));
+      if (saveAttempt.current === ticket) {
+        setError(errorMessage(err));
+      }
     } finally {
       setSaving(false);
     }
@@ -341,7 +386,7 @@ export function SearchToolsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={draft !== null} onOpenChange={(open) => (open ? undefined : setDraft(null))}>
+      <Dialog open={draft !== null} onOpenChange={(open) => (open ? undefined : closeDraft())}>
         <DialogContent>
           {draft ? (
             <>
@@ -404,7 +449,7 @@ export function SearchToolsPage() {
                         <Input
                           id={`search-option-${field.name}`}
                           value={draft.options[field.name] ?? ""}
-                          placeholder={field.name === "tool_name" ? "web-search-tool___WebSearch" : undefined}
+                          placeholder={field.name === "tool_name" ? TEXT.searchTools.dialog.toolPlaceholder : undefined}
                           onChange={(event) =>
                             setDraft({
                               ...draft,
@@ -462,7 +507,7 @@ export function SearchToolsPage() {
                   ) : (
                     <NativeSelect
                       id="search-project"
-                      value={draft.projectId || (projects.length === 1 ? projects[0].id : "")}
+                      value={draft.projectId || soleProjectId()}
                       onChange={(event) => setDraft({ ...draft, projectId: event.target.value })}
                       required
                     >
@@ -477,7 +522,7 @@ export function SearchToolsPage() {
                 </Field>
                 {error ? <FormError>{error}</FormError> : null}
                 <DialogFooter>
-                  <Button type="button" variant="outline" onClick={() => setDraft(null)}>
+                  <Button type="button" variant="outline" onClick={closeDraft}>
                     {TEXT.searchTools.dialog.cancel}
                   </Button>
                   <Button type="submit" variant="primary" disabled={saving || projects.length === 0}>
@@ -502,43 +547,27 @@ function SearchCheckResult({
 }) {
   const answered = !report.pending && report.ok;
   const failed = !report.pending && !report.ok;
-  const mark = answered
-    ? "bg-emerald-500/15 text-emerald-600"
-    : failed
-      ? "bg-destructive/10 text-destructive"
-      : "bg-muted text-muted-foreground";
+  const title = report.pending
+    ? TEXT.searchTools.checkResult.checkingTitle
+    : answered
+      ? TEXT.searchTools.checkResult.answeredTitle
+      : TEXT.searchTools.checkResult.failedTitle;
   return (
-    <div className="flex flex-col items-center pt-2 text-center">
-      <span className={`flex size-14 items-center justify-center rounded-full ${mark}`}>
-        {answered ? <CheckIcon className="size-7" strokeWidth={2.5} /> : null}
-        {failed ? <CloseIcon className="size-7" /> : null}
-        {report.pending ? <span className="text-sm font-semibold">…</span> : null}
-      </span>
-      <DialogHeader className="mt-4 items-center pr-0 text-center sm:text-center">
-        <DialogTitle>
-          {report.pending
-            ? TEXT.searchTools.checkResult.checkingTitle
-            : answered
-              ? TEXT.searchTools.checkResult.answeredTitle
-              : TEXT.searchTools.checkResult.failedTitle}
-        </DialogTitle>
-        <DialogDescription>{report.name}</DialogDescription>
-      </DialogHeader>
+    <CheckResult
+      pending={report.pending}
+      ok={report.ok}
+      title={title}
+      subject={report.name}
+      closeLabel={TEXT.searchTools.checkResult.close}
+      onClose={onClose}
+    >
       {answered && report.reply ? (
-        <dl className="mt-5 w-full overflow-hidden rounded-xl border border-border text-left text-sm">
-          <div className="border-b border-border px-4 py-3">
-            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {TEXT.searchTools.checkResult.queryLabel}
-            </dt>
-            <dd className="mt-1">{TEXT.searchTools.checkResult.query}</dd>
-          </div>
-          <div className="bg-emerald-500/10 px-4 py-3">
-            <dt className="text-xs font-medium uppercase tracking-wide text-emerald-700">
-              {TEXT.searchTools.checkResult.resultsLabel}
-            </dt>
-            <dd className="mt-1 text-lg font-semibold text-foreground">{report.reply}</dd>
-          </div>
-        </dl>
+        <CheckExchange
+          sentLabel={TEXT.searchTools.checkResult.queryLabel}
+          sent={TEXT.searchTools.checkResult.query}
+          replyLabel={TEXT.searchTools.checkResult.resultsLabel}
+          reply={report.reply}
+        />
       ) : null}
       {answered && !report.reply ? (
         <p className="mt-5 text-sm text-muted-foreground">{report.message}</p>
@@ -549,11 +578,6 @@ function SearchCheckResult({
         </p>
       ) : null}
       {report.pending ? <p className="mt-5 text-sm text-muted-foreground">{report.message}</p> : null}
-      <DialogFooter className="mt-5 w-full sm:justify-center">
-        <Button type="button" variant="outline" className="w-full" onClick={onClose} disabled={report.pending}>
-          {TEXT.searchTools.checkResult.close}
-        </Button>
-      </DialogFooter>
-    </div>
+    </CheckResult>
   );
 }

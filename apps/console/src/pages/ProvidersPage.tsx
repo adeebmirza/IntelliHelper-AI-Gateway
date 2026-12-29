@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader } from "../components/PageHeader";
@@ -107,7 +107,7 @@ export function ProvidersPage() {
     setMantleRoute("v1");
   }
 
-  function create(event: FormEvent) {
+  function create(event: SubmitEvent) {
     event.preventDefault();
     if (!orgId) {
       return;
@@ -117,7 +117,7 @@ export function ProvidersPage() {
       {
         name,
         provider,
-        base_url: fixedEndpoint ? (DEFAULT_BASE_URL[provider] ?? "https://example.com") : baseUrl,
+        base_url: fixedEndpoint ? (DEFAULT_BASE_URL[provider] ?? "") : baseUrl,
         secret,
         anthropic_version_default: anthropic && anthropicVersion.trim() ? anthropicVersion.trim() : null,
         gcp_project: vertex ? gcpProject.trim() : null,

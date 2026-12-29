@@ -1,7 +1,9 @@
+import { Suspense } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 
 import { BrandLogo } from "./BrandLogo";
+import { Loading } from "./States";
 import { ModeToggle } from "./ModeToggle";
 import { TEXT } from "../constants";
 import { allowsAnyTeam } from "../rbac";
@@ -177,7 +179,9 @@ export function Layout() {
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-auto p-6">
-          <Outlet />
+          <Suspense fallback={<Loading />}>
+            <Outlet />
+          </Suspense>
         </div>
       </SidebarInset>
     </SidebarProvider>

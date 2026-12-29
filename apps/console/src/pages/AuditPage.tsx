@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { useAuditQuery } from "../lib/query/hooks/resources";
 import { infiniteView } from "../lib/query/view";
@@ -38,7 +38,7 @@ export function AuditPage() {
   const canRead = Boolean(me && orgId && allowsAnyTeam(me, "audit.read", orgId));
   const page = infiniteView(useAuditQuery(orgId, action, canRead));
 
-  function applyFilter(event: FormEvent) {
+  function applyFilter(event: SubmitEvent) {
     event.preventDefault();
     setAction(draftAction.trim());
   }

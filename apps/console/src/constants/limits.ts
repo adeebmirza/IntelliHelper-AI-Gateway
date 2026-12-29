@@ -23,10 +23,12 @@ export const limits = {
   budgetsCaption: "Budgets for this scope",
   columns: {
     period: "Period",
-    amount: "Amount (micro-USD)",
+    amount: "Amount (USD)",
     action: "Action",
   },
   delete: "Delete",
+  deleteConfirm: (period: string) =>
+    `Delete the ${period} budget? Spend for that period is uncapped until you set a new one.`,
   setBudget: "Set a budget",
   periodLabel: "Period",
   periodHint: "UTC.",
@@ -34,7 +36,10 @@ export const limits = {
     day: "day",
     month: "month",
   },
-  amountLabel: "Amount (micro-USD)",
+  amountLabel: "Amount (USD)",
+  amountHint: "Dollars, such as 10 or 10.50.",
+  amountPlaceholder: "10.00",
+  amountInvalid: "Enter a budget in dollars, such as 10 or 10.50.",
   saveBudget: "Save budget",
 } as const;
 
@@ -45,4 +50,6 @@ export const rateLimit = {
   noCapHint: "Leave empty for no cap.",
   save: "Save limits",
   delete: "Delete limits",
+  invalid: "Enter a whole number greater than zero, or leave the field empty.",
+  deleteConfirm: "Delete these rate limits? Requests are uncapped until you set new ones.",
 } as const;

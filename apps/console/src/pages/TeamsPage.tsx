@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../lib/api/errors";
 import { TEXT } from "../constants";
@@ -10,6 +10,14 @@ import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 
 import { Button } from "../ui-kit/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui-kit/components/ui/dialog";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -25,6 +33,7 @@ import { TypographyH3 } from "../ui-kit/components/ui/typography";
 
 export function TeamsPage() {
   const { me, orgId } = useSession();
+  const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +46,14 @@ export function TeamsPage() {
   const canCreate = Boolean(me && orgId && allowsAnyTeam(me, "team.create", orgId));
   const canSeeMembers = Boolean(me && orgId && allowsAnyTeam(me, "membership.manage", orgId));
 
-  async function create(event: FormEvent) {
+  function closeForm() {
+    setCreating(false);
+    setError(null);
+    setName("");
+    setSlug("");
+  }
+
+  function create(event: SubmitEvent) {
     event.preventDefault();
     if (!orgId) {
       return;
@@ -46,10 +62,7 @@ export function TeamsPage() {
     createTeam.mutate(
       { name, slug },
       {
-        onSuccess: () => {
-          setName("");
-          setSlug("");
-        },
+        onSuccess: closeForm,
         onError: (err) => setError(errorMessage(err)),
       },
     );
@@ -57,7 +70,14 @@ export function TeamsPage() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader title={TEXT.teams.header.title} description={TEXT.teams.header.description} />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <PageHeader title={TEXT.teams.header.title} description={TEXT.teams.header.description} />
+        {canCreate ? (
+          <Button type="button" variant="primary" onClick={() => setCreating(true)}>
+            {TEXT.teams.create}
+          </Button>
+        ) : null}
+      </div>
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
@@ -83,33 +103,41 @@ export function TeamsPage() {
         </Table>
       ) : null}
 
-      {canCreate ? (
-        <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
-          <TypographyH3 className="text-xl">{TEXT.teams.createTitle}</TypographyH3>
-          <Field id="team-name" label={TEXT.teams.nameLabel}>
-            <Input
-              id="team-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-            />
-          </Field>
-          <Field id="team-slug" label={TEXT.teams.slugLabel} hint={TEXT.teams.slugHint}>
-            <Input
-              id="team-slug"
-              value={slug}
-              onChange={(event) => setSlug(event.target.value)}
-              required
-            />
-          </Field>
-          {error ? (
-            <FormError>{error}</FormError>
-          ) : null}
-          <Button type="submit" disabled={createTeam.isPending} variant="primary">
-            {TEXT.teams.create}
-          </Button>
-        </form>
-      ) : null}
+      <Dialog open={creating} onOpenChange={(open) => (open ? setCreating(true) : closeForm())}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{TEXT.teams.dialog.title}</DialogTitle>
+            <DialogDescription>{TEXT.teams.dialog.description}</DialogDescription>
+          </DialogHeader>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={create}>
+            <Field id="team-name" label={TEXT.teams.nameLabel}>
+              <Input
+                id="team-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+              />
+            </Field>
+            <Field id="team-slug" label={TEXT.teams.slugLabel} hint={TEXT.teams.slugHint}>
+              <Input
+                id="team-slug"
+                value={slug}
+                onChange={(event) => setSlug(event.target.value)}
+                required
+              />
+            </Field>
+            {error ? <FormError>{error}</FormError> : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closeForm}>
+                {TEXT.teams.dialog.cancel}
+              </Button>
+              <Button type="submit" disabled={createTeam.isPending} variant="primary">
+                {TEXT.teams.dialog.save}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {canSeeMembers ? (
         <section>

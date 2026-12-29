@@ -1,4 +1,5 @@
 import { TEXT } from "../constants";
+import { formatUsdFromMicro } from "./format";
 
 /** A dollar amount such as "10" or "10.50", as integer micro-USD. */
 
@@ -30,8 +31,9 @@ export function microToUsdInput(micro: number | null): string {
   return (micro / 1_000_000).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+/** Spend in micro-USD, formatted in the viewer's locale. */
 export function formatUsd(micro: number): string {
-  return (micro / 1_000_000).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  return formatUsdFromMicro(micro);
 }
 
 export function formatUsdPerMillion(micro: number | null): string {

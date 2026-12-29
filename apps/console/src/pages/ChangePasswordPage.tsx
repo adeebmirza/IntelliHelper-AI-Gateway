@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { api, errorMessage } from "../api";
+import { errorMessage } from "../lib/api/errors";
+import { rest } from "../lib/api/singleton";
 import { Field, FormError } from "../components/States";
 import { TEXT } from "../constants";
 import { useSession } from "../session";
@@ -17,12 +18,12 @@ export function ChangePasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function submit(event: FormEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      await api.changePassword(current, next);
+      await rest.changePassword(current, next);
       setCurrent("");
       setNext("");
       await refresh();

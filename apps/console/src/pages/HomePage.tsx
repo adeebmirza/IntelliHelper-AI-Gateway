@@ -12,18 +12,20 @@ import {
   useUsageQuery,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
+import { canReadUsage } from "../rbac";
 import { useSession } from "../session";
 import { Button } from "../ui-kit/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
 import { TypographyInlineCode, TypographyMuted } from "../ui-kit/components/ui/typography";
 
 export function HomePage() {
-  const { orgId } = useSession();
+  const { me, orgId } = useSession();
+  const usageAllowed = Boolean(me && orgId && canReadUsage(me, orgId));
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
   const credentials = queryView(useCredentialsQuery(orgId));
   const deployments = queryView(useDeploymentsQuery(orgId));
   const routes = queryView(useRoutesQuery(orgId));
-  const usage = queryView(useUsageQuery(orgId, ""));
+  const usage = queryView(useUsageQuery(orgId, "", usageAllowed));
 
   const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const chatRoute = (routes.data ?? []).find((route) => route.capability === "text.chat");
@@ -75,6 +77,9 @@ export function HomePage() {
           }}
         />
       ) : null}
+      {usageAllowed && usage.error ? (
+        <ErrorBanner message={usage.error} onRetry={usage.reload} />
+      ) : null}
 
       {!loading && !error ? (
         <>
@@ -94,7 +99,13 @@ export function HomePage() {
             <Card variant="outline" animated={false}>
               <CardHeader>
                 <CardDescription>{TEXT.home.cards.recordedRequests}</CardDescription>
-                <CardTitle>{usage.loading ? TEXT.common.ellipsis : formatCount(requests)}</CardTitle>
+                <CardTitle>
+                  {!usageAllowed
+                    ? TEXT.common.dash
+                    : usage.loading
+                      ? TEXT.common.ellipsis
+                      : formatCount(requests)}
+                </CardTitle>
               </CardHeader>
             </Card>
           </div>

@@ -3,8 +3,10 @@ import type {
   Credential,
   Deployment,
   ModelCatalog,
+  ModelCheckResult,
   PriceRow,
   ProviderName,
+  SearchCheckResult,
   TokenPrice,
 } from "../../../types";
 import { pathId } from "../ids";
@@ -85,36 +87,20 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
       }),
 
     checkSearch: (orgId: string, credentialId: string) =>
-      api<{
-        ok: boolean;
-        http_status: number;
-        message: string;
-        reply: string | null;
-      }>(`/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/search-check`, {
-        method: "POST",
-        timeoutMs: 40_000,
-      }),
+      api<SearchCheckResult>(
+        `/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/search-check`,
+        {
+          method: "POST",
+          timeoutMs: 40_000,
+        },
+      ),
 
     checkModel: (
       orgId: string,
       credentialId: string,
       body: { provider_model: string; capability: Capability; generate?: boolean },
     ) =>
-      api<{
-        ok: boolean;
-        http_status: number;
-        message: string;
-        prompt: string | null;
-        reply: string | null;
-        image: string | null;
-        error: {
-          code: number | null;
-          status: string | null;
-          summary: string;
-          detail: string | null;
-          links: { href: string; label: string }[];
-        } | null;
-      }>(
+      api<ModelCheckResult>(
         `/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/check`,
         { method: "POST", body: JSON.stringify(body), timeoutMs: 70_000 },
       ),

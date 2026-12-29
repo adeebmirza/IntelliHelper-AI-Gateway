@@ -78,7 +78,8 @@ export function allows(me: Me, permission: string, scope: Scope): boolean {
   const orgColumn = ORG_COLUMN[orgRole];
   if (orgColumn !== undefined) {
     const teamOk = orgRole === "owner" || orgRole === "admin";
-    if (matches(row[orgColumn], teamOk, scope.environment)) {
+    const orgCell = row[orgColumn];
+    if (orgCell && matches(orgCell, teamOk, scope.environment)) {
       return true;
     }
   }
@@ -93,7 +94,12 @@ export function allows(me: Me, permission: string, scope: Scope): boolean {
   if (teamColumn === undefined) {
     return false;
   }
-  return matches(row[teamColumn], true, scope.environment);
+  const teamCell = row[teamColumn];
+  return teamCell ? matches(teamCell, true, scope.environment) : false;
+}
+
+export function canReadUsage(me: Me, orgId: string): boolean {
+  return allowsAnyTeam(me, "usage.read", orgId) || allowsAnyTeam(me, "usage.read_cost_only", orgId);
 }
 
 export function allowsAnyTeam(me: Me, permission: string, orgId: string): boolean {

@@ -11,6 +11,11 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+.dark {
+  --success: oklch(0.84 0.13 155);
+  --success-foreground: oklch(0.92 0.05 155);
+}
+
 /* Demo-only classes stay out of the critical CSS graph (smaller render-blocking sheet) */
 
 @theme inline {
@@ -31,6 +36,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

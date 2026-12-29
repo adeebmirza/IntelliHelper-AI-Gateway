@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
@@ -15,6 +15,7 @@ import { capabilityLabel, strategyLabel } from "../lib/labels";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import {
+  asCapability,
   CAPABILITIES,
   isReserved,
   type Capability,
@@ -109,7 +110,7 @@ export function RoutesPage() {
 
   function resetDraft() {
     setEditing(false);
-    setProjectId(projects.length === 1 ? projects[0].id : "");
+    setProjectId(projects.length === 1 ? (projects[0]?.id ?? "") : "");
     setPublicModel("");
     setCapability("text.chat");
     setStrategy("priority");
@@ -129,7 +130,7 @@ export function RoutesPage() {
     setEditing(true);
     setProjectId(route.project_id);
     setPublicModel(route.public_model);
-    setCapability(route.capability as Capability);
+    setCapability(asCapability(route.capability));
     setStrategy(route.strategy as Strategy);
     setMaxAttempts(route.max_attempts);
     setPerTryTimeoutMs(route.per_try_timeout_ms);
@@ -151,7 +152,7 @@ export function RoutesPage() {
     setError(null);
   }
 
-  function save(event: FormEvent) {
+  function save(event: SubmitEvent) {
     event.preventDefault();
     if (!projectId || !publicModel) {
       return;

@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Navigate } from "react-router-dom";
 
-import { api, errorMessage } from "../api";
+import { errorMessage } from "../lib/api/errors";
+import { rest } from "../lib/api/singleton";
 import { BrandLogo } from "../components/BrandLogo";
 import { Field, FormError } from "../components/States";
 import { TEXT } from "../constants";
@@ -24,12 +25,12 @@ export function LoginPage() {
     return <Navigate to="/" replace />;
   }
 
-  async function submit(event: FormEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      await api.login(email, password);
+      await rest.login(email, password);
       await refresh();
     } catch (err) {
       setError(errorMessage(err));

@@ -52,6 +52,7 @@ export const searchTools = {
     secretBasicHint: "DataForSEO uses login:password.",
     youHint: "Leave the key empty and clear the base URL to use the keyless You.com search URL.",
     toolHint: "Defaults to web-search-tool___WebSearch. The name must end with ___WebSearch.",
+    toolPlaceholder: "web-search-tool___WebSearch",
     cancel: "Cancel",
     save: "Save tool",
   },

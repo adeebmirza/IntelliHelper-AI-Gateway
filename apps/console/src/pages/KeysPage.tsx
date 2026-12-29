@@ -1,5 +1,5 @@
 import { useQueryClient, useQueries } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type SubmitEvent } from "react";
 
 import { PageHeader } from "../components/PageHeader";
 import { ShowOnceModal } from "../components/ShowOnceModal";
@@ -63,7 +63,9 @@ function activeCount(rows: KeyMeta[]): number {
   return rows.filter((key) => key.revoked_at === null).length;
 }
 
-function spendInPeriod(rows: { key_id: string; bucket_start: string; cost_micro_usd: number | null }[] | undefined, keyId: string) {
+function spendByKey(
+  rows: { key_id: string; bucket_start: string; cost_micro_usd: number | null }[] | undefined,
+): Map<string, { month: number; day: number }> | null {
   if (!rows) {
     return null;
   }
@@ -71,22 +73,23 @@ function spendInPeriod(rows: { key_id: string; bucket_start: string; cost_micro_
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   const day = now.getUTCDate();
-  let monthMicro = 0;
-  let dayMicro = 0;
+  const totals = new Map<string, { month: number; day: number }>();
   for (const row of rows) {
-    if (row.key_id !== keyId || row.cost_micro_usd == null) {
+    if (row.cost_micro_usd == null) {
       continue;
     }
     const at = new Date(row.bucket_start);
     if (Number.isNaN(at.getTime()) || at.getUTCFullYear() !== year || at.getUTCMonth() !== month) {
       continue;
     }
-    monthMicro += row.cost_micro_usd;
+    const current = totals.get(row.key_id) ?? { month: 0, day: 0 };
+    current.month += row.cost_micro_usd;
     if (at.getUTCDate() === day) {
-      dayMicro += row.cost_micro_usd;
+      current.day += row.cost_micro_usd;
     }
+    totals.set(row.key_id, current);
   }
-  return { month: monthMicro, day: dayMicro };
+  return totals;
 }
 
 function spendText(
@@ -180,6 +183,7 @@ export function KeysPage() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [issued, setIssued] = useState<string | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
 
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
   const options: ProjectOption[] = (teams.data ?? []).flatMap((entry) =>
@@ -240,18 +244,19 @@ export function KeysPage() {
     projectId: selectedId,
     projectLabel: selected?.label ?? "",
   }));
+  const projectLabels = new Map(options.map((option) => [option.project.id, option.label]));
   const allRows: KeyRow[] = (catalog.data?.keys ?? []).map((entry) => ({
     key: entry.key,
     projectId: entry.project.id,
-    projectLabel:
-      options.find((option) => option.project.id === entry.project.id)?.label ?? entry.project.name,
+    projectLabel: projectLabels.get(entry.project.id) ?? entry.project.name,
   }));
   const rows = viewingAll ? allRows : projectRows;
   const selectedActive = activeCount(projectRows.map((row) => row.key));
-  const projectsWithoutKeys = options.filter((option) => {
-    const owned = allRows.filter((row) => row.projectId === option.project.id).map((row) => row.key);
-    return activeCount(owned) === 0;
-  });
+  const projectsWithActiveKeys = new Set(
+    allRows.filter((row) => row.key.revoked_at === null).map((row) => row.projectId),
+  );
+  const projectsWithoutKeys = options.filter((option) => !projectsWithActiveKeys.has(option.project.id));
+  const spendTotals = useMemo(() => spendByKey(usage.data?.rows), [usage.data]);
   const budgetQueries = useQueries({
     queries: rows.map((row) => ({
       queryKey: queryKeys.budgets("key", row.key.id),
@@ -348,13 +353,14 @@ export function KeysPage() {
     await queryClient.invalidateQueries({ queryKey: queryKeys.budgets("key", keyId) });
   }
 
-  function create(event: FormEvent) {
+  function create(event: SubmitEvent) {
     event.preventDefault();
     const targetId = viewingAll ? issueProjectId : selectedId;
     if (!targetId) {
       return;
     }
     setFormError(null);
+    setFormBusy(true);
     const allowlist = selectedModels.length > 0 ? selectedModels : null;
     createKey.mutate(
       {
@@ -376,20 +382,26 @@ export function KeysPage() {
               closeForm();
               setIssued(created.token);
               setPageError(TEXT.keys.issuedBudgetFailed(errorMessage(err)));
+            } finally {
+              setFormBusy(false);
             }
           })();
         },
-        onError: (err) => setFormError(errorMessage(err)),
+        onError: (err) => {
+          setFormBusy(false);
+          setFormError(errorMessage(err));
+        },
       },
     );
   }
 
-  function saveEdit(event: FormEvent) {
+  function saveEdit(event: SubmitEvent) {
     event.preventDefault();
     if (!editing) {
       return;
     }
     setFormError(null);
+    setFormBusy(true);
     const allowlist = selectedModels.length > 0 ? selectedModels : null;
     const existing =
       queryClient.getQueryData<Budget[]>(queryKeys.budgets("key", editing.key.id)) ?? [];
@@ -408,6 +420,8 @@ export function KeysPage() {
         closeForm();
       } catch (err) {
         setFormError(errorMessage(err));
+      } finally {
+        setFormBusy(false);
       }
     })();
   }
@@ -509,7 +523,7 @@ export function KeysPage() {
                 {rows.map((row, index) => {
                   const budgetQuery = budgetQueries[index];
                   const option = options.find((item) => item.project.id === row.projectId) ?? null;
-                  const spend = spendInPeriod(usage.data?.rows, row.key.id);
+                  const spend = usage.error ? null : (spendTotals?.get(row.key.id) ?? (spendTotals ? { month: 0, day: 0 } : null));
                   const canEdit =
                     row.key.revoked_at == null && (canCreateFor(option) || canBudgetFor(option));
                   return (
@@ -528,7 +542,7 @@ export function KeysPage() {
                       {spendText(
                         budgetQuery?.data,
                         Boolean(budgetQuery?.isError),
-                        usage.error ? null : spend,
+                        spend,
                       )}
                     </TableCell>
                     <TableCell>
@@ -690,7 +704,7 @@ export function KeysPage() {
               <Button
                 type="submit"
                 variant="primary"
-                disabled={createKey.isPending || updateKey.isPending}
+                disabled={formBusy || createKey.isPending || updateKey.isPending}
               >
                 {editing ? TEXT.keys.dialog.save : TEXT.keys.dialog.issue}
               </Button>

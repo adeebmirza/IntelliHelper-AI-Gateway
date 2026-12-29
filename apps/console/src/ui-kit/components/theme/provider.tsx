@@ -25,6 +25,10 @@ import { TEXT } from "../../../constants";
 
 export type ColorMode = "light" | "dark";
 
+function isColorMode(value: unknown): value is ColorMode {
+  return value === "light" || value === "dark";
+}
+
 interface ThemeContextValue {
   theme: ThemeId;
   mode: ColorMode;
@@ -81,7 +85,9 @@ export function ThemeProvider({
         if (parsed.theme && themes.some((t) => t.id === parsed.theme)) {
           setThemeState(parsed.theme);
         }
-        if (parsed.mode) setModeState(parsed.mode);
+        if (isColorMode(parsed.mode)) {
+          setModeState(parsed.mode);
+        }
         const storedBackground = parseStoredBackground(parsed.background);
         if (storedBackground) {
           lastStoredBackground.current = storedBackground;

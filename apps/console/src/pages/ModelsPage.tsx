@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type SubmitEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { CheckExchange, CheckResult } from "../components/CheckResult";
 import { PageHeader } from "../components/PageHeader";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
@@ -25,16 +26,17 @@ import { queryView } from "../lib/query/view";
 import { allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import {
+  asCapability,
   CAPABILITIES,
   type Capability,
   type CatalogModel,
+  type CheckProblem,
   type Credential,
   type Deployment,
   type PriceRow,
   type Route,
 } from "../types";
 import { Button } from "../ui-kit/components/ui/button";
-import { CheckIcon, CloseIcon } from "../ui-kit/components/ui/icons";
 import {
   Dialog,
   DialogContent,
@@ -54,16 +56,6 @@ import {
   TableRow,
 } from "../ui-kit/components/ui/table";
 
-type CheckLink = { href: string; label: string };
-
-type CheckError = {
-  code: number | null;
-  status: string | null;
-  summary: string;
-  detail: string | null;
-  links: CheckLink[];
-};
-
 type CheckReport = {
   model: string;
   pending: boolean;
@@ -72,7 +64,7 @@ type CheckReport = {
   prompt: string | null;
   reply: string | null;
   image: string | null;
-  error: CheckError | null;
+  error: CheckProblem | null;
 };
 
 type ImageAsk = {
@@ -138,16 +130,33 @@ function ownedProject(deployment: Deployment, routes: Route[]): string {
   return route?.project_id ?? "";
 }
 
+function priceKey(provider: string, model: string, capability: string): string {
+  return `${provider}\0${model}\0${capability}`;
+}
+
+function latestPriceIndex(rows: PriceRow[]): Map<string, PriceRow> {
+  const ranked = [...rows].sort((left, right) => right.effective_from.localeCompare(left.effective_from));
+  const index = new Map<string, PriceRow>();
+  for (const row of ranked) {
+    const key = priceKey(row.provider, row.provider_model, row.capability);
+    if (!index.has(key)) {
+      index.set(key, row);
+    }
+  }
+  return index;
+}
+
 function priceLabel(
   deployment: Deployment,
   providers: Map<string, Credential>,
-  rows: PriceRow[],
+  index: Map<string, PriceRow>,
 ): string {
-  const price = latestPrice(
-    rows,
-    providers.get(deployment.credential_id)?.provider ?? "",
-    deployment.provider_model,
-    deployment.capability,
+  const price = index.get(
+    priceKey(
+      providers.get(deployment.credential_id)?.provider ?? "",
+      deployment.provider_model,
+      deployment.capability,
+    ),
   );
   if (!price) {
     return TEXT.models.priceUnavailable;
@@ -156,16 +165,6 @@ function priceLabel(
     formatUsdPerMillion(price.input_micro_usd_per_mtok),
     formatUsdPerMillion(price.output_micro_usd_per_mtok),
   );
-}
-
-function asCapability(value: string): Capability {
-  return (CAPABILITIES as readonly string[]).includes(value) ? (value as Capability) : "text.chat";
-}
-
-function latestPrice(rows: PriceRow[], provider: string, model: string, capability: string): PriceRow | undefined {
-  return rows
-    .filter((row) => row.provider === provider && row.provider_model === model && row.capability === capability)
-    .sort((left, right) => right.effective_from.localeCompare(left.effective_from))[0];
 }
 
 function priceDraft(row: PriceRow | undefined) {
@@ -233,6 +232,7 @@ export function ModelsPage() {
   const modelCredentials = (credentials.data ?? []).filter((credential) => credential.provider !== "search");
   const names = new Map(modelCredentials.map((credential) => [credential.id, credential.name]));
   const providers = new Map((credentials.data ?? []).map((credential) => [credential.id, credential]));
+  const priceIndex = useMemo(() => latestPriceIndex(prices.data ?? []), [prices.data]);
 
   const rows = (deployments.data ?? []).filter((deployment) => {
     if (providers.get(deployment.credential_id)?.provider === "search") {
@@ -258,7 +258,7 @@ export function ModelsPage() {
       credentialId: providerId,
       providerModel: search ? (selected?.search_engine ?? "") : "",
       alias: "",
-      projectId: projects.length === 1 ? projects[0].id : "",
+      projectId: projects.length === 1 ? (projects[0]?.id ?? "") : "",
       capability: search ? "search.query" : "text.chat",
       typedModel: false,
       ...priceDraft(undefined),
@@ -273,15 +273,18 @@ export function ModelsPage() {
       credentialId: deployment.credential_id,
       providerModel: deployment.provider_model,
       alias: deployment.alias ?? "",
-      projectId: ownedProject(deployment, routes.data ?? []) || (projects.length === 1 ? projects[0].id : ""),
+      projectId:
+        ownedProject(deployment, routes.data ?? []) ||
+        (projects.length === 1 ? (projects[0]?.id ?? "") : ""),
       capability: asCapability(deployment.capability),
       typedModel: false,
       ...priceDraft(
-        latestPrice(
-          prices.data ?? [],
-          providers.get(deployment.credential_id)?.provider ?? "",
-          deployment.provider_model,
-          deployment.capability,
+        priceIndex.get(
+          priceKey(
+            providers.get(deployment.credential_id)?.provider ?? "",
+            deployment.provider_model,
+            deployment.capability,
+          ),
         ),
       ),
     });
@@ -367,7 +370,7 @@ export function ModelsPage() {
     );
   }
 
-  function save(event: FormEvent) {
+  function save(event: SubmitEvent) {
     event.preventDefault();
     if (!draft || !orgId) {
       return;
@@ -379,7 +382,7 @@ export function ModelsPage() {
       setFormError(taken);
       return;
     }
-    const projectId = draft.projectId || (projects.length === 1 ? projects[0].id : "");
+    const projectId = draft.projectId || (projects.length === 1 ? (projects[0]?.id ?? "") : "");
     if (alias && !projectId) {
       setFormError(TEXT.models.chooseProject);
       return;
@@ -527,7 +530,7 @@ export function ModelsPage() {
                     </span>
                   </TableCell>
                   <TableCell>{capabilityLabel(deployment.capability)}</TableCell>
-                  <TableCell>{priceLabel(deployment, providers, prices.data ?? [])}</TableCell>
+                  <TableCell>{priceLabel(deployment, providers, priceIndex)}</TableCell>
                   <TableCell>{deployment.enabled ? TEXT.models.on : TEXT.models.off}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
@@ -734,7 +737,7 @@ export function ModelsPage() {
                 >
                   <NativeSelect
                     id="deployment-project"
-                    value={draft.projectId || (projects.length === 1 ? projects[0].id : "")}
+                    value={draft.projectId || (projects.length === 1 ? (projects[0]?.id ?? "") : "")}
                     onChange={(event) => patchDraft({ projectId: event.target.value })}
                     required
                   >
@@ -830,7 +833,7 @@ export function ModelsPage() {
 
       <Dialog open={report !== null} onOpenChange={(open) => (open ? undefined : setReport(null))}>
         <DialogContent size={report?.image ? "default" : "sm"}>
-          {report ? <CheckResult report={report} onClose={() => setReport(null)} /> : null}
+          {report ? <ModelCheckResult report={report} onClose={() => setReport(null)} /> : null}
         </DialogContent>
       </Dialog>
     </section>
@@ -860,51 +863,38 @@ function AliasReplaceNote({
   return <p className="text-sm text-muted-foreground">{TEXT.models.aliasReplace(unique.join(", "))}</p>;
 }
 
-function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => void }) {
+function ModelCheckResult({ report, onClose }: { report: CheckReport; onClose: () => void }) {
   const answered = !report.pending && report.ok;
   const failed = !report.pending && !report.ok;
   const replyLabel =
     report.reply?.trim().toLowerCase() === "pong"
       ? TEXT.models.checkResult.pong
       : TEXT.models.checkResult.reply;
+  const title = report.pending
+    ? report.message === TEXT.models.probe.generatingImage
+      ? TEXT.models.checkResult.generatingImageTitle
+      : TEXT.models.checkResult.checkingModelTitle
+    : answered
+      ? report.image
+        ? TEXT.models.checkResult.imageGeneratedTitle
+        : TEXT.models.checkResult.modelAnsweredTitle
+      : TEXT.models.checkResult.modelFailedTitle;
   return (
-    <div className="flex flex-col items-center pt-2 text-center">
-      <span
-        className={`flex size-14 items-center justify-center rounded-full ${
-          answered ? "bg-emerald-500/15 text-emerald-600" : failed ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"
-        }`}
-      >
-        {answered ? <CheckIcon className="size-7" strokeWidth={2.5} /> : null}
-        {failed ? <CloseIcon className="size-7" /> : null}
-        {report.pending ? <span className="text-sm font-semibold">…</span> : null}
-      </span>
-      <DialogHeader className="mt-4 items-center pr-0 text-center sm:text-center">
-        <DialogTitle>
-          {report.pending
-            ? report.message === TEXT.models.probe.generatingImage
-              ? TEXT.models.checkResult.generatingImageTitle
-              : TEXT.models.checkResult.checkingModelTitle
-            : answered
-              ? report.image
-                ? TEXT.models.checkResult.imageGeneratedTitle
-                : TEXT.models.checkResult.modelAnsweredTitle
-              : TEXT.models.checkResult.modelFailedTitle}
-        </DialogTitle>
-        <DialogDescription>{report.model}</DialogDescription>
-      </DialogHeader>
+    <CheckResult
+      pending={report.pending}
+      ok={report.ok}
+      title={title}
+      subject={report.model}
+      closeLabel={TEXT.models.checkResult.close}
+      onClose={onClose}
+    >
       {answered && report.prompt && report.reply && !report.image ? (
-        <dl className="mt-5 w-full overflow-hidden rounded-xl border border-border text-left text-sm">
-          <div className="border-b border-border px-4 py-3">
-            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {TEXT.models.checkResult.pingLabel}
-            </dt>
-            <dd className="mt-1">{report.prompt}</dd>
-          </div>
-          <div className="bg-emerald-500/10 px-4 py-3">
-            <dt className="text-xs font-medium uppercase tracking-wide text-emerald-700">{replyLabel}</dt>
-            <dd className="mt-1 text-lg font-semibold text-foreground">{report.reply}</dd>
-          </div>
-        </dl>
+        <CheckExchange
+          sentLabel={TEXT.models.checkResult.pingLabel}
+          sent={report.prompt}
+          replyLabel={replyLabel}
+          reply={report.reply}
+        />
       ) : null}
       {answered && report.image ? (
         <div className="mt-5 w-full">
@@ -919,14 +909,9 @@ function CheckResult({ report, onClose }: { report: CheckReport; onClose: () => 
       {answered && !report.prompt && !report.image ? (
         <p className="mt-5 text-sm text-muted-foreground">{report.message}</p>
       ) : null}
-      {failed ? <CheckProblem report={report} /> : null}
+      {failed ? <CheckProblemView report={report} /> : null}
       {report.pending ? <p className="mt-5 text-sm text-muted-foreground">{report.message}</p> : null}
-      <DialogFooter className="mt-5 w-full sm:justify-center">
-        <Button type="button" variant="outline" className="w-full" onClick={onClose} disabled={report.pending}>
-          {TEXT.models.checkResult.close}
-        </Button>
-      </DialogFooter>
-    </div>
+    </CheckResult>
   );
 }
 
@@ -1016,7 +1001,7 @@ function modelOption(model: CatalogModel): string {
   );
 }
 
-function CheckProblem({ report }: { report: CheckReport }) {
+function CheckProblemView({ report }: { report: CheckReport }) {
   const problem = report.error;
   if (!problem) {
     return (

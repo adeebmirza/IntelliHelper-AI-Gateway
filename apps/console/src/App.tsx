@@ -1,22 +1,31 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
 import { ErrorBanner, Loading } from "./components/States";
-import { AuditPage } from "./pages/AuditPage";
-import { ChangePasswordPage } from "./pages/ChangePasswordPage";
-import { KeysPage } from "./pages/KeysPage";
-import { LimitsPage } from "./pages/LimitsPage";
-import { HomePage } from "./pages/HomePage";
-import { LoginPage } from "./pages/LoginPage";
-import { LogsPage } from "./pages/LogsPage";
-import { ModelsPage } from "./pages/ModelsPage";
-import { ProjectsPage } from "./pages/ProjectsPage";
-import { ProvidersPage } from "./pages/ProvidersPage";
-import { RoutesPage } from "./pages/RoutesPage";
-import { SearchToolsPage } from "./pages/SearchToolsPage";
-import { TeamsPage } from "./pages/TeamsPage";
-import { UsagePage } from "./pages/UsagePage";
+
+const AuditPage = lazy(() => import("./pages/AuditPage").then((m) => ({ default: m.AuditPage })));
+const ChangePasswordPage = lazy(() =>
+  import("./pages/ChangePasswordPage").then((m) => ({ default: m.ChangePasswordPage })),
+);
+const KeysPage = lazy(() => import("./pages/KeysPage").then((m) => ({ default: m.KeysPage })));
+const LimitsPage = lazy(() => import("./pages/LimitsPage").then((m) => ({ default: m.LimitsPage })));
+const HomePage = lazy(() => import("./pages/HomePage").then((m) => ({ default: m.HomePage })));
+const LoginPage = lazy(() => import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })));
+const LogsPage = lazy(() => import("./pages/LogsPage").then((m) => ({ default: m.LogsPage })));
+const ModelsPage = lazy(() => import("./pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
+const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
+const ProvidersPage = lazy(() => import("./pages/ProvidersPage").then((m) => ({ default: m.ProvidersPage })));
+const RoutesPage = lazy(() => import("./pages/RoutesPage").then((m) => ({ default: m.RoutesPage })));
+const SearchToolsPage = lazy(() =>
+  import("./pages/SearchToolsPage").then((m) => ({ default: m.SearchToolsPage })),
+);
+const TeamsPage = lazy(() => import("./pages/TeamsPage").then((m) => ({ default: m.TeamsPage })));
+const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })));
+
+function Page({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<Loading />}>{children}</Suspense>;
+}
 import { AppProviders } from "./app/providers";
 import { TEXT } from "./constants";
 import { SessionProvider, useSession } from "./session";
@@ -51,12 +60,14 @@ export function App() {
       <SessionProvider>
         <BrowserRouter>
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login" element={<Page><LoginPage /></Page>} />
           <Route
             path="/password"
             element={
               <RequireSession>
-                <ChangePasswordPage />
+                <Page>
+                  <ChangePasswordPage />
+                </Page>
               </RequireSession>
             }
           />

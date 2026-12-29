@@ -6,6 +6,7 @@ import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { TEXT } from "../constants";
 import { formatCount, formatUsdFromMicro, shortId } from "../lib/format";
+import { canReadUsage } from "../rbac";
 import { useSession } from "../session";
 import type { UsageRow } from "../types";
 
@@ -66,12 +67,13 @@ function group(rows: UsageRow[]): Group[] {
 }
 
 export function UsagePage() {
-  const { orgId } = useSession();
+  const { me, orgId } = useSession();
   const [projectId, setProjectId] = useState("");
   const [range, setRange] = useState<RangeKey>("all");
+  const usageAllowed = Boolean(me && orgId && canReadUsage(me, orgId));
 
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
-  const usage = queryView(useUsageQuery(orgId, projectId));
+  const usage = queryView(useUsageQuery(orgId, projectId, usageAllowed));
 
   const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
@@ -91,7 +93,9 @@ export function UsagePage() {
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <PageHeader title={TEXT.usage.header.title} description={TEXT.usage.header.description} />
-      {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
+      {!usageAllowed ? <EmptyState>{TEXT.usage.noPermission}</EmptyState> : null}
+      {usageAllowed && teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
+      {usageAllowed ? (<>
 
       <Field id="usage-project" label={TEXT.usage.projectLabel}>
         <NativeSelect
@@ -180,6 +184,7 @@ export function UsagePage() {
         </Table>
         </>
       ) : null}
+      </>) : null}
     </section>
   );
 }

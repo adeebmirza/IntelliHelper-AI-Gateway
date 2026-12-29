@@ -12,6 +12,7 @@ export const usage = {
   projectLabel: "Project",
   allProjects: "All projects",
   rangeLabel: "Range",
+  noPermission: "You do not have permission to read usage.",
   empty: "No traffic in this range.",
   emptyHint:
     "Make a call with an API key against a routed model, then refresh. Usage is grouped by project, key, and model.",

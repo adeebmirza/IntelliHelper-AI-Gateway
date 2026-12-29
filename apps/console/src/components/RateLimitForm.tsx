@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 
 import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
@@ -9,13 +9,16 @@ import { Field, FormError } from "./States";
 import { Button } from "../ui-kit/components/ui/button";
 import { Input } from "../ui-kit/components/ui/input";
 
-function parseLimit(value: string): number | null {
+function parseLimit(value: string): number | null | "invalid" {
   const trimmed = value.trim();
   if (!trimmed) {
     return null;
   }
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    return "invalid";
+  }
   const parsed = Number(trimmed);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  return Number.isSafeInteger(parsed) ? parsed : "invalid";
 }
 
 export function RateLimitForm({
@@ -46,16 +49,23 @@ export function RateLimitForm({
     setError(null);
   }, [initial, scopeType, scopeId]);
 
-  function save(event: FormEvent) {
+  function save(event: SubmitEvent) {
     event.preventDefault();
     setError(null);
+    const nextRpm = parseLimit(rpm);
+    const nextTpm = parseLimit(tpm);
+    const nextConcurrent = parseLimit(maxConcurrent);
+    if (nextRpm === "invalid" || nextTpm === "invalid" || nextConcurrent === "invalid") {
+      setError(TEXT.rateLimit.invalid);
+      return;
+    }
     putRateLimit.mutate(
       {
         scope_type: scopeType,
         scope_id: scopeId,
-        rpm: parseLimit(rpm),
-        tpm: parseLimit(tpm),
-        max_concurrent: parseLimit(maxConcurrent),
+        rpm: nextRpm,
+        tpm: nextTpm,
+        max_concurrent: nextConcurrent,
       },
       {
         onSuccess: () => onChanged(),
@@ -65,6 +75,9 @@ export function RateLimitForm({
   }
 
   function remove() {
+    if (!window.confirm(TEXT.rateLimit.deleteConfirm)) {
+      return;
+    }
     setError(null);
     deleteRateLimit.mutate(undefined, {
       onSuccess: () => onChanged(),
@@ -112,7 +125,7 @@ export function RateLimitForm({
         {TEXT.rateLimit.save}
       </Button>
       {initial ? (
-        <Button type="button" onClick={remove} disabled={!canWrite || submitting}>
+        <Button type="button" variant="destructive" onClick={remove} disabled={!canWrite || submitting}>
           {TEXT.rateLimit.delete}
         </Button>
       ) : null}

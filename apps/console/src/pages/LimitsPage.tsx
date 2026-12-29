@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 
 import { errorMessage } from "../lib/api/errors";
 import { TEXT } from "../constants";
@@ -13,6 +13,8 @@ import { queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
 import { RateLimitForm } from "../components/RateLimitForm";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { formatUsdFromMicro } from "../lib/format";
+import { usdToMicro } from "../lib/price";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import type { Period, ScopeType } from "../types";
@@ -97,14 +99,19 @@ export function LimitsPage() {
   );
   const canWriteBudgets = Boolean(me && orgId && active && allows(me, "budget.write", scope));
 
-  async function saveBudget(event: FormEvent) {
+  async function saveBudget(event: SubmitEvent) {
     event.preventDefault();
     if (!activeScopeId) {
       return;
     }
+    const parsed = usdToMicro(amount);
+    if (parsed === "invalid" || parsed == null) {
+      setError(TEXT.limits.amountInvalid);
+      return;
+    }
     setError(null);
     putBudget.mutate(
-      { period, amount_micro_usd: Number(amount) },
+      { period, amount_micro_usd: parsed },
       {
         onSuccess: () => setAmount(""),
         onError: (err) => setError(errorMessage(err)),
@@ -114,6 +121,9 @@ export function LimitsPage() {
 
   function removeBudget(target: Period) {
     if (!activeScopeId) {
+      return;
+    }
+    if (!window.confirm(TEXT.limits.deleteConfirm(target))) {
       return;
     }
     setError(null);
@@ -195,11 +205,13 @@ export function LimitsPage() {
                 {budgets.data.map((budget) => (
                   <TableRow key={budget.period}>
                     <TableCell>{budget.period}</TableCell>
-                    <TableCell>{budget.amount_micro_usd}</TableCell>
+                    <TableCell>{formatUsdFromMicro(budget.amount_micro_usd)}</TableCell>
                     <TableCell>
                       {canWriteBudgets ? (
                         <Button
                           type="button"
+                          variant="destructive"
+                          size="sm"
                           onClick={() => removeBudget(budget.period as Period)}
                         >
                           {TEXT.limits.delete}
@@ -225,11 +237,11 @@ export function LimitsPage() {
                   <option value="month">{TEXT.limits.periodOptions.month}</option>
                 </NativeSelect>
               </Field>
-              <Field id="budget-amount" label={TEXT.limits.amountLabel}>
+              <Field id="budget-amount" label={TEXT.limits.amountLabel} hint={TEXT.limits.amountHint}>
                 <Input
                   id="budget-amount"
-                  type="number"
-                  min={0}
+                  inputMode="decimal"
+                  placeholder={TEXT.limits.amountPlaceholder}
                   value={amount}
                   onChange={(event) => setAmount(event.target.value)}
                   required

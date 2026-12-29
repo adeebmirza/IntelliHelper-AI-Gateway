@@ -13,7 +13,8 @@ export interface QueryView<T> {
 export function queryView<T>(query: UseQueryResult<T>): QueryView<T> {
   return {
     data: query.data ?? null,
-    loading: query.isFetching,
+    // First fetch only. A background refetch keeps the current rows on screen.
+    loading: query.isLoading,
     error: query.isError && !query.isFetching ? errorMessage(query.error) : null,
     reload: () => {
       void query.refetch();
@@ -38,7 +39,7 @@ export function infiniteView<TPage>(
 ): InfiniteView<TPage> {
   return {
     data: query.data ?? null,
-    loading: query.isFetching && !query.isFetchingNextPage,
+    loading: query.isLoading,
     error:
       query.isError && !query.isFetching && !query.isFetchNextPageError
         ? errorMessage(query.error)
