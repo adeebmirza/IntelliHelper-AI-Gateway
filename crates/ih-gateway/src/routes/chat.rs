@@ -112,6 +112,7 @@ impl Ctx {
             org_id: Some(key.org_id.to_string()),
             project_id: Some(key.project_id.to_string()),
             key_id: Some(key.key_id.clone()),
+            model: None,
         };
         if let Some(span) = self.span.as_mut() {
             span.attribute("org_id", key.org_id.to_string());
@@ -143,8 +144,10 @@ impl Ctx {
     }
 
     fn note_model(&mut self, model: &str) {
+        let name = model.to_string();
+        self.ids.model = Some(name.clone());
         if let Some(meta) = self.meta.as_mut() {
-            meta.public_model = Some(model.to_string());
+            meta.public_model = Some(name);
         }
     }
 
@@ -437,6 +440,7 @@ pub async fn forward(
             Some(inflight),
         );
     };
+    ctx.note_model(model);
     if let Some(key) = &authed {
         let kind = match model_access(
             &published.snapshot.routes,
@@ -461,7 +465,6 @@ pub async fn forward(
             );
         }
     }
-    ctx.note_model(model);
     let project = authed.as_ref().map(|key| key.project_id);
     let Some(route) = find_route(
         &published.routes,

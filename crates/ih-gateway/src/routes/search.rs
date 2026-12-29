@@ -145,7 +145,13 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             ih_core::ModelAccess::NoRoute => Some(RouteError::ModelNotFound),
         };
         if let Some(kind) = kind {
-            return fail(&state, &request_id, started, route_error(family, kind));
+            return fail_model(
+                &state,
+                &request_id,
+                started,
+                route_error(family, kind),
+                &tool,
+            );
         }
     }
     let project = authed.as_ref().map(|key| key.project_id);
@@ -156,17 +162,19 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
         ih_core::Capability::SearchQuery,
         DeploymentFamily::Search,
     ) else {
-        return fail(
+        return fail_model(
             &state,
             &request_id,
             started,
             route_error(family, RouteError::ModelNotFound),
+            &tool,
         );
     };
     let ids = authed.as_ref().map(|key| LogIds {
         org_id: Some(key.org_id.to_string()),
         project_id: Some(key.project_id.to_string()),
         key_id: Some(key.key_id.clone()),
+        model: Some(tool.clone()),
     });
     let mut rng = rng_seed();
     let first_roll = xorshift(&mut rng);
@@ -610,8 +618,23 @@ fn tool_name(path: &str, body_tool: Option<&str>) -> Option<String> {
 }
 
 fn fail(state: &State, request_id: &str, started: Instant, err: ErrorBody) -> Response<RespBody> {
+    fail_model(state, request_id, started, err, "")
+}
+
+fn fail_model(
+    state: &State,
+    request_id: &str,
+    started: Instant,
+    err: ErrorBody,
+    model: &str,
+) -> Response<RespBody> {
+    let ids = LogIds {
+        model: (!model.is_empty()).then(|| model.to_string()),
+        ..LogIds::default()
+    };
     state
         .metrics
         .observe_duration(ROUTE, err.status, started.elapsed());
+    access_log(request_id, &ids, None, err.status, started.elapsed());
     error_response(&err, request_id)
 }

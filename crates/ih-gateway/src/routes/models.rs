@@ -13,8 +13,8 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use ih_core::{
     all_models, render_anthropic_list, render_anthropic_model, render_openai_list,
-    render_openai_model, route_error, visible_models, ErrorShape, ModelTarget, ProtocolFamily,
-    RouteError,
+    render_openai_model, route_error, visible_models, AuthenticatedKey, ErrorShape, ModelTarget,
+    ProtocolFamily, RequestMeta, RouteError,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -58,6 +58,7 @@ pub async fn serve(
             org_id: Some(key.org_id.to_string()),
             project_id: Some(key.project_id.to_string()),
             key_id: Some(key.key_id.clone()),
+            model: None,
         };
     }
     let Some(published) = published else {
@@ -125,9 +126,19 @@ pub async fn serve(
                 render_openai_list(&models, created)
             }
         }
-        ModelTarget::One(id) => {
-            if !models.iter().any(|model| model == &id) {
+        ModelTarget::One(ref id) => {
+            ids.model = Some(id.clone());
+            if !models.iter().any(|model| model == id) {
                 let err = route_error(family, RouteError::ModelNotFound);
+                remember_model(
+                    &state,
+                    authed.as_ref(),
+                    id,
+                    route,
+                    err.status,
+                    started,
+                    anthropic_shape,
+                );
                 return finish(
                     &state,
                     &ids,
@@ -140,9 +151,9 @@ pub async fn serve(
                 );
             }
             if anthropic_shape {
-                render_anthropic_model(&id, &created_at)
+                render_anthropic_model(id, &created_at)
             } else {
-                render_openai_model(&id, created)
+                render_openai_model(id, created)
             }
         }
         ModelTarget::Bad => {
@@ -159,6 +170,17 @@ pub async fn serve(
             );
         }
     };
+    if let ModelTarget::One(id) = &target {
+        remember_model(
+            &state,
+            authed.as_ref(),
+            id,
+            route,
+            StatusCode::OK.as_u16(),
+            started,
+            anthropic_shape,
+        );
+    }
     state
         .metrics
         .observe_duration(route, StatusCode::OK.as_u16(), started.elapsed());
@@ -175,6 +197,43 @@ pub async fn serve(
         .header("x-request-id", request_id)
         .body(RespBody::full(Bytes::from(body)))
         .expect("models")
+}
+
+fn remember_model(
+    state: &State,
+    key: Option<&AuthenticatedKey>,
+    model: &str,
+    route: &'static str,
+    status: u16,
+    started: Instant,
+    anthropic_shape: bool,
+) {
+    let Some(key) = key else {
+        return;
+    };
+    state.usage.try_meta(RequestMeta {
+        request_id: uuid::Uuid::now_v7(),
+        created_at_unix: chat::now_unix(),
+        org_id: key.org_id,
+        team_id: key.team_id,
+        project_id: key.project_id,
+        key_id_b64: key.key_id.clone(),
+        protocol: if anthropic_shape {
+            "anthropic"
+        } else {
+            "openai"
+        }
+        .into(),
+        route: route.into(),
+        public_model: Some(model.to_string()),
+        status: if status < 400 { "ok" } else { "error" }.into(),
+        http_status: Some(i32::from(status)),
+        latency_ms: Some(started.elapsed().as_millis() as i32),
+        ttfb_ms: None,
+        stream: false,
+        error_code: (status >= 400).then(|| format!("upstream_{status}")),
+        body_object_key: None,
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

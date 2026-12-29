@@ -100,6 +100,7 @@ pub struct LogIds {
     pub org_id: Option<String>,
     pub project_id: Option<String>,
     pub key_id: Option<String>,
+    pub model: Option<String>,
 }
 
 pub struct Done {
@@ -368,6 +369,7 @@ pub fn access_log(
         ("project_id", &ids.project_id),
         ("key_id", &ids.key_id),
         ("deployment_id", &deployment_id.map(str::to_string)),
+        ("model", &ids.model),
     ] {
         if let Some(value) = value {
             line.push_str(&format!(",\"{name}\":\"{}\"", escape(value)));
@@ -375,6 +377,7 @@ pub fn access_log(
     }
     line.push('}');
     println!("{line}");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
 }
 
 fn escape(value: &str) -> String {
