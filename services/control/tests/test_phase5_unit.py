@@ -15,7 +15,16 @@ from ih_control.crypto.provider import (
 from ih_control.ids import uuid7
 from ih_control.keys import MasterKey
 from ih_control.ssrf import SsrfError, normalize_base_url, reject_if_survives
-from ih_control.tokens import decode_base32, encode_base32, parse_admin_token, parse_inference_token
+from ih_control.tokens import (
+    decode_base32,
+    decode_invite_token,
+    decode_session_cookie,
+    encode_base32,
+    new_invite_token,
+    new_session_cookie,
+    parse_admin_token,
+    parse_inference_token,
+)
 
 
 def _resolve(host: str, _port: int) -> list[str]:
@@ -130,3 +139,12 @@ def test_snapshot_seal_round_trip() -> None:
     major, minor, revision, plain = keys.open_snapshot(blob)
     assert (major, minor, revision, plain) == (1, 0, 4, b'{"ok":true}')
     assert b'{"ok":true}' not in blob
+
+
+def test_non_ascii_session_and_invite_tokens_are_rejected() -> None:
+    cookie, _digest = new_session_cookie()
+    invite, _digest = new_invite_token()
+    assert decode_session_cookie(cookie) is not None
+    assert decode_invite_token(invite) is not None
+    assert decode_session_cookie("caf\u00e9") is None
+    assert decode_invite_token("caf\u00e9") is None

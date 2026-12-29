@@ -6,12 +6,13 @@ JSON document is built. Cross-family routes fail the compile and publish nothing
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from jsonschema import Draft7Validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ih_control.clock import iso_z as _iso
 from ih_control.crypto.provider import LocalMasterKey, decrypt_provider_secret
 from ih_control.db.models import (
     BudgetPolicy,
@@ -72,12 +73,6 @@ def _search_options(raw: str | None) -> dict[str, str]:
             raise CompileError("search_option")
         cleaned[key] = value
     return cleaned
-
-
-def _iso(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _family(provider: str) -> str:
@@ -274,7 +269,7 @@ def compile_snapshot(
         else:
             item["budget_month_micro_usd"] = budget.amount_micro_usd
 
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     chosen: dict[tuple[str, str, str], Price] = {}
     for price in prices:
         if price.effective_from > today:
@@ -300,7 +295,7 @@ def compile_snapshot(
         "schema_major": 1,
         "schema_minor": 0,
         "revision": revision,
-        "compiled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "compiled_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "organizations": [
             {
                 "id": str(org.id),

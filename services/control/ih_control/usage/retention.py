@@ -84,10 +84,11 @@ def apply_retention(
             text(f"select distinct body_object_key from {name} where body_object_key is not null")
         ).scalars()
         keys.extend(rows)
-    if keys and delete_object is None:
-        raise RetentionError("object_store_not_configured")
-    for key in keys:
-        delete_object(key)
+    if keys:
+        if delete_object is None:
+            raise RetentionError("object_store_not_configured")
+        for key in keys:
+            delete_object(key)
 
     report: dict = {"objects": len(keys), "partitions": [], "rows": {}}
     for name, _ in _expired(connection, "usage_events", event_cutoff):

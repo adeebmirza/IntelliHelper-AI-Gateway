@@ -68,7 +68,7 @@ def default_resolve(host: str, port: int) -> list[str]:
     found: list[str] = []
     for info in infos:
         ip = info[4][0]
-        if ip not in found:
+        if isinstance(ip, str) and ip not in found:
             found.append(ip)
     if not found:
         raise SsrfError("dns")
@@ -141,10 +141,7 @@ def normalize_base_url(
     port = parts.port
     if port is None:
         port = 443 if scheme == "https" else 80
-    if literal is not None:
-        answers = [str(literal)]
-    else:
-        answers = resolve(host, port)
+    answers = [str(literal)] if literal is not None else resolve(host, port)
     parsed: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     allow_loopback = allow_insecure and loopback
     for answer in answers:

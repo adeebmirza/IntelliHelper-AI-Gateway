@@ -1,7 +1,7 @@
 """Usage apply, rollup replacement, and the usage query."""
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
@@ -30,7 +30,7 @@ def _ids(stack):
 
 def test_a_second_copy_does_not_change_the_rollup(stack) -> None:
     _, runtime, _, org_id, team_id, project_id = _ids(stack)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     row = event_row(
         when=now,
         org_id=org_id,
@@ -57,7 +57,7 @@ def test_a_second_copy_does_not_change_the_rollup(stack) -> None:
 
 def test_replace_windows_does_not_add_a_second_time(stack) -> None:
     _, runtime, _, org_id, team_id, project_id = _ids(stack)
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
     with runtime.engine.begin() as connection:
         ensure_partitions(connection, now.date())
         apply_batch(
@@ -100,7 +100,7 @@ def test_replace_windows_does_not_add_a_second_time(stack) -> None:
 
 def test_a_missing_partition_is_not_created_by_the_apply(stack) -> None:
     _, runtime, _, org_id, team_id, project_id = _ids(stack)
-    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
     with runtime.engine.begin() as connection:
         # Partition bounds are read in the session timezone, so the day that
         # holds this row is not the row's UTC date.
@@ -188,7 +188,7 @@ def test_billing_omits_request_ids_and_another_project_is_forbidden(stack) -> No
     )
     assert accepted.status_code == 200, accepted.text
     request_id = uuid.uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with runtime.engine.begin() as connection:
         ensure_partitions(connection, now.date())
         apply_batch(
@@ -219,3 +219,49 @@ def test_billing_omits_request_ids_and_another_project_is_forbidden(stack) -> No
     assert "request_id" not in bill.get(f"/api/v1/orgs/{org_id}/usage").text
     owner = client.get(f"/api/v1/orgs/{org_id}/usage").json()
     assert str(request_id) in owner["request_ids"]
+
+
+def test_a_late_event_adds_to_rollup_metrics(stack) -> None:
+    _, runtime, _, org_id, team_id, project_id = _ids(stack)
+    when = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(hours=3)
+    with runtime.engine.begin() as connection:
+        ensure_partitions(connection, when.date())
+        apply_batch(
+            connection,
+            [
+                event_row(
+                    when=when,
+                    org_id=org_id,
+                    team_id=team_id,
+                    project_id=project_id,
+                    key_id=b"k" * 16,
+                    request_id=uuid.uuid4(),
+                    public_model="fixture-model",
+                    input_tokens=4,
+                    output_tokens=1,
+                )
+            ],
+        )
+        apply_batch(
+            connection,
+            [
+                event_row(
+                    when=when,
+                    org_id=org_id,
+                    team_id=team_id,
+                    project_id=project_id,
+                    key_id=b"k" * 16,
+                    request_id=uuid.uuid4(),
+                    public_model="fixture-model",
+                    input_tokens=5,
+                    output_tokens=2,
+                )
+            ],
+        )
+        row = connection.execute(
+            text("select input_tokens, output_tokens, metrics from usage_rollups")
+        ).one()
+    assert (row.input_tokens, row.output_tokens) == (9, 3)
+    assert row.metrics["input_tokens"] == 9
+    assert row.metrics["output_tokens"] == 3
+    assert row.metrics["images"] == 0

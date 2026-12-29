@@ -4,7 +4,7 @@ import json
 import os
 import re
 import secrets
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -82,7 +82,7 @@ def bootstrap_owner(db: Session, settings: Settings) -> None:
         password = write_bootstrap_password(settings.bootstrap_password_path)
     except OSError as err:
         raise BootstrapError("password_file") from err
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     user = User(
         id=uuid7(),
         email=email,

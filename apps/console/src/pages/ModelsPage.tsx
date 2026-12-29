@@ -5,7 +5,7 @@ import { CheckExchange, CheckResult } from "../components/CheckResult";
 import { PageHeader } from "../components/PageHeader";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
-import { TEXT } from "../constants";
+import { API_ERROR_MESSAGES, TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
 import { capabilityLabel } from "../lib/labels";
 import { formatUsdPerMillion, microToUsdInput, usdPerMillionToMicro } from "../lib/price";
@@ -559,12 +559,21 @@ export function ModelsPage() {
                             type="button"
                             size="sm"
                             variant="outline"
-                            onClick={() =>
+                            onClick={() => {
+                              const used =
+                                deployment.enabled &&
+                                (routes.data ?? []).some((route) =>
+                                  route.targets.some((target) => target.deployment_id === deployment.id),
+                                );
+                              if (used) {
+                                setPageError(API_ERROR_MESSAGES.routes_remain);
+                                return;
+                              }
                               setEnabled.mutate(
                                 { id: deployment.id, enabled: !deployment.enabled },
                                 { onError: (err) => setPageError(errorMessage(err)) },
-                              )
-                            }
+                              );
+                            }}
                           >
                             {deployment.enabled ? TEXT.models.turnOff : TEXT.models.turnOn}
                           </Button>

@@ -1,4 +1,4 @@
-export const API_ERROR_MESSAGES: Record<string, string> = {
+export const API_ERROR_MESSAGES = {
   unauthorized: "Your session is no longer valid. Sign in again.",
   invalid_credentials: "That email and password do not match.",
   forbidden: "You do not have permission for this action.",
@@ -16,7 +16,7 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   family: "Every target must use the same provider family.",
   projects_remain: "Delete the team's projects first.",
   deployments_remain: "This provider still has models, so it was not deleted.",
-  routes_remain: "A route still uses this model, so it was not deleted.",
+  routes_remain: "A route still uses this model. Remove it from those routes first.",
   empty: "Nothing to change.",
   revoked: "This key is revoked.",
   alias: "Use a name without slashes. Spaces are fine.",
@@ -45,7 +45,7 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   search_key: "Paste an API key of at least 8 characters, or leave it empty for a keyless engine.",
   search_option: "Fill the extra fields for this search engine. AgentCore tool names end with ___WebSearch.",
   search_secret: "DataForSEO uses login:password as the secret.",
-};
+} satisfies Record<string, string>;
 
 export const SSRF_ERROR_MESSAGES: Record<string, string> = {
   url: "The base URL is not a valid URL.",

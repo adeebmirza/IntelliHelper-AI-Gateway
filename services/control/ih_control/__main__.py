@@ -32,6 +32,8 @@ def main() -> None:
     try:
         upgrade(settings.database_url or "")
         runtime = open_runtime(settings)
+        if runtime.sessions is None:
+            raise RuntimeError("database")
         db = runtime.sessions()
         try:
             bootstrap_owner(db, settings)
@@ -57,24 +59,21 @@ def main() -> None:
 def _start_usage_jobs(runtime) -> None:
     import datetime as dt
 
+    from ih_control.usage.maintenance import run_usage_cycle
     from ih_control.usage.objects import object_deleter
-    from ih_control.usage.partitions import ensure_partitions
-    from ih_control.usage.retention import apply_retention
-    from ih_control.usage.rollup import materialize_day, replace_open_windows
 
     def run() -> None:
         while True:
-            now = dt.datetime.now(dt.timezone.utc)
+            now = dt.datetime.now(dt.UTC)
             db = runtime.sessions()
             try:
-                ensure_partitions(db.connection(), now.date())
-                replace_open_windows(db.connection(), now)
-                materialize_day(db.connection(), now.date() - dt.timedelta(days=1))
-                apply_retention(db.connection(), now, delete_object=object_deleter())
-                db.commit()
+                retention_error = run_usage_cycle(db, now, object_deleter())
             except Exception as err:
                 db.rollback()
                 print(f"usage job failed: {err}", file=sys.stderr)
+            else:
+                if retention_error is not None:
+                    print(f"usage retention failed: {retention_error}", file=sys.stderr)
             finally:
                 db.close()
             threading.Event().wait(3600)

@@ -2,7 +2,8 @@
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any, cast
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -24,11 +25,12 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
     connection.execute(text("truncate usage_events_staging"))
     if not rows:
         return 0
-    raw = connection.connection.dbapi_connection
-    with raw.cursor() as cursor:
-        with cursor.copy(f"COPY usage_events_staging ({_COLUMNS}) FROM STDIN") as copy:
-            for row in rows:
-                copy.write_row(_copy_row(row))
+    raw = cast(Any, connection.connection.dbapi_connection)
+    with raw.cursor() as cursor, cursor.copy(
+        f"COPY usage_events_staging ({_COLUMNS}) FROM STDIN"
+    ) as copy:
+        for row in rows:
+            copy.write_row(_copy_row(row))
     inserted = connection.execute(
         text(
             """
@@ -105,7 +107,35 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
                 + coalesce(excluded.cost_micro_usd, 0),
               latency_ms_sum = usage_rollups.latency_ms_sum + excluded.latency_ms_sum,
               latency_ms_max = greatest(usage_rollups.latency_ms_max, excluded.latency_ms_max),
-              metrics = excluded.metrics
+              metrics = jsonb_build_object(
+                'input_tokens',
+                  coalesce((usage_rollups.metrics->>'input_tokens')::bigint, 0)
+                  + coalesce((excluded.metrics->>'input_tokens')::bigint, 0),
+                'output_tokens',
+                  coalesce((usage_rollups.metrics->>'output_tokens')::bigint, 0)
+                  + coalesce((excluded.metrics->>'output_tokens')::bigint, 0),
+                'cache_read_tokens',
+                  coalesce((usage_rollups.metrics->>'cache_read_tokens')::bigint, 0)
+                  + coalesce((excluded.metrics->>'cache_read_tokens')::bigint, 0),
+                'cache_write_tokens',
+                  coalesce((usage_rollups.metrics->>'cache_write_tokens')::bigint, 0)
+                  + coalesce((excluded.metrics->>'cache_write_tokens')::bigint, 0),
+                'images',
+                  coalesce((usage_rollups.metrics->>'images')::bigint, 0)
+                  + coalesce((excluded.metrics->>'images')::bigint, 0),
+                'pixels',
+                  coalesce((usage_rollups.metrics->>'pixels')::bigint, 0)
+                  + coalesce((excluded.metrics->>'pixels')::bigint, 0),
+                'seconds',
+                  coalesce((usage_rollups.metrics->>'seconds')::bigint, 0)
+                  + coalesce((excluded.metrics->>'seconds')::bigint, 0),
+                'pages',
+                  coalesce((usage_rollups.metrics->>'pages')::bigint, 0)
+                  + coalesce((excluded.metrics->>'pages')::bigint, 0),
+                'characters',
+                  coalesce((usage_rollups.metrics->>'characters')::bigint, 0)
+                  + coalesce((excluded.metrics->>'characters')::bigint, 0)
+              )
             """
         ),
         {"ids": inserted},
@@ -139,7 +169,7 @@ def event_row(
     }
     return {
         "id": uuid.uuid4(),
-        "created_at": when if when.tzinfo else when.replace(tzinfo=timezone.utc),
+        "created_at": when if when.tzinfo else when.replace(tzinfo=UTC),
         "org_id": org_id,
         "team_id": team_id,
         "project_id": project_id,

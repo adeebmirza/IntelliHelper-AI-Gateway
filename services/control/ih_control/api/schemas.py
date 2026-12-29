@@ -1,7 +1,7 @@
 """Request bodies for `/api/v1`."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -122,10 +122,25 @@ class ProjectPatch(APIModel):
     environment: Environment | None = None
 
 
+def _future_expiry(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    if value <= datetime.now(UTC):
+        raise ValueError("expires_at")
+    return value
+
+
 class KeyCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     expires_at: datetime | None = None
     model_allowlist: list[str] | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_in_the_future(cls, value: datetime | None) -> datetime | None:
+        return _future_expiry(value)
 
 
 class KeyPatch(APIModel):
@@ -233,9 +248,15 @@ class RateLimitPut(APIModel):
     tpm: int | None = Field(default=None, gt=0)
     max_concurrent: int | None = Field(default=None, gt=0)
 
+    @model_validator(mode="after")
+    def one_limit(self):
+        if self.rpm is None and self.tpm is None and self.max_concurrent is None:
+            raise ValueError("at least one of rpm, tpm, or max_concurrent is required")
+        return self
+
 
 class PricePut(APIModel):
-    provider: str = Field(min_length=1, max_length=64)
+    provider: ProviderName
     provider_model: str = Field(min_length=1, max_length=200)
     capability: Capability
     input_micro_usd_per_mtok: int | None = Field(default=None, ge=0)
@@ -247,6 +268,11 @@ class PricePut(APIModel):
 class AdminKeyCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     expires_at: datetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_in_the_future(cls, value: datetime | None) -> datetime | None:
+        return _future_expiry(value)
 
 
 class MembershipWrite(APIModel):

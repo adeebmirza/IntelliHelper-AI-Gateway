@@ -68,9 +68,9 @@ def resolve(host: str, _port: int) -> list[str]:
 def runtime(tmp_path_factory):
     url = os.environ.get(
         "IH_TEST_DATABASE_URL",
-        "postgresql+psycopg://adeebmirza@127.0.0.1:5432/ih_test",
+        "postgresql+psycopg://ih:ih@127.0.0.1:5432/ih_test",
     )
-    redis_url = os.environ.get("IH_TEST_REDIS_URL", "redis://127.0.0.1:6380/15")
+    redis_url = os.environ.get("IH_TEST_REDIS_URL", "redis://127.0.0.1:6379/15")
     required = "IH_TEST_DATABASE_URL" in os.environ
     try:
         probe = create_engine(url)

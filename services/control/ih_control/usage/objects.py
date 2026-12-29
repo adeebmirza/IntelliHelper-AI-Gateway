@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import os
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -82,7 +82,7 @@ class ObjectStore:
         url = f"{self.endpoint}/{self.bucket}/{key}"
         parts = urlsplit(url)
         host = parts.netloc
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
         canonical_uri = f"/{_encode(self.bucket)}/{_encode_path(key)}"
@@ -99,7 +99,7 @@ class ObjectStore:
             f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n"
             f"{hashlib.sha256(canonical_request.encode('utf-8')).hexdigest()}"
         )
-        signing = _mac(f"AWS4{self.secret_key}".encode("utf-8"), date_stamp)
+        signing = _mac(f"AWS4{self.secret_key}".encode(), date_stamp)
         signing = _mac(signing, self.region)
         signing = _mac(signing, "s3")
         signing = _mac(signing, "aws4_request")

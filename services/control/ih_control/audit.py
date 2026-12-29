@@ -1,7 +1,7 @@
 """Audit rows. Snapshot-affecting mutations also bump `desired_revision`."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -66,7 +66,7 @@ def record(
             target_id=target_id,
             meta=meta,
             ip=ip,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
     )
     return revision

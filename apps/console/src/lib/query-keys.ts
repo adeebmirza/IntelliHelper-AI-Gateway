@@ -13,7 +13,8 @@ export const queryKeys = {
   routes: (orgId: string) => ["org", orgId, "routes"] as const,
   rateLimits: (scopeType: string, scopeId: string) => ["rate-limits", scopeType, scopeId] as const,
   budgets: (scopeType: string, scopeId: string) => ["budgets", scopeType, scopeId] as const,
-  usage: (orgId: string, projectId: string) => ["org", orgId, "usage", projectId] as const,
+  usage: (orgId: string, projectId: string, since: string) =>
+    ["org", orgId, "usage", projectId, since] as const,
   audit: (orgId: string, action: string) => ["org", orgId, "audit", action] as const,
   requests: (orgId: string, projectId: string) => ["org", orgId, "requests", projectId] as const,
 };

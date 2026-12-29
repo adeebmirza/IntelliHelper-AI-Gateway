@@ -2,7 +2,7 @@
 
 import hmac
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
@@ -70,7 +70,7 @@ def _load_admin(db: Session, token: str) -> Actor:
     row = db.get(AdminKey, key_id)
     presented = sha256(secret)
     stored = bytes(row.secret_hash) if row is not None else DUMMY_HASH
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expired = row is not None and row.expires_at is not None and row.expires_at <= now
     revoked = row is not None and row.revoked_at is not None
     if row is None or not equal(stored, presented) or revoked or expired:
@@ -118,7 +118,7 @@ def _load_session(db: Session, request: Request) -> Actor | None:
     stored = bytes(row.token_hash) if row is not None else DUMMY_HASH
     if row is None or not equal(stored, digest):
         return None
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if now >= row.absolute_expires_at or now >= row.last_seen_at + IDLE:
         return None
     user = db.get(User, row.user_id)
@@ -156,7 +156,10 @@ def require_actor(request: Request, db: Session = Depends(get_db)) -> Actor:
         if actor is None:
             raise HTTPException(status_code=401, detail="unauthorized")
         _csrf(request, actor)
-    if actor.must_change_password and request.url.path.startswith("/api/"):
-        if (request.method, request.url.path) not in _PASSWORD_CHANGE_OK:
-            raise HTTPException(status_code=403, detail="password change required")
+    if (
+        actor.must_change_password
+        and request.url.path.startswith("/api/")
+        and (request.method, request.url.path) not in _PASSWORD_CHANGE_OK
+    ):
+        raise HTTPException(status_code=403, detail="password change required")
     return actor

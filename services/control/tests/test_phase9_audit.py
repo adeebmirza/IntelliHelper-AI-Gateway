@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import text
 
@@ -186,7 +186,7 @@ def test_request_metadata_read_is_team_scoped_and_paginates(stack) -> None:
     _invite(client, csrf, org_id, "lead@example.com", team_id=mine["id"], team_role="team_admin")
     lead, _ = _member(client, "lead@example.com")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     seeds = [
         (now - timedelta(seconds=index), uuid.uuid4(), mine, mine_project, mine_key)
         for index in range(2)

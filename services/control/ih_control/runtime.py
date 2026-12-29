@@ -1,6 +1,9 @@
 """Process resources. Idle runtime serves health checks without a database."""
 
+from collections.abc import Callable
+
 from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from ih_control.crypto.provider import LocalMasterKey
@@ -13,11 +16,11 @@ from ih_control.ssrf import default_resolve
 class Runtime:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.engine = None
-        self.sessions = None
-        self.redis = None
-        self.keys = None
-        self.resolve = default_resolve
+        self.engine: Engine | None = None
+        self.sessions: sessionmaker | None = None
+        self.redis: object | None = None
+        self.keys: LocalMasterKey | None = None
+        self.resolve: Callable[[str, int], list[str]] = default_resolve
         self.compiler: Compiler | None = None
 
     def __repr__(self) -> str:
@@ -64,7 +67,7 @@ def open_runtime(settings: Settings) -> Runtime:
     runtime.keys = load_keys(settings)
     runtime.compiler = Compiler(
         sessions=runtime.sessions,
-        redis=runtime.redis,
+        redis=runtime.redis,  # type: ignore[arg-type]
         keys=runtime.keys,
         resolve=runtime.resolve,
         allow_insecure=settings.allow_insecure_upstream,

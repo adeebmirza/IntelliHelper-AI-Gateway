@@ -65,6 +65,38 @@ paths:
       responses:
         '204':
           description: Successful Response
+  /api/v1/me:
+    get:
+      summary: Me
+      operationId: me_api_v1_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/v1/me/password:
+    post:
+      summary: Change Password
+      operationId: change_password_api_v1_me_password_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/orgs/{org_id}/idp:
     get:
       summary: Get Idp
@@ -204,38 +236,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/me:
-    get:
-      summary: Me
-      operationId: me_api_v1_me_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-  /api/v1/me/password:
-    post:
-      summary: Change Password
-      operationId: change_password_api_v1_me_password_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PasswordBody'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/orgs:
     get:
       summary: List Orgs
@@ -287,6 +287,64 @@ paths:
           type: string
           format: uuid
           title: Org Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/memberships:
+    post:
+      summary: Write Membership
+      operationId: write_membership_api_v1_orgs__org_id__memberships_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MembershipWrite'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/memberships/{user_id}:
+    delete:
+      summary: Delete Membership
+      operationId: delete_membership_api_v1_orgs__org_id__memberships__user_id__delete
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: User Id
       responses:
         '204':
           description: Successful Response
@@ -896,6 +954,105 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/credentials/{credential_id}/check:
+    post:
+      summary: Check Model
+      operationId: check_model_api_v1_orgs__org_id__credentials__credential_id__check_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelCheck'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/credentials/{credential_id}/search-check:
+    post:
+      summary: Check Search
+      operationId: check_search_api_v1_orgs__org_id__credentials__credential_id__search_check_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/credentials/{credential_id}/models:
+    get:
+      summary: List Credential Models
+      operationId: list_credential_models_api_v1_orgs__org_id__credentials__credential_id__models_get
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/orgs/{org_id}/deployments:
     get:
       summary: List Deployments
@@ -1000,105 +1157,6 @@ paths:
       responses:
         '204':
           description: Successful Response
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/orgs/{org_id}/credentials/{credential_id}/check:
-    post:
-      summary: Check Model
-      operationId: check_model_api_v1_orgs__org_id__credentials__credential_id__check_post
-      parameters:
-      - name: org_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Org Id
-      - name: credential_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Credential Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ModelCheck'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/orgs/{org_id}/credentials/{credential_id}/search-check:
-    post:
-      summary: Check Search
-      operationId: check_search_api_v1_orgs__org_id__credentials__credential_id__search_check_post
-      parameters:
-      - name: org_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Org Id
-      - name: credential_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Credential Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/orgs/{org_id}/credentials/{credential_id}/models:
-    get:
-      summary: List Credential Models
-      operationId: list_credential_models_api_v1_orgs__org_id__credentials__credential_id__models_get
-      parameters:
-      - name: org_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Org Id
-      - name: credential_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Credential Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
         '422':
           description: Validation Error
           content:
@@ -1471,6 +1529,33 @@ paths:
             format: uuid
           - type: 'null'
           title: Project Id
+      - name: since
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Since
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 50000
+          minimum: 1
+          default: 10000
+          title: Limit
       responses:
         '200':
           description: Successful Response
@@ -1578,64 +1663,6 @@ paths:
           content:
             application/json:
               schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/orgs/{org_id}/memberships:
-    post:
-      summary: Write Membership
-      operationId: write_membership_api_v1_orgs__org_id__memberships_post
-      parameters:
-      - name: org_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Org Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MembershipWrite'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/orgs/{org_id}/memberships/{user_id}:
-    delete:
-      summary: Delete Membership
-      operationId: delete_membership_api_v1_orgs__org_id__memberships__user_id__delete
-      parameters:
-      - name: org_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Org Id
-      - name: user_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: User Id
-      responses:
-        '204':
-          description: Successful Response
         '422':
           description: Validation Error
           content:
@@ -2010,8 +2037,7 @@ components:
           title: Model Allowlist
       type: object
       title: KeyPatch
-      description: Replace the models a key may call. Null or an empty list means
-        every published model.
+      description: Replace the models a key may call. Null or an empty list means every published model.
     LoginBody:
       properties:
         email:
@@ -2166,8 +2192,16 @@ components:
       properties:
         provider:
           type: string
-          maxLength: 64
-          minLength: 1
+          enum:
+          - openai
+          - anthropic
+          - openai_compatible
+          - anthropic_compatible
+          - google_ai_studio
+          - vertex_ai
+          - bedrock
+          - bedrock_mantle
+          - search
           title: Provider
         provider_model:
           type: string

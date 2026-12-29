@@ -77,13 +77,24 @@ def claim_conflict(
     return None
 
 
-def _targets_of(db: Session, policy_id: uuid.UUID) -> list[RoutePolicyTarget]:
+def targets_by_policy(
+    db: Session, policy_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[RoutePolicyTarget]]:
+    if not policy_ids:
+        return {}
     rows = db.scalars(
         select(RoutePolicyTarget)
-        .where(RoutePolicyTarget.policy_id == policy_id)
-        .order_by(RoutePolicyTarget.position)
+        .where(RoutePolicyTarget.policy_id.in_(policy_ids))
+        .order_by(RoutePolicyTarget.policy_id, RoutePolicyTarget.position)
     ).all()
-    return list(rows)
+    grouped: dict[uuid.UUID, list[RoutePolicyTarget]] = {}
+    for row in rows:
+        grouped.setdefault(row.policy_id, []).append(row)
+    return grouped
+
+
+def _targets_of(db: Session, policy_id: uuid.UUID) -> list[RoutePolicyTarget]:
+    return targets_by_policy(db, [policy_id]).get(policy_id, [])
 
 
 def _delete_policy(db: Session, policy: RoutePolicy) -> None:
@@ -115,9 +126,9 @@ def apply_call_name(
         policies = list(
             db.scalars(select(RoutePolicy).where(RoutePolicy.project_id.in_(project_ids))).all()
         )
-    grouped: dict[uuid.UUID, list[RoutePolicyTarget]] = {
-        policy.id: _targets_of(db, policy.id) for policy in policies
-    }
+    grouped = targets_by_policy(db, [policy.id for policy in policies])
+    for policy in policies:
+        grouped.setdefault(policy.id, [])
     deployments = db.scalars(select(Deployment).where(Deployment.org_id == deployment.org_id)).all()
     aliases = [(row.id, row.alias) for row in deployments]
     provider_models = [(row.id, row.provider_model) for row in deployments]

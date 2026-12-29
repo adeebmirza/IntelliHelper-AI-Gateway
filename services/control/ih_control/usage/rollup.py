@@ -4,7 +4,7 @@ The insert covers only those windows, so a second run does not add them again.
 Daily rows are rebuilt from the minute buckets.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -95,14 +95,8 @@ def replace_open_windows(connection: Connection, now: datetime) -> None:
 
 
 def materialize_day(connection: Connection, day: date) -> None:
-    start = datetime(day.year, day.month, day.day, tzinfo=now_utc())
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
     end = start + timedelta(days=1)
     for statement in _DAILY.split(";"):
         if statement.strip():
             connection.execute(text(statement), {"day": day, "start": start, "end": end})
-
-
-def now_utc():
-    from datetime import timezone
-
-    return timezone.utc

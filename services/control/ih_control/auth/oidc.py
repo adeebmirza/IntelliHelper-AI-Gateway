@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
+from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -203,7 +204,7 @@ def verify_id_token(
 ) -> dict:
     document = _fetch(client, provider.jwks_uri, allow_insecure=allow_insecure, resolve=resolve)
     try:
-        key_set = KeySet.import_key_set(document)
+        key_set = KeySet.import_key_set(cast(Any, document))
         token = jwt.decode(id_token, key_set, algorithms=list(ALGORITHMS))
     except (JoseError, ValueError, TypeError) as err:
         raise OidcError("id_token") from err

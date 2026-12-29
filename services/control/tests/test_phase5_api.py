@@ -293,8 +293,86 @@ def test_admin_key_is_returned_once_and_cannot_delete_the_org(stack) -> None:
     )
     assert removed.status_code == 403
     quoted = quote(created.json()["id"], safe="")
-    assert "/" not in quoted or True
-    _ = quoted
+    assert "/" not in quoted
+
+
+def test_password_change_drops_other_sessions(stack) -> None:
+    client, _runtime, password = stack
+    csrf = _login(client, "owner@example.com", password)
+    changed = _call(
+        client,
+        csrf,
+        "POST",
+        "/api/v1/me/password",
+        json={"current_password": password, "new_password": "replacement-password"},
+    )
+    assert changed.status_code == 200, changed.text
+    other = client.__class__(client.app)
+    _login(other, "owner@example.com", "replacement-password")
+    assert other.get("/api/v1/me").status_code == 200
+    again = _call(
+        client,
+        csrf,
+        "POST",
+        "/api/v1/me/password",
+        json={"current_password": "replacement-password", "new_password": "another-password-1"},
+    )
+    assert again.status_code == 200, again.text
+    assert client.get("/api/v1/me").status_code == 200
+    assert other.get("/api/v1/me").status_code == 401
+    other.close()
+
+
+def test_past_expiry_empty_limit_and_unknown_provider_are_rejected(stack) -> None:
+    client, _runtime, password = stack
+    csrf = _login(client, "owner@example.com", password)
+    _call(
+        client,
+        csrf,
+        "POST",
+        "/api/v1/me/password",
+        json={"current_password": password, "new_password": "replacement-password"},
+    )
+    org_id = client.get("/api/v1/me").json()["org_memberships"][0]["org_id"]
+    team_id = client.get(f"/api/v1/orgs/{org_id}/teams").json()[0]["id"]
+    project = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/teams/{team_id}/projects",
+        json={"name": "App", "slug": "app", "environment": "development"},
+    )
+    assert project.status_code == 201, project.text
+    expired = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/projects/{project.json()['id']}/keys",
+        json={"name": "old", "expires_at": "2000-01-01T00:00:00Z"},
+    )
+    assert expired.status_code == 422, expired.text
+    empty = _call(
+        client,
+        csrf,
+        "PUT",
+        "/api/v1/rate-limits",
+        json={
+            "scope_type": "org",
+            "scope_id": org_id,
+            "rpm": None,
+            "tpm": None,
+            "max_concurrent": None,
+        },
+    )
+    assert empty.status_code == 422, empty.text
+    price = _call(
+        client,
+        csrf,
+        "PUT",
+        f"/api/v1/orgs/{org_id}/prices",
+        json={"provider": "not-a-provider", "provider_model": "m", "capability": "text.chat"},
+    )
+    assert price.status_code == 422, price.text
 
 
 def test_login_rate_limit(stack) -> None:

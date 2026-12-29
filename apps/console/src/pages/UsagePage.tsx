@@ -24,7 +24,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "../ui-kit/componen
 import { TypographyMuted } from "../ui-kit/components/ui/typography";
 
 const RANGES = {
-  all: { hours: null },
+  all: { hours: 24 * 90 },
   day: { hours: 24 },
   week: { hours: 24 * 7 },
 } as const;
@@ -72,21 +72,17 @@ export function UsagePage() {
   const [range, setRange] = useState<RangeKey>("all");
   const usageAllowed = Boolean(me && orgId && canReadUsage(me, orgId));
 
+  const since = useMemo(() => {
+    const hours = RANGES[range].hours;
+    return new Date(Date.now() - hours * 3_600_000).toISOString();
+  }, [range]);
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
-  const usage = queryView(useUsageQuery(orgId, projectId, usageAllowed));
+  const usage = queryView(useUsageQuery(orgId, projectId, usageAllowed, since));
 
   const projects = (teams.data ?? []).flatMap((entry) => entry.projects);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
 
-  const rows = useMemo(() => {
-    const hours = RANGES[range].hours;
-    const all = usage.data?.rows ?? [];
-    if (hours === null) {
-      return all;
-    }
-    const cutoff = Date.now() - hours * 3_600_000;
-    return all.filter((row) => new Date(row.bucket_start).getTime() >= cutoff);
-  }, [usage.data, range]);
+  const rows = useMemo(() => usage.data?.rows ?? [], [usage.data]);
 
   const groups = useMemo(() => group(rows), [rows]);
 

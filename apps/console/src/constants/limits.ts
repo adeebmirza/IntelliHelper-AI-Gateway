@@ -51,5 +51,6 @@ export const rateLimit = {
   save: "Save limits",
   delete: "Delete limits",
   invalid: "Enter a whole number greater than zero, or leave the field empty.",
+  empty: "Set at least one limit, or delete the limits.",
   deleteConfirm: "Delete these rate limits? Requests are uncapped until you set new ones.",
 } as const;

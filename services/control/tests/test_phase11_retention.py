@@ -1,7 +1,7 @@
 """Retention with a fixed clock: partitions, request ids, bodies, and the long windows."""
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -9,7 +9,7 @@ from sqlalchemy import text
 from ih_control.usage.pipeline import apply_batch, event_row
 from ih_control.usage.retention import RetentionError, apply_retention
 
-NOW = datetime(2026, 3, 15, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 3, 15, 12, 0, tzinfo=UTC)
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 TEAM = uuid.UUID("00000000-0000-0000-0000-0000000000a2")
 PROJECT = uuid.UUID("00000000-0000-0000-0000-0000000000a3")
@@ -69,8 +69,8 @@ def test_an_expired_partition_is_dropped_and_a_live_one_is_kept(stack) -> None:
         apply_batch(
             connection,
             [
-                _event(datetime.combine(expired, time(12), tzinfo=timezone.utc), uuid.uuid4()),
-                _event(datetime.combine(live, time(12), tzinfo=timezone.utc), uuid.uuid4()),
+                _event(datetime.combine(expired, time(12), tzinfo=UTC), uuid.uuid4()),
+                _event(datetime.combine(live, time(12), tzinfo=UTC), uuid.uuid4()),
             ],
         )
         report = apply_retention(connection, NOW)
@@ -110,7 +110,7 @@ def test_a_body_object_is_deleted_before_its_partition(stack) -> None:
         connection.execute(
             text(_METADATA_INSERT),
             {
-                "at": datetime.combine(expired, time(12), tzinfo=timezone.utc),
+                "at": datetime.combine(expired, time(12), tzinfo=UTC),
                 "request_id": uuid.uuid4(),
                 "org_id": ORG,
                 "team_id": TEAM,
@@ -138,7 +138,7 @@ def test_bodies_without_an_object_store_block_the_drop(stack) -> None:
         connection.execute(
             text(_METADATA_INSERT),
             {
-                "at": datetime.combine(expired, time(12), tzinfo=timezone.utc),
+                "at": datetime.combine(expired, time(12), tzinfo=UTC),
                 "request_id": uuid.uuid4(),
                 "org_id": ORG,
                 "team_id": TEAM,
@@ -267,6 +267,48 @@ def test_the_long_windows_and_sessions(stack) -> None:
 
 def test_a_naive_clock_is_refused(stack) -> None:
     _, runtime, _ = stack
-    with runtime.engine.begin() as connection:
-        with pytest.raises(RetentionError):
-            apply_retention(connection, datetime(2026, 3, 15, 12, 0))
+    with runtime.engine.begin() as connection, pytest.raises(RetentionError):
+        apply_retention(connection, datetime(2026, 3, 15, 12, 0))
+
+
+def test_retention_failure_keeps_committed_rollups(stack) -> None:
+    _, runtime, _ = stack
+    from ih_control.usage.maintenance import run_usage_cycle
+
+    bucket = NOW - timedelta(hours=3)
+    expired = NOW.date() - timedelta(days=8)
+    db = runtime.sessions()
+    try:
+        db.execute(
+            text(_ROLLUP_INSERT.format(table="usage_rollups")),
+            {
+                "at": bucket,
+                "org": ORG,
+                "team": TEAM,
+                "project": PROJECT,
+                "key_id": b"k" * 16,
+            },
+        )
+        name = _partition(db.connection(), "request_metadata", expired)
+        db.execute(
+            text(_METADATA_INSERT),
+            {
+                "at": datetime.combine(expired, time(12), tzinfo=UTC),
+                "request_id": uuid.uuid4(),
+                "org_id": ORG,
+                "team_id": TEAM,
+                "project_id": PROJECT,
+                "key_id": b"k" * 16,
+                "key": "bodies/left/behind.sealed",
+            },
+        )
+        err = run_usage_cycle(db, NOW, None)
+        assert isinstance(err, RetentionError)
+        left = db.execute(
+            text("select count(*) from usage_rollups where bucket_start = :at"),
+            {"at": bucket},
+        ).scalar()
+        assert left == 1
+        assert _exists(db.connection(), name)
+    finally:
+        db.close()

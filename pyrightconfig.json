@@ -1,0 +1,7 @@
+{
+  "venvPath": "services/control",
+  "venv": ".venv",
+  "pythonVersion": "3.12",
+  "include": ["services/control/ih_control"],
+  "exclude": ["**/__pycache__", "services/control/ih_control/snapshot/models.py"]
+}

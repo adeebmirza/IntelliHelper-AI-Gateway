@@ -109,10 +109,9 @@ def _vertex_base(project: str | None, location: str | None) -> str:
     loc = (location or "").strip().lower()
     if loc == "" or _GCP_LOCATION.fullmatch(loc) is None or len(loc) > 40:
         raise ProviderInputError("gcp_location")
-    if loc == "global":
-        host = "aiplatform.googleapis.com"
-    else:
-        host = f"{loc}-aiplatform.googleapis.com"
+    host = (
+        "aiplatform.googleapis.com" if loc == "global" else f"{loc}-aiplatform.googleapis.com"
+    )
     return f"https://{host}/v1beta1/projects/{project_id}/locations/{loc}/endpoints/openapi"
 
 

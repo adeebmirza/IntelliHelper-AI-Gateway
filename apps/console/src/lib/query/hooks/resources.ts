@@ -361,11 +361,18 @@ export function useDeleteBudgetMutation(scopeType: ScopeType, scopeId: string) {
   });
 }
 
-export function useUsageQuery(orgId: string | null, projectId: string, enabled = true) {
+export function useUsageQuery(
+  orgId: string | null,
+  projectId: string,
+  enabled = true,
+  since?: string,
+) {
+  const windowStart =
+    since ?? new Date(Date.now() - 90 * 24 * 3_600_000).toISOString();
   return useQuery({
-    queryKey: queryKeys.usage(orgId ?? "", projectId),
+    queryKey: queryKeys.usage(orgId ?? "", projectId, since ?? "90d"),
     enabled: enabledId(orgId) && enabled,
-    queryFn: () => rest.usage(orgId as string, projectId || undefined),
+    queryFn: () => rest.usage(orgId as string, projectId || undefined, windowStart),
   });
 }
 

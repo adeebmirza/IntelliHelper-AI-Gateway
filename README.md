@@ -205,6 +205,7 @@ python -m pip install -e "services/control[dev]"
 python scripts/generate_models.py      # generates gitignored snapshot pydantic models
 python scripts/schema_drift.py
 python -m ruff check services/control scripts
+pyright
 (cd services/control && IH_TEST_DATABASE_URL=postgresql+psycopg://ih:ih@localhost:5432/ih_test \
   IH_TEST_REDIS_URL=redis://localhost:6379/15 python -m pytest)
 

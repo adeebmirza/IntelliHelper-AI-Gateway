@@ -120,7 +120,8 @@ def parse_google_models(payload: dict) -> list[dict]:
         method_list = (
             [item for item in methods if isinstance(item, str)] if isinstance(methods, list) else []
         )
-        label = row.get("displayName") if isinstance(row.get("displayName"), str) else model_id
+        display = row.get("displayName")
+        label = display if isinstance(display, str) else model_id
         models.append(_row(model_id, label, _capability(model_id, None, method_list), None))
     return models
 

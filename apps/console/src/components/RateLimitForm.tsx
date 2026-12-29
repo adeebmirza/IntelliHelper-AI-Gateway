@@ -59,6 +59,10 @@ export function RateLimitForm({
       setError(TEXT.rateLimit.invalid);
       return;
     }
+    if (nextRpm == null && nextTpm == null && nextConcurrent == null) {
+      setError(TEXT.rateLimit.empty);
+      return;
+    }
     putRateLimit.mutate(
       {
         scope_type: scopeType,

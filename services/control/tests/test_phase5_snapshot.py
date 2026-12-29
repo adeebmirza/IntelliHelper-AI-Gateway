@@ -335,6 +335,77 @@ def test_compile_of_10000_keys_is_under_one_second(stack) -> None:
     assert len(json.loads(plain)["keys"]) == 10_000
 
 
+def test_a_routed_deployment_cannot_be_disabled_or_retargeted(stack) -> None:
+    client, runtime, password = stack
+    csrf = _owner(client, password)
+    org_id = client.get("/api/v1/me").json()["org_memberships"][0]["org_id"]
+    team_id = client.get(f"/api/v1/orgs/{org_id}/teams").json()[0]["id"]
+    project = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/teams/{team_id}/projects",
+        json={"name": "App", "slug": "app", "environment": "development"},
+    )
+    assert project.status_code == 201, project.text
+    credential = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/credentials",
+        json={
+            "name": "openai",
+            "provider": "openai",
+            "base_url": "https://example.com/v1",
+            "secret": "provider-secret-plaintext",
+        },
+    )
+    assert credential.status_code == 201, credential.text
+    deployment = _call(
+        client,
+        csrf,
+        "POST",
+        f"/api/v1/orgs/{org_id}/deployments",
+        json={
+            "credential_id": credential.json()["id"],
+            "provider_model": "gpt-4.1-mini",
+            "capability": "text.chat",
+        },
+    )
+    assert deployment.status_code == 201, deployment.text
+    created = _call(
+        client,
+        csrf,
+        "PUT",
+        f"/api/v1/projects/{project.json()['id']}/routes/chat",
+        json={
+            "capability": "text.chat",
+            "strategy": "priority",
+            "max_attempts": 1,
+            "per_try_timeout_ms": 1000,
+            "total_timeout_ms": 1000,
+            "targets": [{"position": 0, "deployment_id": deployment.json()["id"], "weight": 1}],
+        },
+    )
+    assert created.status_code == 200, created.text
+    deployment_id = deployment.json()["id"]
+    blocked = _call(
+        client, csrf, "PATCH", f"/api/v1/deployments/{deployment_id}", json={"enabled": False}
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"] == "routes_remain"
+    retargeted = _call(
+        client,
+        csrf,
+        "PATCH",
+        f"/api/v1/deployments/{deployment_id}",
+        json={"capability": "text.embeddings"},
+    )
+    assert retargeted.status_code == 409, retargeted.text
+    assert retargeted.json()["detail"] == "routes_remain"
+    assert _compiler(runtime).run_once() == "published"
+
+
 def test_private_snapshot_requires_the_internal_token(stack) -> None:
     client, runtime, _password = stack
     assert client.get("/internal/snapshot").status_code == 404

@@ -5,7 +5,7 @@ export const usage = {
       "Requests and tokens the gateway recorded. Calls made before recording was turned on do not appear here.",
   },
   ranges: {
-    all: "All time",
+    all: "Last 90 days",
     day: "Last 24 hours",
     week: "Last 7 days",
   },

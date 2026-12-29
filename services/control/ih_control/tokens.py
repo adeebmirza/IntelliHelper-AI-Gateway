@@ -155,39 +155,42 @@ def is_inference_token(token: str) -> bool:
     return token.startswith(INFERENCE_PREFIXES)
 
 
-def new_session_cookie() -> tuple[str, bytes]:
+def _opaque_token() -> tuple[str, bytes]:
     raw = os.urandom(32)
     text = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     return text, sha256(raw)
+
+
+def _decode_opaque_token(text: str) -> bytes | None:
+    # Starlette decodes cookie bytes as latin-1, so a high byte arrives as a
+    # non-ASCII character. Reject it instead of raising UnicodeEncodeError.
+    if not text.isascii():
+        return None
+    padded = text + ("=" * (-len(text) % 4))
+    try:
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+    except (ValueError, binascii.Error, UnicodeEncodeError):
+        return None
+    if len(raw) != 32:
+        return None
+    return raw
+
+
+def new_session_cookie() -> tuple[str, bytes]:
+    return _opaque_token()
 
 
 def decode_session_cookie(text: str) -> bytes | None:
-    padded = text + ("=" * (-len(text) % 4))
-    try:
-        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
-    except (ValueError, binascii.Error):
-        return None
-    if len(raw) != 32:
-        return None
-    return raw
+    return _decode_opaque_token(text)
 
 
 def new_csrf() -> str:
-    return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+    return _opaque_token()[0]
 
 
 def new_invite_token() -> tuple[str, bytes]:
-    raw = os.urandom(32)
-    text = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    return text, sha256(raw)
+    return _opaque_token()
 
 
 def decode_invite_token(text: str) -> bytes | None:
-    padded = text + ("=" * (-len(text) % 4))
-    try:
-        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
-    except (ValueError, binascii.Error):
-        return None
-    if len(raw) != 32:
-        return None
-    return raw
+    return _decode_opaque_token(text)
