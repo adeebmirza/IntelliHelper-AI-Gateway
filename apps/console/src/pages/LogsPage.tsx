@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useRequestsQuery, useScopeCatalogQuery } from "../lib/query/hooks/resources";
 import { infiniteView, queryView } from "../lib/query/view";
+import { ModelLogo } from "../components/ModelLogo";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { TEXT } from "../constants";
@@ -94,7 +95,16 @@ export function LogsPage() {
                     <TableRow key={row.request_id}>
                       <TableCell>{formatWhen(row.created_at)}</TableCell>
                       <TableCell>{projectNames.get(row.project_id) ?? row.project_id}</TableCell>
-                      <TableCell>{row.public_model ?? TEXT.logs.placeholder}</TableCell>
+                      <TableCell>
+                        {row.public_model ? (
+                          <span className="inline-flex items-center gap-2">
+                            <ModelLogo name={row.public_model} />
+                            {row.public_model}
+                          </span>
+                        ) : (
+                          TEXT.logs.placeholder
+                        )}
+                      </TableCell>
                       <TableCell>
                         <Badge variant={row.status === "ok" ? "default" : "destructive"}>{row.status}</Badge>
                       </TableCell>

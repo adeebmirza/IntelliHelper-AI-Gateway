@@ -61,7 +61,7 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
   );
   expect(stored).not.toContain(token);
 
-  await page.getByRole("link", { name: "Usage" }).click();
+  await page.getByRole("link", { name: "Analytics" }).click();
   await expect(page.getByText("No traffic in this range.")).toBeVisible();
   await expect(page.getByText("Something went wrong")).toHaveCount(0);
 });

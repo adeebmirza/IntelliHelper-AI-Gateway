@@ -48,7 +48,8 @@ def route_name_conflict(
         return "alias_taken"
     if len(owners) == 1:
         owner_id, alias = owners[0]
-        if target_ids != (owner_id,) or name != alias:
+        # The call name can try extra models that do not have their own name.
+        if name != alias or owner_id not in target_ids:
             return "alias_taken"
     for public_model, targets in routes:
         if public_model.casefold() != key:

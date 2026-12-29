@@ -6,7 +6,6 @@ import { TEXT } from "../constants";
 import { formatCount } from "../lib/format";
 import {
   useCredentialsQuery,
-  useDeploymentsQuery,
   useRoutesQuery,
   useTeamsWithProjectsQuery,
   useUsageQuery,
@@ -23,7 +22,6 @@ export function HomePage() {
   const usageAllowed = Boolean(me && orgId && canReadUsage(me, orgId));
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
   const credentials = queryView(useCredentialsQuery(orgId));
-  const deployments = queryView(useDeploymentsQuery(orgId));
   const routes = queryView(useRoutesQuery(orgId));
   const usage = queryView(useUsageQuery(orgId, "", usageAllowed));
 
@@ -42,24 +40,19 @@ export function HomePage() {
     },
     {
       ...TEXT.home.steps[1],
-      done: (deployments.data?.length ?? 0) > 0,
+      done: (routes.data?.length ?? 0) > 0,
       to: "/models",
     },
     {
       ...TEXT.home.steps[2],
-      done: (routes.data?.length ?? 0) > 0,
-      to: "/routes",
-    },
-    {
-      ...TEXT.home.steps[3],
       done: requests > 0,
       to: "/keys",
     },
   ];
 
-  const loading = teams.loading || credentials.loading || deployments.loading || routes.loading;
-  const error = teams.error ?? credentials.error ?? deployments.error ?? routes.error;
-  const ready = steps.slice(0, 3).every((step) => step.done);
+  const loading = teams.loading || credentials.loading || routes.loading;
+  const error = teams.error ?? credentials.error ?? routes.error;
+  const ready = steps.slice(0, 2).every((step) => step.done);
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -72,7 +65,6 @@ export function HomePage() {
           onRetry={() => {
             teams.reload();
             credentials.reload();
-            deployments.reload();
             routes.reload();
           }}
         />

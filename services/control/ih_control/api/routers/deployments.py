@@ -137,8 +137,6 @@ def patch_deployment(
     _guard_search_deployment(credential, row.provider_model, row.capability)
     if changing_alias:
         _apply_alias(db, row, body.alias, body.project_id, actor)
-    elif body.capability is not None and row.alias:
-        _apply_alias(db, row, row.alias, None, actor)
     if changing_price:
         _save_model_price(
             db,

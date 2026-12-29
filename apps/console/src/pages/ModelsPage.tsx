@@ -2,11 +2,13 @@ import { useMemo, useState, type SubmitEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { CheckExchange, CheckResult } from "../components/CheckResult";
+import { ModelLogo } from "../components/ModelLogo";
 import { PageHeader } from "../components/PageHeader";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { API_ERROR_MESSAGES, TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
+import { illegalCallName, suggestedCallName } from "../lib/callName";
 import { capabilityLabel } from "../lib/labels";
 import { formatUsdPerMillion, microToUsdInput, usdPerMillionToMicro } from "../lib/price";
 import {
@@ -80,6 +82,7 @@ type Draft = {
   credentialId: string;
   providerModel: string;
   alias: string;
+  aliasTouched: boolean;
   projectId: string;
   capability: Capability;
   inputUsd: string;
@@ -117,17 +120,67 @@ function nameTaken(alias: string, deploymentId: string | null, deployments: Depl
   return null;
 }
 
+function publishedNames(deployment: Deployment, routes: Route[]): string[] {
+  const names = routes
+    .filter((route) => route.targets.some((target) => target.deployment_id === deployment.id))
+    .map((route) => route.public_model);
+  return [...new Set(names)];
+}
+
+function callLabel(deployment: Deployment, routes: Route[]): string {
+  const names = publishedNames(deployment, routes);
+  if (names.length > 0) {
+    return names.join(", ");
+  }
+  return deployment.alias ?? TEXT.models.notPublished;
+}
+
+function soleProjectId(projects: { id: string }[]): string {
+  return projects.length === 1 ? (projects[0]?.id ?? "") : "";
+}
+
+function resolvedAlias(draft: Draft): string {
+  const typed = draft.alias.trim();
+  if (typed) {
+    return typed;
+  }
+  if (draft.mode === "add" || draft.aliasTouched) {
+    return suggestedCallName(draft.providerModel);
+  }
+  return "";
+}
+
+function shouldPublish(
+  draft: Draft,
+  deployment: Deployment | undefined,
+  routes: Route[],
+  projectId: string,
+): boolean {
+  if (draft.mode === "add" || !deployment) {
+    return true;
+  }
+  const next = resolvedAlias(draft);
+  const owned = ownedProject(deployment, routes);
+  if ((deployment.alias ?? "") !== next) {
+    return true;
+  }
+  if (projectId && owned && projectId !== owned) {
+    return true;
+  }
+  return !deployment.alias && publishedNames(deployment, routes).length === 0;
+}
+
 function ownedProject(deployment: Deployment, routes: Route[]): string {
   if (!deployment.alias) {
     return "";
   }
-  const route = routes.find(
+  const matches = routes.filter(
     (item) =>
       item.public_model === deployment.alias &&
-      item.targets.length === 1 &&
-      item.targets[0]?.deployment_id === deployment.id,
+      item.targets.some((target) => target.deployment_id === deployment.id),
   );
-  return route?.project_id ?? "";
+  const sole = matches.find((item) => item.targets.length === 1);
+  return (sole ?? matches[0])?.project_id ?? "";
 }
 
 function priceKey(provider: string, model: string, capability: string): string {
@@ -245,7 +298,7 @@ export function ModelsPage() {
     return (
       !needle ||
       deployment.provider_model.toLowerCase().includes(needle) ||
-      (deployment.alias ?? "").toLowerCase().includes(needle)
+      callLabel(deployment, routes.data ?? []).toLowerCase().includes(needle)
     );
   });
 
@@ -257,8 +310,9 @@ export function ModelsPage() {
       deploymentId: null,
       credentialId: providerId,
       providerModel: search ? (selected?.search_engine ?? "") : "",
-      alias: "",
-      projectId: projects.length === 1 ? (projects[0]?.id ?? "") : "",
+      alias: search ? suggestedCallName(selected?.search_engine ?? "") : "",
+      aliasTouched: false,
+      projectId: soleProjectId(projects),
       capability: search ? "search.query" : "text.chat",
       typedModel: false,
       ...priceDraft(undefined),
@@ -272,10 +326,13 @@ export function ModelsPage() {
       deploymentId: deployment.id,
       credentialId: deployment.credential_id,
       providerModel: deployment.provider_model,
-      alias: deployment.alias ?? "",
-      projectId:
-        ownedProject(deployment, routes.data ?? []) ||
-        (projects.length === 1 ? (projects[0]?.id ?? "") : ""),
+      alias:
+        deployment.alias ??
+        (publishedNames(deployment, routes.data ?? []).length === 0
+          ? suggestedCallName(deployment.provider_model)
+          : ""),
+      aliasTouched: false,
+      projectId: ownedProject(deployment, routes.data ?? []) || soleProjectId(projects),
       capability: asCapability(deployment.capability),
       typedModel: false,
       ...priceDraft(
@@ -376,15 +433,23 @@ export function ModelsPage() {
       return;
     }
     setFormError(null);
-    const alias = draft.alias.trim();
-    const taken = nameTaken(alias, draft.deploymentId, deployments.data ?? [], routes.data ?? []);
+    const alias = resolvedAlias(draft);
+    const projectId = draft.projectId || soleProjectId(projects);
+    const deployment = (deployments.data ?? []).find((item) => item.id === draft.deploymentId);
+    const publish = shouldPublish(draft, deployment, routes.data ?? [], projectId);
+    if (publish && illegalCallName(alias)) {
+      setFormError(TEXT.models.needCallName);
+      return;
+    }
+    const taken = publish
+      ? nameTaken(alias, draft.deploymentId, deployments.data ?? [], routes.data ?? [])
+      : null;
     if (taken) {
       setFormError(taken);
       return;
     }
-    const projectId = draft.projectId || (projects.length === 1 ? (projects[0]?.id ?? "") : "");
-    if (alias && !projectId) {
-      setFormError(TEXT.models.chooseProject);
+    if (publish && !projectId) {
+      setFormError(projects.length === 0 ? TEXT.models.noProject : TEXT.models.chooseProject);
       return;
     }
     const priced = pricePayload(draft);
@@ -397,9 +462,8 @@ export function ModelsPage() {
     const body = {
       provider_model: search ? (selected?.search_engine ?? "") : draft.providerModel.trim(),
       capability: search ? ("search.query" as const) : draft.capability,
-      alias,
-      project_id: alias ? projectId : null,
       price: priced.price,
+      ...(publish ? { alias, project_id: projectId } : {}),
     };
     if (draft.mode === "add") {
       createDeployment.mutate(
@@ -518,8 +582,18 @@ export function ModelsPage() {
           <TableBody animated={false}>
             {rows.map((deployment) => (
                 <TableRow key={deployment.id}>
-                  <TableCell className="font-medium">{deployment.alias ?? TEXT.common.dash}</TableCell>
-                  <TableCell>{deployment.provider_model}</TableCell>
+                  <TableCell className="font-medium">
+                    <span className="inline-flex items-center gap-2">
+                      <ModelLogo name={deployment.provider_model} />
+                      {callLabel(deployment, routes.data ?? [])}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <span className="inline-flex items-center gap-2">
+                      <ModelLogo name={deployment.provider_model} />
+                      {deployment.provider_model}
+                    </span>
+                  </TableCell>
                   <TableCell>
                     <span className="inline-flex items-center gap-2">
                       <ProviderIcon
@@ -614,13 +688,15 @@ export function ModelsPage() {
                     onChange={(event) => {
                       const selected = providers.get(event.target.value);
                       const search = selected?.provider === "search";
+                      const providerModel = search
+                        ? (selected?.search_engine ?? "")
+                        : draft.mode === "add"
+                          ? ""
+                          : draft.providerModel;
                       patchDraft({
                         credentialId: event.target.value,
-                        providerModel: search
-                          ? (selected?.search_engine ?? "")
-                          : draft.mode === "add"
-                            ? ""
-                            : draft.providerModel,
+                        providerModel,
+                        alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel) : draft.alias,
                         capability: search ? "search.query" : draft.mode === "add" ? "text.chat" : draft.capability,
                         typedModel: false,
                         ...(draft.mode === "add" ? priceDraft(undefined) : {}),
@@ -659,6 +735,7 @@ export function ModelsPage() {
                   onPick={(model) =>
                     patchDraft({
                       providerModel: model.id,
+                      alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(model.id) : draft.alias,
                       capability: asCapability(model.capability),
                       typedModel: false,
                       inputUsd: microToUsdInput(model.input_micro_usd_per_mtok),
@@ -672,6 +749,8 @@ export function ModelsPage() {
                     const quote = catalog.data?.prices?.[providerModel];
                     patchDraft({
                       providerModel,
+                      alias:
+                        draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel) : draft.alias,
                       ...(quote
                         ? {
                             inputUsd: microToUsdInput(quote.input_micro_usd_per_mtok),
@@ -729,16 +808,24 @@ export function ModelsPage() {
               <Field
                 id="deployment-alias"
                 label={TEXT.models.dialog.yourNameLabel}
-                hint={TEXT.models.dialog.yourNameHint}
+                hint={
+                  suggestedCallName(draft.providerModel) &&
+                  suggestedCallName(draft.providerModel) !== draft.providerModel.trim()
+                    ? TEXT.models.dialog.yourNameAdjustedHint
+                    : TEXT.models.dialog.yourNameHint
+                }
               >
                 <Input
                   id="deployment-alias"
                   value={draft.alias}
                   placeholder={TEXT.models.dialog.yourNamePlaceholder}
-                  onChange={(event) => patchDraft({ alias: event.target.value })}
+                  onChange={(event) => patchDraft({ alias: event.target.value, aliasTouched: true })}
                 />
               </Field>
-              {draft.alias.trim() ? (
+              {projects.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{TEXT.models.noProject}</p>
+              ) : null}
+              {projects.length > 1 ? (
                 <Field
                   id="deployment-project"
                   label={TEXT.models.dialog.projectLabel}
@@ -746,7 +833,7 @@ export function ModelsPage() {
                 >
                   <NativeSelect
                     id="deployment-project"
-                    value={draft.projectId || (projects.length === 1 ? (projects[0]?.id ?? "") : "")}
+                    value={draft.projectId}
                     onChange={(event) => patchDraft({ projectId: event.target.value })}
                     required
                   >

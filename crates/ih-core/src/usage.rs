@@ -35,6 +35,43 @@ pub fn cost_micro_usd(usage: &Usage, rates: &PriceRates) -> Option<u64> {
     )
 }
 
+/// Price one request.
+///
+/// `cache_included_in_input` is the OpenAI shape: `prompt_tokens` already
+/// contains `cached_tokens`, so those tokens are billed at the cache-read
+/// rate instead of the input rate. Anthropic reports cache read and cache
+/// write beside `input_tokens`, so pass `false` and each field is billed on
+/// its own rate. A blank cache rate falls back to the input rate. An explicit
+/// zero stays zero.
+pub fn charge_micro_usd(
+    usage: &Usage,
+    rates: &PriceRates,
+    cache_included_in_input: bool,
+) -> Option<u64> {
+    let cache_read = if cache_included_in_input {
+        usage.cache_read_tokens.min(usage.input_tokens)
+    } else {
+        usage.cache_read_tokens
+    };
+    let input = if cache_included_in_input {
+        usage.input_tokens.saturating_sub(cache_read)
+    } else {
+        usage.input_tokens
+    };
+    let cache_read_rate = rates
+        .cache_read_micro_usd_per_mtok
+        .or(rates.input_micro_usd_per_mtok);
+    let cache_write_rate = rates
+        .cache_write_micro_usd_per_mtok
+        .or(rates.input_micro_usd_per_mtok);
+    Some(
+        line(input, rates.input_micro_usd_per_mtok)?
+            + line(usage.output_tokens, rates.output_micro_usd_per_mtok)?
+            + line(cache_read, cache_read_rate)?
+            + line(usage.cache_write_tokens, cache_write_rate)?,
+    )
+}
+
 fn line(tokens: u64, rate: Option<u64>) -> Option<u64> {
     if tokens == 0 {
         return Some(0);
@@ -785,6 +822,32 @@ mod tests {
             ..rates
         };
         assert_eq!(cost_micro_usd(&usage(1, 0, 1, 0), &missing), None);
+    }
+
+    #[test]
+    fn openai_cached_prompt_tokens_are_not_billed_twice() {
+        let rates = PriceRates {
+            input_micro_usd_per_mtok: Some(1_000_000),
+            output_micro_usd_per_mtok: Some(2_000_000),
+            cache_read_micro_usd_per_mtok: Some(250_000),
+            cache_write_micro_usd_per_mtok: Some(0),
+        };
+        // 11 prompt tokens include 4 cached. 7 fresh input + 4 cache read + 7 output.
+        let priced = charge_micro_usd(&usage(11, 7, 4, 0), &rates, true).unwrap();
+        assert_eq!(priced, 7 + 1 + 14);
+    }
+
+    #[test]
+    fn anthropic_cache_read_and_write_are_billed_beside_input() {
+        let rates = PriceRates {
+            input_micro_usd_per_mtok: Some(3_000_000),
+            output_micro_usd_per_mtok: Some(15_000_000),
+            cache_read_micro_usd_per_mtok: Some(300_000),
+            cache_write_micro_usd_per_mtok: Some(3_750_000),
+        };
+        // 100 fresh input, 2 output, 50 cache read, 10 cache write.
+        let priced = charge_micro_usd(&usage(100, 2, 50, 10), &rates, false).unwrap();
+        assert_eq!(priced, 300 + 30 + 15 + 38);
     }
 
     #[test]

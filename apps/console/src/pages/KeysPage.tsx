@@ -1,6 +1,7 @@
 import { useQueryClient, useQueries } from "@tanstack/react-query";
 import { useMemo, useState, type SubmitEvent } from "react";
 
+import { ModelLogo } from "../components/ModelLogo";
 import { PageHeader } from "../components/PageHeader";
 import { ShowOnceModal } from "../components/ShowOnceModal";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
@@ -159,6 +160,7 @@ function ModelPicker({
         {visible.map((name) => (
           <label key={name} className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm last:border-0">
             <Checkbox checked={selected.includes(name)} onCheckedChange={() => onToggle(name)} />
+            <ModelLogo name={name} />
             <span>{name}</span>
           </label>
         ))}

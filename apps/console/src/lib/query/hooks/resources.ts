@@ -126,10 +126,10 @@ export function useRevokeKeyMutation(orgId: string | null) {
   });
 }
 
-export function useCredentialsQuery(orgId: string | null) {
+export function useCredentialsQuery(orgId: string | null, enabled = true) {
   return useQuery({
     queryKey: queryKeys.credentials(orgId ?? ""),
-    enabled: enabledId(orgId),
+    enabled: enabledId(orgId) && enabled,
     queryFn: () => rest.credentials(orgId as string),
   });
 }
@@ -150,10 +150,10 @@ export function usePricesQuery(orgId: string | null, enabled: boolean) {
   });
 }
 
-export function useDeploymentsQuery(orgId: string | null) {
+export function useDeploymentsQuery(orgId: string | null, enabled = true) {
   return useQuery({
     queryKey: queryKeys.deployments(orgId ?? ""),
-    enabled: enabledId(orgId),
+    enabled: enabledId(orgId) && enabled,
     queryFn: () => rest.deployments(orgId as string),
   });
 }
@@ -208,22 +208,32 @@ export function useUpdateDeploymentMutation(orgId: string | null) {
       id: string;
       provider_model: string;
       capability: Capability;
-      alias: string;
-      project_id: string | null;
+      alias?: string;
+      project_id?: string | null;
       price?: {
         input_micro_usd_per_mtok: number | null;
         output_micro_usd_per_mtok: number | null;
         cache_read_micro_usd_per_mtok: number | null;
         cache_write_micro_usd_per_mtok: number | null;
       } | null;
-    }) =>
-      rest.updateDeployment(body.id, {
+    }) => {
+      const payload: {
+        provider_model: string;
+        capability: Capability;
+        alias?: string;
+        project_id?: string | null;
+        price?: (typeof body)["price"];
+      } = {
         provider_model: body.provider_model,
         capability: body.capability,
-        alias: body.alias,
-        project_id: body.project_id,
         price: body.price,
-      }),
+      };
+      if (body.alias !== undefined) {
+        payload.alias = body.alias;
+        payload.project_id = body.project_id ?? null;
+      }
+      return rest.updateDeployment(body.id, payload);
+    },
     onSuccess: async () => {
       if (!orgId) {
         return;
@@ -280,10 +290,10 @@ export function useSetDeploymentEnabledMutation(orgId: string | null) {
   });
 }
 
-export function useRoutesQuery(orgId: string | null) {
+export function useRoutesQuery(orgId: string | null, enabled = true) {
   return useQuery({
     queryKey: queryKeys.routes(orgId ?? ""),
-    enabled: enabledId(orgId),
+    enabled: enabledId(orgId) && enabled,
     queryFn: () => rest.routes(orgId as string),
   });
 }

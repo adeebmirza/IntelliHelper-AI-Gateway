@@ -51,6 +51,15 @@ def test_a_name_cannot_point_at_two_models():
         )
         == "alias_linked"
     )
+    assert (
+        route_name_conflict(
+            "Adeeb model",
+            (owner, other),
+            aliases=aliases,
+            routes=[],
+        )
+        is None
+    )
 
 
 def test_claim_rejects_another_models_provider_id():
