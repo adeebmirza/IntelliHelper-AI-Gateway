@@ -52,6 +52,12 @@ beforeEach(() => {
       }
       if (url === "/api/v1/teams/team-1/members") return json([]);
       if (method === "POST" && url === "/api/v1/orgs/org-1/invitations") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          email: "dev@example.com",
+          org_role: "member",
+          team_id: "team-1",
+          team_role: "developer",
+        });
         return json(
           {
             id: "inv-1",

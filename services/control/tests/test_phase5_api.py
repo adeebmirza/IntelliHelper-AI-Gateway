@@ -425,7 +425,12 @@ def test_inviting_an_org_member_adds_them_to_the_team(stack) -> None:
         csrf,
         "POST",
         f"/api/v1/orgs/{org_id}/invitations",
-        json={"email": "second@example.com", "org_role": "member", "team_id": None, "team_role": None},
+        json={
+            "email": "second@example.com",
+            "org_role": "member",
+            "team_id": None,
+            "team_role": None,
+        },
     )
     assert invited.status_code == 201, invited.text
     accepted = client.post(
@@ -450,7 +455,11 @@ def test_inviting_an_org_member_adds_them_to_the_team(stack) -> None:
     assert body["token"] is None
     assert body["user_id"] == accepted.json()["user_id"]
     members = client.get(f"/api/v1/teams/{team_id}/members").json()
-    assert {"user_id": body["user_id"], "email": "second@example.com", "role": "developer"} in members
+    assert {
+        "user_id": body["user_id"],
+        "email": "second@example.com",
+        "role": "developer",
+    } in members
 
 
 def test_existing_account_joins_a_team_with_its_password(stack) -> None:
@@ -471,7 +480,12 @@ def test_existing_account_joins_a_team_with_its_password(stack) -> None:
         csrf,
         "POST",
         f"/api/v1/orgs/{org_id}/invitations",
-        json={"email": "second@example.com", "org_role": "member", "team_id": None, "team_role": None},
+        json={
+            "email": "second@example.com",
+            "org_role": "member",
+            "team_id": None,
+            "team_role": None,
+        },
     )
     token = invited.json()["token"]
     accepted = client.post(

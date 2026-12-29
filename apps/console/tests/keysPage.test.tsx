@@ -112,7 +112,7 @@ describe("keys page", () => {
   it("lists every key and names projects that have none", async () => {
     renderWithSession(<KeysPage />);
 
-    expect(await screen.findByRole("combobox", { name: "Project" })).toHaveValue("all");
+    expect(await screen.findByLabelText("Project")).toHaveTextContent("All API keys");
     expect(await screen.findByText("Mobile app")).toBeInTheDocument();
     expect(screen.getByText("No API key: Platform / Beta.")).toBeInTheDocument();
   });
@@ -121,12 +121,14 @@ describe("keys page", () => {
     const user = userEvent.setup();
     renderWithSession(<KeysPage />);
 
-    const projectSelect = await screen.findByRole("combobox", { name: "Project" });
-    await user.selectOptions(projectSelect, "proj-alpha");
+    const projectSelect = await screen.findByLabelText("Project");
+    await user.click(projectSelect);
+    await user.click(await screen.findByRole("option", { name: "Platform / Alpha" }));
     expect(await screen.findByText("This project has an API key.")).toBeInTheDocument();
     expect(screen.getByText("Mobile app")).toBeInTheDocument();
 
-    await user.selectOptions(projectSelect, "proj-beta");
+    await user.click(screen.getByLabelText("Project"));
+    await user.click(await screen.findByRole("option", { name: "Platform / Beta" }));
     expect(await screen.findByText("This project has no API key.")).toBeInTheDocument();
     expect(screen.queryByText("Mobile app")).toBeNull();
   });

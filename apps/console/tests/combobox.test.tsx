@@ -37,8 +37,19 @@ describe("combobox", () => {
 
     await user.type(screen.getByPlaceholderText("Search models"), "model-3");
     const visible = screen.getAllByRole("option").map((option) => option.textContent);
-    expect(visible.some((text) => text?.includes("Model 3"))).toBe(true);
-    expect(visible.some((text) => text?.includes("Model 1"))).toBe(false);
+    expect(visible).toEqual([
+      "Model 3",
+      "Model 30",
+      "Model 31",
+      "Model 32",
+      "Model 33",
+      "Model 34",
+      "Model 35",
+      "Model 36",
+      "Model 37",
+      "Model 38",
+      "Model 39",
+    ]);
 
     const model3 = screen.getAllByRole("option").find((option) => option.textContent === "Model 3");
     expect(model3).toBeTruthy();

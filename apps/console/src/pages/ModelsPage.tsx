@@ -438,6 +438,10 @@ export function ModelsPage() {
     if (!draft || !orgId) {
       return;
     }
+    if (!draft.credentialId) {
+      setFormError(TEXT.models.emptyNoProvider);
+      return;
+    }
     setFormError(null);
     const alias = resolvedAlias(draft);
     const projectId = draft.projectId || soleProjectId(projects);

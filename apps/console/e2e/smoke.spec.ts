@@ -16,7 +16,7 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
   await page.getByRole("button", { name: "Save password" }).click();
 
   await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible();
-  await page.getByRole("link", { name: "Teams" }).click();
+  await page.getByRole("link", { name: "Teams", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
   await page.getByRole("button", { name: "Create team" }).click();
   const teamDialog = page.getByRole("dialog");
@@ -26,8 +26,9 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
   await teamDialog.getByRole("button", { name: "Create team" }).click();
   await expect(page.getByRole("cell", { name: "Smoke team" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Projects" }).click();
-  await page.getByLabel("Team").selectOption({ label: "Smoke team" });
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByLabel("Team").click();
+  await page.getByRole("option", { name: "Smoke team", exact: true }).click();
   await page.getByRole("button", { name: "Create project" }).click();
   const projectDialog = page.getByRole("dialog");
   await expect(projectDialog).toBeVisible();
@@ -36,8 +37,9 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
   await projectDialog.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("cell", { name: "Smoke project" })).toBeVisible();
 
-  await page.getByRole("link", { name: "API keys" }).click();
-  await page.getByLabel("Project").selectOption({ label: "Smoke team / Smoke project" });
+  await page.getByRole("link", { name: "API keys", exact: true }).click();
+  await page.getByLabel("Project").click();
+  await page.getByRole("option", { name: "Smoke team / Smoke project" }).click();
   await page.getByRole("button", { name: "Issue key" }).click();
 
   const form = page.getByRole("dialog");
@@ -61,7 +63,7 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
   );
   expect(stored).not.toContain(token);
 
-  await page.getByRole("link", { name: "Analytics" }).click();
+  await page.getByRole("link", { name: "Analytics", exact: true }).click();
   await expect(page.getByText("No traffic in this range.")).toBeVisible();
   await expect(page.getByText("Something went wrong")).toHaveCount(0);
 });

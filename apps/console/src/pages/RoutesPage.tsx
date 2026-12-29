@@ -157,7 +157,15 @@ export function RoutesPage() {
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!projectId || !publicModel) {
+    if (!projectId) {
+      setError(TEXT.routes.dialog.selectProject);
+      return;
+    }
+    if (targets.some((target) => target.deployment_id === "")) {
+      setError(TEXT.routes.dialog.selectModel);
+      return;
+    }
+    if (!publicModel) {
       return;
     }
     const name = publicModel.trim();
@@ -563,7 +571,11 @@ export function RoutesPage() {
               <Button type="button" variant="outline" onClick={close}>
                 {TEXT.routes.dialog.cancel}
               </Button>
-              <Button type="submit" variant="primary" disabled={!canWrite || putRoute.isPending || !ready}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!canWrite || putRoute.isPending || !ready || !projectId}
+              >
                 {TEXT.routes.dialog.saveRoute}
               </Button>
             </DialogFooter>

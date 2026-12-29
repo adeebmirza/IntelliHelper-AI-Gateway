@@ -111,6 +111,19 @@ class InvitationAccept(APIModel):
     password: str = Field(min_length=12, max_length=1024)
 
 
+class InvitationCreated(APIModel):
+    id: uuid.UUID | None = None
+    email: str
+    expires_at: datetime | None = None
+    token: str | None = None
+    user_id: uuid.UUID | None = None
+    role: TeamRole | None = None
+
+
+class InvitationAccepted(APIModel):
+    user_id: uuid.UUID
+
+
 class ProjectCreate(APIModel):
     name: str = Field(min_length=1, max_length=200)
     slug: str = Field(min_length=1, max_length=64)

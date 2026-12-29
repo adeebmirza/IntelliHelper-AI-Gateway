@@ -370,15 +370,10 @@ def _oidc_email(claims: dict) -> str:
         raise HTTPException(status_code=403, detail="email_unverified")
     return email.strip().lower()
 
-def _oidc_user(db: Session, org_id: uuid.UUID, email: str, claims: dict) -> User:
-    # An existing member, or the holder of a pending invitation for this org.
-    now = _now()
-    user = db.scalar(select(User).where(User.email == email))
-    if user is not None:
-        if db.get(OrgMembership, (org_id, user.id)) is None:
-            raise HTTPException(status_code=403, detail="not_provisioned")
-        return user
-    invitation = db.scalar(
+def _pending_invitation(
+    db: Session, org_id: uuid.UUID, email: str, now: datetime
+) -> Invitation | None:
+    return db.scalar(
         select(Invitation)
         .where(
             Invitation.org_id == org_id,
@@ -387,32 +382,60 @@ def _oidc_user(db: Session, org_id: uuid.UUID, email: str, claims: dict) -> User
             Invitation.expires_at > now,
         )
         .order_by(Invitation.created_at.desc())
+        .with_for_update()
     )
-    if invitation is None:
-        raise HTTPException(status_code=403, detail="not_provisioned")
-    name = claims.get("name")
-    user = User(
-        id=uuid7(),
-        email=email,
-        name=name if isinstance(name, str) and name.strip() else email.split("@")[0],
-        password_hash=None,
-        must_change_password=False,
-        disabled_at=None,
-        created_at=now,
-    )
-    db.add(user)
-    _flush(db)
-    db.add(OrgMembership(org_id=org_id, user_id=user.id, role=invitation.org_role, created_at=now))
-    if invitation.team_id is not None and invitation.team_role is not None:
+
+
+def _grant_invitation(db: Session, invitation: Invitation, user: User, now: datetime) -> None:
+    """Add the invited memberships. An existing organization role is left as it is."""
+    if db.get(OrgMembership, (invitation.org_id, user.id)) is None:
         db.add(
-            TeamMembership(
-                team_id=invitation.team_id,
+            OrgMembership(
+                org_id=invitation.org_id,
                 user_id=user.id,
-                role=invitation.team_role,
+                role=invitation.org_role,
                 created_at=now,
             )
         )
+    if invitation.team_id is not None and invitation.team_role is not None:
+        membership = db.get(TeamMembership, (invitation.team_id, user.id))
+        if membership is None:
+            db.add(
+                TeamMembership(
+                    team_id=invitation.team_id,
+                    user_id=user.id,
+                    role=invitation.team_role,
+                    created_at=now,
+                )
+            )
+        else:
+            membership.role = invitation.team_role
     invitation.accepted_at = now
+
+
+def _oidc_user(db: Session, org_id: uuid.UUID, email: str, claims: dict) -> User:
+    # An existing member, or the holder of a pending invitation for this org.
+    now = _now()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is not None and db.get(OrgMembership, (org_id, user.id)) is not None:
+        return user
+    invitation = _pending_invitation(db, org_id, email, now)
+    if invitation is None:
+        raise HTTPException(status_code=403, detail="not_provisioned")
+    if user is None:
+        name = claims.get("name")
+        user = User(
+            id=uuid7(),
+            email=email,
+            name=name if isinstance(name, str) and name.strip() else email.split("@")[0],
+            password_hash=None,
+            must_change_password=False,
+            disabled_at=None,
+            created_at=now,
+        )
+        db.add(user)
+        _flush(db)
+    _grant_invitation(db, invitation, user, now)
     return user
 
 def _member_json(db: Session, membership: TeamMembership) -> dict:

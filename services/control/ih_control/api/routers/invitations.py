@@ -10,13 +10,17 @@ from sqlalchemy.orm import Session
 from ih_control.api.deps import get_db, require_actor
 from ih_control.api.schemas import (
     InvitationAccept,
+    InvitationAccepted,
     InvitationCreate,
+    InvitationCreated,
 )
 from ih_control.api.support import (
     _audit,
     _created_by,
     _flush,
     _forbid,
+    _grant_invitation,
+    _has_idp,
     _ip,
     _limited,
     _need,
@@ -29,6 +33,7 @@ from ih_control.auth.rbac import Actor
 from ih_control.clock import iso_z as _iso
 from ih_control.db.models import (
     Invitation,
+    Organization,
     OrgMembership,
     Team,
     TeamMembership,
@@ -44,7 +49,7 @@ from ih_control.tokens import (
 
 router = APIRouter()
 
-@router.post("/orgs/{org_id}/invitations", status_code=201)
+@router.post("/orgs/{org_id}/invitations", status_code=201, response_model=InvitationCreated)
 def create_invitation(
     org_id: uuid.UUID,
     body: InvitationCreate,
@@ -66,6 +71,14 @@ def create_invitation(
             _forbid()
     email = body.email.strip().lower()
     existing = db.scalar(select(User).where(User.email == email))
+    if (
+        existing is not None
+        and not existing.password_hash
+        and db.get(OrgMembership, (org_id, existing.id)) is None
+        and not _has_idp(db, org_id)
+    ):
+        # A passwordless account can only prove this invite through the org's identity provider.
+        raise HTTPException(status_code=409, detail="sso_required")
     if (
         existing is not None
         and body.team_id is not None
@@ -160,7 +173,7 @@ def delete_invitation(
     db.delete(row)
     return Response(status_code=204)
 
-@router.post("/invitations/{invitation_id}/accept")
+@router.post("/invitations/{invitation_id}/accept", response_model=InvitationAccepted)
 def accept_invitation(
     invitation_id: uuid.UUID,
     body: InvitationAccept,
@@ -169,7 +182,7 @@ def accept_invitation(
 ):
     raw = decode_invite_token(body.token)
     digest = sha256(raw) if raw is not None else sha256(b"\x00" * 32)
-    row = db.get(Invitation, invitation_id)
+    row = db.get(Invitation, invitation_id, with_for_update=True)
     stored = bytes(row.token_hash) if row is not None else b"\x00" * 32
     now = _now()
     if (
@@ -180,6 +193,9 @@ def accept_invitation(
         or row.expires_at <= now
     ):
         raise HTTPException(status_code=400, detail="invitation_invalid")
+    org = db.get(Organization, row.org_id)
+    if org is None or org.sso_required:
+        raise HTTPException(status_code=403, detail="sso_required")
     existing = db.scalar(select(User).where(User.email == row.email))
     if existing is None:
         user = User(
@@ -204,21 +220,7 @@ def accept_invitation(
             _record_failure(redis, ip_key, email_key)
             raise HTTPException(status_code=401, detail="invalid_credentials")
         user = existing
-    if db.get(OrgMembership, (row.org_id, user.id)) is None:
-        db.add(
-            OrgMembership(org_id=row.org_id, user_id=user.id, role=row.org_role, created_at=now)
-        )
-    if row.team_id is not None and row.team_role is not None:
-        membership = db.get(TeamMembership, (row.team_id, user.id))
-        if membership is None:
-            db.add(
-                TeamMembership(
-                    team_id=row.team_id, user_id=user.id, role=row.team_role, created_at=now
-                )
-            )
-        else:
-            membership.role = row.team_role
-    row.accepted_at = now
+    _grant_invitation(db, row, user, now)
     _audit(
         db,
         request,

@@ -48,7 +48,10 @@ def usage(
             team_id
             for team_id, org in actor.team_org.items()
             if org == org_id
-            and allows(actor, "usage.read_cost_only", org_id, team_id, None)
+            and (
+                allows(actor, "usage.read", org_id, team_id, None)
+                or allows(actor, "usage.read_cost_only", org_id, team_id, None)
+            )
         ]
         if project_id is not None:
             project = db.get(Project, project_id)

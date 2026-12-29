@@ -43,9 +43,14 @@ interface Step {
 
 export function HomePage() {
   const { me, orgId } = useSession();
+  const usageFull = Boolean(me && orgId && allowsAnyTeam(me, "usage.read", orgId));
   const usageAllowed = Boolean(me && orgId && canReadUsage(me, orgId));
   const canCredentials = Boolean(me && orgId && allowsAnyTeam(me, "credential.read", orgId));
   const canModels = Boolean(me && orgId && allowsAnyTeam(me, "deployment.read", orgId));
+  const canKeys = Boolean(me && orgId && allowsAnyTeam(me, "key.read", orgId));
+  const canRoutes = Boolean(me && orgId && allowsAnyTeam(me, "policy.read", orgId));
+  const canProjects = Boolean(me && orgId && allowsAnyTeam(me, "project.read", orgId));
+  const canTeams = Boolean(me && orgId && allowsAnyTeam(me, "team.read", orgId));
   const canLogs = Boolean(me && orgId && allowsAnyTeam(me, "request.read", orgId));
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
   const credentials = queryView(useCredentialsQuery(orgId, canCredentials));
@@ -76,7 +81,7 @@ export function HomePage() {
     },
     {
       ...TEXT.home.steps[2],
-      done: totals.requests > 0,
+      done: usageFull && totals.requests > 0,
       to: "/keys",
     },
   ].filter((step) => step !== null);
@@ -87,7 +92,7 @@ export function HomePage() {
   const doneCount = steps.filter((step) => step.done).length;
   const finished = doneCount === steps.length;
   const nextIndex = steps.findIndex((step) => !step.done);
-  const usageValue = !usageAllowed
+  const usageValue = !usageFull
     ? TEXT.common.dash
     : usage.loading
       ? TEXT.common.ellipsis
@@ -104,36 +109,46 @@ export function HomePage() {
           icon: BoxesIcon,
         }
       : null,
-    {
-      to: "/keys",
-      label: TEXT.layout.nav.links.apiKeys,
-      detail: TEXT.home.shortcuts.keys,
-      icon: KeyRoundIcon,
-    },
-    {
-      to: "/routes",
-      label: TEXT.layout.nav.links.routes,
-      detail: TEXT.home.shortcuts.routes,
-      icon: SplitIcon,
-    },
-    {
-      to: "/usage",
-      label: TEXT.layout.nav.links.usage,
-      detail: TEXT.home.shortcuts.analytics,
-      icon: TableIcon,
-    },
-    {
-      to: "/projects",
-      label: TEXT.layout.nav.links.projects,
-      detail: TEXT.home.shortcuts.projects,
-      icon: FolderIcon,
-    },
-    {
-      to: "/teams",
-      label: TEXT.layout.nav.links.teams,
-      detail: TEXT.home.shortcuts.teams,
-      icon: UsersIcon,
-    },
+    canKeys
+      ? {
+          to: "/keys",
+          label: TEXT.layout.nav.links.apiKeys,
+          detail: TEXT.home.shortcuts.keys,
+          icon: KeyRoundIcon,
+        }
+      : null,
+    canRoutes
+      ? {
+          to: "/routes",
+          label: TEXT.layout.nav.links.routes,
+          detail: TEXT.home.shortcuts.routes,
+          icon: SplitIcon,
+        }
+      : null,
+    usageAllowed
+      ? {
+          to: "/usage",
+          label: TEXT.layout.nav.links.usage,
+          detail: TEXT.home.shortcuts.analytics,
+          icon: TableIcon,
+        }
+      : null,
+    canProjects
+      ? {
+          to: "/projects",
+          label: TEXT.layout.nav.links.projects,
+          detail: TEXT.home.shortcuts.projects,
+          icon: FolderIcon,
+        }
+      : null,
+    canTeams
+      ? {
+          to: "/teams",
+          label: TEXT.layout.nav.links.teams,
+          detail: TEXT.home.shortcuts.teams,
+          icon: UsersIcon,
+        }
+      : null,
     canLogs
       ? {
           to: "/logs",
@@ -205,14 +220,14 @@ export function HomePage() {
             <Stat
               label={TEXT.home.cards.recordedRequests}
               value={usageValue ?? formatCount(totals.requests)}
-              hint={usageAllowed ? TEXT.home.cards.recordedRequestsHint : TEXT.home.cards.unavailable}
+              hint={usageFull ? TEXT.home.cards.recordedRequestsHint : TEXT.home.cards.unavailable}
             />
             <Stat
               label={TEXT.home.cards.tokens}
               value={
                 usageValue ?? formatCount(totals.input_tokens + totals.output_tokens)
               }
-              hint={usageAllowed ? TEXT.home.cards.tokensHint : TEXT.home.cards.unavailable}
+              hint={usageFull ? TEXT.home.cards.tokensHint : TEXT.home.cards.unavailable}
             />
           </div>
 
@@ -250,7 +265,7 @@ export function HomePage() {
                   {TEXT.home.callModel.afterGateway}{" "}
                   <TypographyInlineCode>{TEXT.home.callModel.apiKeyToken}</TypographyInlineCode>
                   {TEXT.home.callModel.afterApiKey}
-                  {totals.requests > 0 ? (
+                  {usageFull && totals.requests > 0 ? (
                     <>
                       {" "}
                       {TEXT.home.callModel.traffic(
@@ -275,16 +290,18 @@ export function HomePage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-1 flex-col gap-4">
-                {usageAllowed && usage.loading ? (
+                {usageFull && usage.loading ? (
                   <TypographyMuted className="mt-0">{TEXT.common.ellipsis}</TypographyMuted>
                 ) : null}
-                {usageAllowed && !usage.loading && bars.length > 0 ? <TokenChart rows={bars} /> : null}
-                {usageAllowed && !usage.loading && !usage.error && bars.length === 0 ? (
+                {usageFull && !usage.loading && bars.length > 0 ? <TokenChart rows={bars} /> : null}
+                {usageFull && !usage.loading && !usage.error && bars.length === 0 ? (
                   <TypographyMuted className="mt-0">{TEXT.home.activity.empty}</TypographyMuted>
                 ) : null}
-                <Button asChild variant="outline" size="sm" className="mt-auto w-fit">
-                  <Link to="/usage">{TEXT.home.activity.open}</Link>
-                </Button>
+                {usageAllowed ? (
+                  <Button asChild variant="outline" size="sm" className="mt-auto w-fit">
+                    <Link to="/usage">{TEXT.home.activity.open}</Link>
+                  </Button>
+                ) : null}
               </CardContent>
             </Card>
           </div>
