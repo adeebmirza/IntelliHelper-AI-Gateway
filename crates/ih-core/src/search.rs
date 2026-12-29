@@ -31,9 +31,9 @@ pub enum SearchBuildError {
     BadQuery,
 }
 
-pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), ()> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| ())?;
-    let object = value.as_object().ok_or(())?;
+pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), SearchBuildError> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| SearchBuildError::BadQuery)?;
+    let object = value.as_object().ok_or(SearchBuildError::BadQuery)?;
     let text = match object.get("query") {
         Some(Value::String(text)) if !text.trim().is_empty() => text.trim().to_string(),
         Some(Value::Array(items)) => {
@@ -43,14 +43,14 @@ pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), 
                 .filter(|item| !item.is_empty())
                 .collect();
             if parts.is_empty() {
-                return Err(());
+                return Err(SearchBuildError::BadQuery);
             }
             parts.join(" ")
         }
-        _ => return Err(()),
+        _ => return Err(SearchBuildError::BadQuery),
     };
     if text.len() > 2_000 {
-        return Err(());
+        return Err(SearchBuildError::BadQuery);
     }
     let max_results = optional_u32(object.get("max_results"), 1, 20)?;
     let max_tokens_per_page = optional_u32(object.get("max_tokens_per_page"), 1, 8_192)?;
@@ -59,14 +59,14 @@ pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), 
         Some(Value::Array(items)) if items.len() <= 20 => items
             .iter()
             .map(|item| {
-                let domain = item.as_str().ok_or(())?.trim();
+                let domain = item.as_str().ok_or(SearchBuildError::BadQuery)?.trim();
                 if domain.is_empty() || domain.len() > 253 || domain.contains([' ', '/', '?']) {
-                    return Err(());
+                    return Err(SearchBuildError::BadQuery);
                 }
                 Ok(domain.to_string())
             })
-            .collect::<Result<Vec<_>, ()>>()?,
-        _ => return Err(()),
+            .collect::<Result<Vec<_>, SearchBuildError>>()?,
+        _ => return Err(SearchBuildError::BadQuery),
     };
     let country = match object.get("country") {
         None => None,
@@ -76,16 +76,16 @@ pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), 
                 || code.len() > 8
                 || !code.chars().all(|ch| ch.is_ascii_alphanumeric())
             {
-                return Err(());
+                return Err(SearchBuildError::BadQuery);
             }
             Some(code.to_string())
         }
-        _ => return Err(()),
+        _ => return Err(SearchBuildError::BadQuery),
     };
     let tool = match object.get("search_tool_name") {
         None => None,
         Some(Value::String(name)) if !name.is_empty() && name.len() <= 200 => Some(name.clone()),
-        _ => return Err(()),
+        _ => return Err(SearchBuildError::BadQuery),
     };
     Ok((
         SearchQuery {
@@ -99,17 +99,21 @@ pub fn parse_search_body(bytes: &[u8]) -> Result<(SearchQuery, Option<String>), 
     ))
 }
 
-fn optional_u32(value: Option<&Value>, min: u32, max: u32) -> Result<Option<u32>, ()> {
+fn optional_u32(
+    value: Option<&Value>,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>, SearchBuildError> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(number)) => {
-            let parsed = number.as_u64().ok_or(())?;
+            let parsed = number.as_u64().ok_or(SearchBuildError::BadQuery)?;
             if parsed < u64::from(min) || parsed > u64::from(max) {
-                return Err(());
+                return Err(SearchBuildError::BadQuery);
             }
             Ok(Some(parsed as u32))
         }
-        _ => Err(()),
+        _ => Err(SearchBuildError::BadQuery),
     }
 }
 
