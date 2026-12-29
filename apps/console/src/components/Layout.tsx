@@ -95,16 +95,20 @@ export function Layout() {
   return (
     <SidebarProvider>
       <Sidebar>
-        <SidebarHeader className="gap-1 px-4 py-4">
-          <div className="flex items-center gap-2">
+        <SidebarHeader className="justify-center p-2">
+          <NavLink
+            to="/"
+            end
+            aria-label={TEXT.app.name}
+            title={TEXT.app.name}
+            className="flex items-center gap-2.5 rounded-xl px-2 py-2 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background group-data-[state=collapsed]/sidebar:justify-center group-data-[state=collapsed]/sidebar:p-0"
+          >
             <BrandLogo size="sm" />
-            <p className="text-sm font-semibold tracking-tight group-data-[state=collapsed]/sidebar:hidden">
-              {TEXT.app.name}
-            </p>
-          </div>
-          <TypographyMuted className="mt-0 group-data-[state=collapsed]/sidebar:hidden">
-            {TEXT.app.tagline}
-          </TypographyMuted>
+            <span className="flex min-w-0 flex-col group-data-[state=collapsed]/sidebar:hidden">
+              <span className="truncate text-sm font-semibold tracking-tight">{TEXT.app.name}</span>
+              <span className="truncate text-xs text-muted-foreground">{TEXT.app.tagline}</span>
+            </span>
+          </NavLink>
         </SidebarHeader>
         <SidebarContent>
           {groups.map((group) => (
