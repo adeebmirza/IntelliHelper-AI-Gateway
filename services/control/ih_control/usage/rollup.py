@@ -45,7 +45,10 @@ select date_trunc('minute', created_at), org_id, team_id, project_id, key_id,
          'pixels', coalesce(sum((metrics->>'pixels')::bigint), 0),
          'seconds', coalesce(sum((metrics->>'seconds')::bigint), 0),
          'pages', coalesce(sum((metrics->>'pages')::bigint), 0),
-         'characters', coalesce(sum((metrics->>'characters')::bigint), 0)
+         'characters', coalesce(sum((metrics->>'characters')::bigint), 0),
+         'unpriced_requests', count(*) filter (where cost_micro_usd is null),
+         'cache_in_input_requests', count(*) filter (where metrics->>'cache_in_input' = 'true'),
+         'cache_beside_requests', count(*) filter (where metrics->>'cache_in_input' = 'false')
        )
 from usage_events
 where (
@@ -80,7 +83,10 @@ select :day, org_id, team_id, project_id, key_id, public_model, capability,
          'pixels', coalesce(sum((metrics->>'pixels')::bigint), 0),
          'seconds', coalesce(sum((metrics->>'seconds')::bigint), 0),
          'pages', coalesce(sum((metrics->>'pages')::bigint), 0),
-         'characters', coalesce(sum((metrics->>'characters')::bigint), 0)
+         'characters', coalesce(sum((metrics->>'characters')::bigint), 0),
+         'unpriced_requests', coalesce(sum((metrics->>'unpriced_requests')::bigint), 0),
+         'cache_in_input_requests', coalesce(sum((metrics->>'cache_in_input_requests')::bigint), 0),
+         'cache_beside_requests', coalesce(sum((metrics->>'cache_beside_requests')::bigint), 0)
        )
 from usage_rollups
 where bucket_start >= :start and bucket_start < :end

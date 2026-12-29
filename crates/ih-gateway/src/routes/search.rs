@@ -711,6 +711,7 @@ fn record_search(
             cost_micro_usd: None,
             latency_ms: started.elapsed().as_millis() as u64,
             stream: false,
+            cache_in_input: None,
         },
         Some(meta),
     );

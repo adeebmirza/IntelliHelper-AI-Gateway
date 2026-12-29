@@ -4,6 +4,7 @@ import { ModelLogo } from "./ModelLogo";
 
 export interface TokenBar {
   name: string;
+  hint?: string;
   capability: string;
   input: number;
   output: number;
@@ -27,7 +28,7 @@ export function TokenChart({ rows }: { rows: TokenBar[] }) {
             <div key={`${row.name}|${row.capability}`} className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="flex min-w-0 items-center gap-2">
-                  <ModelLogo name={row.name} />
+                  <ModelLogo name={row.name} hint={row.hint} />
                   <span className="truncate">{row.name}</span>
                 </span>
                 <span className="shrink-0 tabular-nums">{formatCount(total)}</span>

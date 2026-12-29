@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { Capability, Environment, Period, ScopeType } from "../../../types";
+import type { Capability, Environment, Period, ScopeType, UsageRow } from "../../../types";
 import { rest } from "../../api/singleton";
 import { loadScopeCatalog, loadTeamsWithProjects } from "../../catalog";
 import { queryKeys } from "../../query-keys";
@@ -382,7 +382,21 @@ export function useUsageQuery(
   return useQuery({
     queryKey: queryKeys.usage(orgId ?? "", projectId, since ?? "90d"),
     enabled: enabledId(orgId) && enabled,
-    queryFn: () => rest.usage(orgId as string, projectId || undefined, windowStart),
+    queryFn: async () => {
+      const pageSize = 50_000;
+      const rows: UsageRow[] = [];
+      let requestIds: string[] | undefined;
+      let offset = 0;
+      for (;;) {
+        const page = await rest.usage(orgId as string, projectId || undefined, windowStart, offset, pageSize);
+        requestIds ??= page.request_ids;
+        rows.push(...page.rows);
+        if (page.rows.length < pageSize) {
+          return { rows, request_ids: requestIds };
+        }
+        offset += pageSize;
+      }
+    },
   });
 }
 

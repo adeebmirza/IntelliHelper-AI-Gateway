@@ -62,6 +62,31 @@ def test_a_name_cannot_point_at_two_models():
     )
 
 
+def test_a_backup_target_can_share_the_call_name():
+    owner = uuid.uuid4()
+    backup = uuid.uuid4()
+    other = uuid.uuid4()
+    aliases = [(owner, "Adeeb model"), (backup, None), (other, "Other")]
+    assert (
+        route_name_conflict(
+            "Adeeb model",
+            (owner, backup),
+            aliases=aliases,
+            routes=[("Adeeb model", (owner,))],
+        )
+        is None
+    )
+    assert (
+        route_name_conflict(
+            "Adeeb model",
+            (owner, other),
+            aliases=aliases,
+            routes=[("Adeeb model", (owner,))],
+        )
+        == "alias_linked"
+    )
+
+
 def test_claim_rejects_another_models_provider_id():
     owner = uuid.uuid4()
     other = uuid.uuid4()

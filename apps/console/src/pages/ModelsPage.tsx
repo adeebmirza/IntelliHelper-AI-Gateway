@@ -144,7 +144,10 @@ function resolvedAlias(draft: Draft): string {
   if (typed) {
     return typed;
   }
-  if (draft.mode === "add" || draft.aliasTouched) {
+  if (draft.aliasTouched) {
+    return "";
+  }
+  if (draft.mode === "add") {
     return suggestedCallName(draft.providerModel);
   }
   return "";
@@ -157,7 +160,7 @@ function shouldPublish(
   projectId: string,
 ): boolean {
   if (draft.mode === "add" || !deployment) {
-    return true;
+    return resolvedAlias(draft) !== "";
   }
   const next = resolvedAlias(draft);
   const owned = ownedProject(deployment, routes);

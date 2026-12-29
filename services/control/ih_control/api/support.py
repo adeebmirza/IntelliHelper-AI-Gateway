@@ -38,6 +38,7 @@ from ih_control.ids import uuid7
 from ih_control.model_names import (
     AliasError,
     apply_call_name,
+    lock_call_names,
     route_name_conflict,
     targets_by_policy,
 )
@@ -489,6 +490,7 @@ def _provider_id_taken(db: Session, deployment: Deployment, provider_model: str)
 def _guard_public_name(
     db: Session, project: Project, model: str, target_ids: tuple[uuid.UUID, ...]
 ) -> None:
+    lock_call_names(db, project.org_id)
     projects = db.scalars(select(Project).where(Project.org_id == project.org_id)).all()
     visible = [item.id for item in projects]
     policies = (

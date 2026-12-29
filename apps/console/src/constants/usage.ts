@@ -36,7 +36,7 @@ export const usage = {
     topModel: "Top model",
   },
   cacheHint:
-    "Cache read is the share of input tokens served from cache. When a provider reports cache tokens on top of input, those tokens are included in the share.",
+    "Cache read is the share of prompt tokens served from cache. OpenAI counts those tokens inside input. Anthropic counts them beside input. The chart counts each cached token once.",
   topModels: "Top models by cost",
   unpriced: (count: string) =>
     `${count} requests have no saved price, so they are left out of the cost.`,

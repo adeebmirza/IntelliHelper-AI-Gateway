@@ -6,11 +6,14 @@ import { TokenChart } from "../components/UsageChart";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { TEXT } from "../constants";
 import {
+  cacheAccounting,
   cacheShare,
   catalogRefs,
+  chartTokens,
   currentPrices,
   detailGroups,
   formatShare,
+  logoHint,
   modelStats,
   sumUsage,
   teamStats,
@@ -76,10 +79,10 @@ function costText(micro: number | null): string {
   return micro == null ? TEXT.common.dash : formatUsdFromMicro(micro);
 }
 
-function ModelName({ name }: { name: string }) {
+function ModelName({ name, hint }: { name: string; hint?: string }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <ModelLogo name={name} />
+      <ModelLogo name={name} hint={hint} />
       <span className="truncate">{name}</span>
     </span>
   );
@@ -127,15 +130,13 @@ export function UsagePage() {
     () => new Map((credentials.data ?? []).map((credential) => [credential.id, credential.provider])),
     [credentials.data],
   );
+  const catalog = useMemo(
+    () => catalogRefs(routes.data ?? [], deployments.data ?? []),
+    [routes.data, deployments.data],
+  );
   const models = useMemo(
-    () =>
-      modelStats(
-        rows,
-        catalogRefs(routes.data ?? [], deployments.data ?? []),
-        prices.data ?? [],
-        providerByCredential,
-      ),
-    [rows, routes.data, deployments.data, prices.data, providerByCredential],
+    () => modelStats(rows, catalog, prices.data ?? [], providerByCredential),
+    [rows, catalog, prices.data, providerByCredential],
   );
   const teamsView = useMemo(() => teamStats(rows), [rows]);
   const groups = useMemo(() => detailGroups(rows), [rows]);
@@ -254,19 +255,17 @@ export function UsagePage() {
                   leader={leader}
                   ranked={ranked}
                   maxCost={maxCost}
+                  catalog={catalog}
                 />
               ) : null}
               {tab === "models" ? (
-                <ModelsPanel models={models} prices={prices.data ?? []} canPrice={canPrice} />
+                <ModelsPanel models={models} prices={prices.data ?? []} catalog={catalog} canPrice={canPrice} />
               ) : null}
               {tab === "teams" ? (
-                <TeamsPanel
-                  stats={teamsView}
-                  teamNames={teamNames}
-                />
+                <TeamsPanel stats={teamsView} teamNames={teamNames} catalog={catalog} />
               ) : null}
               {tab === "detail" ? (
-                <DetailPanel groups={groups} projectNames={projectNames} />
+                <DetailPanel groups={groups} projectNames={projectNames} catalog={catalog} />
               ) : null}
             </div>
           ) : null}
@@ -282,13 +281,20 @@ function Overview({
   leader,
   ranked,
   maxCost,
+  catalog,
 }: {
   rows: UsageRow[];
   totals: ReturnType<typeof sumUsage>;
   leader: ModelStat | null;
   ranked: ModelStat[];
   maxCost: number;
+  catalog: ReturnType<typeof catalogRefs>;
 }) {
+  const accounting = cacheAccounting(
+    totals.cache_in_input_requests,
+    totals.cache_beside_requests,
+    totals.requests,
+  );
   if (rows.length === 0) {
     return (
       <>
@@ -297,23 +303,30 @@ function Overview({
       </>
     );
   }
-  const cards: { label: string; value: string; logo?: string }[] = [
+  const cards: { label: string; value: string; logo?: string; hint?: string }[] = [
     { label: TEXT.usage.cards.requests, value: formatCount(totals.requests) },
     { label: TEXT.usage.cards.inputTokens, value: formatCount(totals.input_tokens) },
     { label: TEXT.usage.cards.outputTokens, value: formatCount(totals.output_tokens) },
     { label: TEXT.usage.cards.cost, value: costText(totals.cost_micro_usd) },
     {
       label: TEXT.usage.cards.cacheRead,
-      value: cacheCard(totals.cache_read_tokens, cacheShare(totals.input_tokens, totals.cache_read_tokens)),
+      value: cacheCard(
+        totals.cache_read_tokens,
+        cacheShare(totals.input_tokens, totals.cache_read_tokens, accounting),
+      ),
     },
     {
       label: TEXT.usage.cards.cacheWrite,
-      value: cacheCard(totals.cache_write_tokens, cacheShare(totals.input_tokens, totals.cache_write_tokens)),
+      value: cacheCard(
+        totals.cache_write_tokens,
+        cacheShare(totals.input_tokens, totals.cache_write_tokens, accounting),
+      ),
     },
     {
       label: TEXT.usage.cards.topModel,
       value: leader?.public_model ?? TEXT.common.dash,
       logo: leader?.public_model,
+      hint: leader ? logoHint(leader.public_model, catalog) : undefined,
     },
   ];
   return (
@@ -326,7 +339,7 @@ function Overview({
               <CardTitle>
                 {card.logo ? (
                   <span className="inline-flex min-w-0 items-center gap-2">
-                    <ModelLogo name={card.logo} />
+                    <ModelLogo name={card.logo} hint={card.hint} />
                     <span className="truncate">{card.value}</span>
                   </span>
                 ) : (
@@ -345,13 +358,22 @@ function Overview({
       ) : null}
       {ranked.length > 0 ? (
         <TokenChart
-          rows={ranked.map((model) => ({
-            name: model.public_model,
-            capability: model.capability,
-            input: model.input_tokens,
-            output: model.output_tokens,
-            cache: model.cache_read_tokens,
-          }))}
+          rows={ranked.map((model) => {
+            const parts = chartTokens(
+              model.input_tokens,
+              model.output_tokens,
+              model.cache_read_tokens,
+              cacheAccounting(model.cache_in_input_requests, model.cache_beside_requests, model.requests),
+            );
+            return {
+              name: model.public_model,
+              hint: logoHint(model.public_model, catalog),
+              capability: model.capability,
+              input: parts.input,
+              output: parts.output,
+              cache: parts.cache,
+            };
+          })}
         />
       ) : null}
       <div className="flex flex-col gap-3">
@@ -361,7 +383,7 @@ function Overview({
           <div key={`${model.public_model}|${model.capability}`} className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-3 text-sm">
               <span className="flex min-w-0 items-center gap-2">
-                <ModelLogo name={model.public_model} />
+                <ModelLogo name={model.public_model} hint={logoHint(model.public_model, catalog)} />
                 <span className="truncate">
                   {model.public_model}
                   <span className="text-muted-foreground"> · {capabilityLabel(model.capability)}</span>
@@ -390,10 +412,12 @@ function Overview({
 function ModelsPanel({
   models,
   prices,
+  catalog,
   canPrice,
 }: {
   models: ModelStat[];
   prices: PriceRow[];
+  catalog: ReturnType<typeof catalogRefs>;
   canPrice: boolean;
 }) {
   const called = models.filter((model) => model.requests > 0 || (model.cost_micro_usd ?? 0) > 0);
@@ -434,7 +458,7 @@ function ModelsPanel({
             {ordered.map((model) => (
               <TableRow key={`${model.public_model}|${model.capability}`}>
                 <TableCell>
-                  <ModelName name={model.public_model} />
+                  <ModelName name={model.public_model} hint={logoHint(model.public_model, catalog)} />
                 </TableCell>
                 <TableCell>{capabilityLabel(model.capability)}</TableCell>
                 <TableCell>{formatCount(model.requests)}</TableCell>
@@ -518,9 +542,11 @@ function PriceTable({ prices }: { prices: PriceRow[] }) {
 function TeamsPanel({
   stats,
   teamNames,
+  catalog,
 }: {
   stats: ReturnType<typeof teamStats>;
   teamNames: Map<string, string>;
+  catalog: ReturnType<typeof catalogRefs>;
 }) {
   if (stats.length === 0) {
     return <EmptyState>{TEXT.usage.emptyTeams}</EmptyState>;
@@ -551,7 +577,11 @@ function TeamsPanel({
             <TableCell>{costText(team.cost_micro_usd)}</TableCell>
             <TableCell>{shareText(team.share_of_cost)}</TableCell>
             <TableCell>
-              {team.top_model ? <ModelName name={team.top_model} /> : TEXT.common.dash}
+              {team.top_model ? (
+                <ModelName name={team.top_model} hint={logoHint(team.top_model, catalog)} />
+              ) : (
+                TEXT.common.dash
+              )}
             </TableCell>
           </TableRow>
         ))}
@@ -563,9 +593,11 @@ function TeamsPanel({
 function DetailPanel({
   groups,
   projectNames,
+  catalog,
 }: {
   groups: ReturnType<typeof detailGroups>;
   projectNames: Map<string, string>;
+  catalog: ReturnType<typeof catalogRefs>;
 }) {
   if (groups.length === 0) {
     return (
@@ -597,13 +629,21 @@ function DetailPanel({
             <TableCell>{projectNames.get(entry.project_id) ?? entry.project_id}</TableCell>
             <TableCell title={entry.key_id}>{shortId(entry.key_id)}</TableCell>
             <TableCell>
-              <ModelName name={entry.public_model} />
+              <ModelName name={entry.public_model} hint={logoHint(entry.public_model, catalog)} />
             </TableCell>
             <TableCell>{formatCount(entry.requests)}</TableCell>
             <TableCell>{formatCount(entry.input_tokens)}</TableCell>
             <TableCell>{formatCount(entry.output_tokens)}</TableCell>
             <TableCell>{formatCount(entry.cache_read_tokens)}</TableCell>
-            <TableCell>{shareText(cacheShare(entry.input_tokens, entry.cache_read_tokens))}</TableCell>
+            <TableCell>
+              {shareText(
+                cacheShare(
+                  entry.input_tokens,
+                  entry.cache_read_tokens,
+                  cacheAccounting(entry.cache_in_input_requests, entry.cache_beside_requests, entry.requests),
+                ),
+              )}
+            </TableCell>
             <TableCell>{costText(entry.cost_micro_usd)}</TableCell>
           </TableRow>
         ))}

@@ -1593,6 +1593,7 @@ fn note_usage(
             cost_micro_usd,
             latency_ms: latency.as_millis() as u64,
             stream: false,
+            cache_in_input: Some(matches!(family, ProtocolFamily::Openai)),
         },
         meta,
     );

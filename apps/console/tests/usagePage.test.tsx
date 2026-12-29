@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -152,7 +152,8 @@ describe("analytics page", () => {
     expect(screen.getByText("100%")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Models" }));
-    expect(await screen.findByText("gpt-4.1")).toBeInTheDocument();
-    expect(screen.getAllByText("$2").length).toBeGreaterThan(0);
+    const modelsTable = await screen.findByRole("table", { name: /Every called model/ });
+    expect(within(modelsTable).getByRole("cell", { name: "chat" })).toBeInTheDocument();
+    expect(within(modelsTable).getByRole("cell", { name: "4" })).toBeInTheDocument();
   });
 });

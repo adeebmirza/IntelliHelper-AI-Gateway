@@ -288,6 +288,7 @@ impl StreamBill {
                             }),
                             latency_ms: self.done.started.elapsed().as_millis() as u64,
                             stream: true,
+                            cache_in_input: Some(meter.cache_in_input),
                         },
                         Some(meta),
                     );

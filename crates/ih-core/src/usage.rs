@@ -94,6 +94,31 @@ pub fn metrics_json(usage: &Usage) -> String {
     )
 }
 
+/// Event metrics, plus whether this provider counts cache tokens inside input.
+pub fn event_metrics_json(usage: &Usage, cache_in_input: Option<bool>) -> String {
+    let mut json = metrics_json(usage);
+    let Some(included) = cache_in_input else {
+        return json;
+    };
+    json.pop();
+    json.push_str(if included {
+        ",\"cache_in_input\":true}"
+    } else {
+        ",\"cache_in_input\":false}"
+    });
+    json
+}
+
+fn cache_in_input_flag(metrics: &str) -> Option<bool> {
+    if metrics.contains("\"cache_in_input\":true") {
+        Some(true)
+    } else if metrics.contains("\"cache_in_input\":false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct UsageRecord {
     pub request_id: Uuid,
@@ -110,6 +135,8 @@ pub struct UsageRecord {
     pub cost_micro_usd: Option<u64>,
     pub latency_ms: u64,
     pub stream: bool,
+    /// `Some(true)` when the provider counts cache reads inside input tokens.
+    pub cache_in_input: Option<bool>,
 }
 
 /// One `request_metadata` row. Metadata only: no prompt, no response body.
@@ -513,7 +540,7 @@ fn usage_line(record: &UsageRecord) -> Vec<u8> {
         } else {
             "f".into()
         },
-        metrics_json(&record.usage),
+        event_metrics_json(&record.usage, record.cache_in_input),
         source.into(),
     ];
     let mut line = String::from("u");
@@ -652,6 +679,7 @@ fn decode_usage(line: &[u8]) -> UsageRecord {
         cost_micro_usd: None,
         latency_ms: 0,
         stream: false,
+        cache_in_input: None,
     }
 }
 
@@ -695,6 +723,7 @@ fn decode_usage_fields(line: &[u8]) -> UsageRecord {
     };
     let mut usage = usage_from_metrics(metrics.as_bytes());
     usage.source = source;
+    let cache_in_input = cache_in_input_flag(&metrics);
     UsageRecord {
         request_id,
         created_at_unix,
@@ -710,6 +739,7 @@ fn decode_usage_fields(line: &[u8]) -> UsageRecord {
         cost_micro_usd,
         latency_ms,
         stream,
+        cache_in_input,
     }
 }
 
@@ -804,6 +834,7 @@ mod tests {
             cost_micro_usd: Some(9),
             latency_ms: 4,
             stream: false,
+            cache_in_input: Some(true),
         }
     }
 

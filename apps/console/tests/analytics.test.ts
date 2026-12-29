@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   cacheShare,
   catalogRefs,
+  chartTokens,
   detailGroups,
   formatShare,
   modelStats,
+  sumUsage,
   teamStats,
+  topModel,
 } from "../src/lib/analytics";
 import type { Deployment, PriceRow, Route, UsageRow } from "../src/types";
 
@@ -35,6 +38,10 @@ describe("cache share", () => {
 
   it("adds cache tokens that the provider reported beside input", () => {
     expect(cacheShare(10, 40)).toBeCloseTo(40 / 50);
+    expect(cacheShare(100, 25, "beside")).toBeCloseTo(25 / 125);
+    expect(cacheShare(100, 25, "included")).toBe(0.25);
+    expect(chartTokens(100, 10, 25, "included")).toEqual({ input: 75, output: 10, cache: 25, total: 110 });
+    expect(chartTokens(100, 10, 25, "beside").total).toBe(135);
     expect(formatShare(40 / 50)).toBe("80%");
   });
 
@@ -115,7 +122,18 @@ describe("analytics groups", () => {
     expect(teams.map((team) => team.team_id)).toEqual(["team-1", "team-2"]);
     expect(teams[0]?.share_of_cost).toBe(0.75);
     expect(teams[0]?.top_model).toBe("chat");
-    expect(detailGroups(rows)).toHaveLength(2);
+  });
+
+  it("groups one team by key", () => {
+    const rows = [
+      row({ public_model: "chat", key_id: "key-1", requests: 2, cost_micro_usd: 10 }),
+      row({ public_model: "chat", key_id: "key-2", requests: 1, cost_micro_usd: 4 }),
+    ];
+    const groups = detailGroups(rows);
+    expect(groups.map((group) => group.key_id).sort()).toEqual(["key-1", "key-2"]);
+    expect(groups.every((group) => group.project_id === "project-1" && group.public_model === "chat")).toBe(
+      true,
+    );
   });
 
   it("leaves a missing price blank instead of treating it as zero", () => {
@@ -125,12 +143,50 @@ describe("analytics groups", () => {
     expect(totals[0]?.cost_micro_usd).toBeNull();
     expect(totals[0]?.unpriced_requests).toBe(2);
     expect(totals[0]?.share_of_cost).toBeNull();
+    expect(totals[0]?.top_model).toBeNull();
+    expect(topModel([])).toBeNull();
   });
 
-  it("keeps a saved model with no traffic", () => {
-    const models = modelStats([], catalogRefs([route], [deployment]), [price], new Map());
+  it("keeps a known cost and the unpriced request count in the same row", () => {
+    const totals = sumUsage([
+      row({ public_model: "chat", requests: 3, cost_micro_usd: 100, unpriced_requests: 1 }),
+    ]);
+    expect(totals.cost_micro_usd).toBe(100);
+    expect(totals.unpriced_requests).toBe(1);
+  });
+
+  it("keeps a deployment that has no route", () => {
+    const models = modelStats([], catalogRefs([], [deployment]), [price], new Map([["cred-1", "openai"]]));
     expect(models).toHaveLength(1);
     expect(models[0]?.requests).toBe(0);
     expect(models[0]?.price?.output_micro_usd_per_mtok).toBe(8_000_000);
+  });
+
+  it("marks a call name as varying when a backup target has another price", () => {
+    const backup: Deployment = {
+      ...deployment,
+      id: "dep-2",
+      credential_id: "cred-2",
+      provider_model: "gpt-4.1-mini",
+      alias: null,
+    };
+    const fallback: Route = {
+      ...route,
+      targets: [
+        { position: 0, deployment_id: "dep-1", weight: 1 },
+        { position: 1, deployment_id: "dep-2", weight: 1 },
+      ],
+    };
+    const other: PriceRow = { ...price, provider_model: "gpt-4.1-mini", input_micro_usd_per_mtok: 400_000 };
+    const models = modelStats(
+      [],
+      catalogRefs([fallback], [deployment, backup]),
+      [price, other],
+      new Map([
+        ["cred-1", "openai"],
+        ["cred-2", "openai"],
+      ]),
+    );
+    expect(models.find((model) => model.public_model === "chat")?.price_varies).toBe(true);
   });
 });

@@ -70,7 +70,7 @@ export const models = {
     priceCachePlaceholder: "0.075",
     yourNameLabel: "Call name",
     yourNameHint:
-      "Apps send this in the model field. It is filled from the provider id. You can type another name, such as Adeeb model.",
+      "Apps send this in the model field. It is filled from the provider id. You can type another name, such as Adeeb model. Clear it to save the model without a call name, so it can be a backup.",
     yourNameAdjustedHint:
       "The provider id cannot be a call name, so characters such as / were removed. Apps send this name.",
     engineLabel: "Engine",

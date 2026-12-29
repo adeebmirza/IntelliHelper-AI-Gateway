@@ -12,4 +12,9 @@ describe("suggestedCallName", () => {
     expect(illegalCallName("deepseek-ai/DeepSeek-V4")).toBe(true);
     expect(illegalCallName(suggestedCallName("deepseek-ai/DeepSeek-V4"))).toBe(false);
   });
+
+  it("replaces every reserved character, not only the first", () => {
+    expect(suggestedCallName("a/b?c#d")).toBe("a b c d");
+    expect(illegalCallName(suggestedCallName("a/b?c#d"))).toBe(false);
+  });
 });

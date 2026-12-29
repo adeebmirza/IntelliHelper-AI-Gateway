@@ -13,6 +13,7 @@ import { formatUsd, microToUsdInput, usdToMicro } from "../lib/price";
 import { queryKeys } from "../lib/query-keys";
 import {
   useCreateKeyMutation,
+  useDeploymentsQuery,
   useKeysQuery,
   useRevokeKeyMutation,
   useRoutesQuery,
@@ -22,7 +23,7 @@ import {
   useUsageQuery,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
-import { allows } from "../rbac";
+import { allows, allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
 import type { Budget, KeyMeta, Project } from "../types";
 import { Button } from "../ui-kit/components/ui/button";
@@ -126,7 +127,7 @@ function ModelPicker({
   onQuery,
   onToggle,
 }: {
-  models: string[];
+  models: { name: string; hint?: string }[];
   selected: string[];
   query: string;
   loading: boolean;
@@ -134,7 +135,7 @@ function ModelPicker({
   onToggle: (name: string) => void;
 }) {
   const needle = query.trim().toLowerCase();
-  const visible = models.filter((name) => name.toLowerCase().includes(needle));
+  const visible = models.filter((model) => model.name.toLowerCase().includes(needle));
   return (
     <Field
       id="key-model-search"
@@ -157,11 +158,11 @@ function ModelPicker({
         {models.length > 0 && visible.length === 0 ? (
           <p className="px-3 py-3 text-sm text-muted-foreground">{TEXT.keys.modelPicker.noMatch}</p>
         ) : null}
-        {visible.map((name) => (
-          <label key={name} className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm last:border-0">
-            <Checkbox checked={selected.includes(name)} onCheckedChange={() => onToggle(name)} />
-            <ModelLogo name={name} />
-            <span>{name}</span>
+        {visible.map((model) => (
+          <label key={model.name} className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm last:border-0">
+            <Checkbox checked={selected.includes(model.name)} onCheckedChange={() => onToggle(model.name)} />
+            <ModelLogo name={model.name} hint={model.hint} />
+            <span>{model.name}</span>
           </label>
         ))}
       </div>
@@ -204,6 +205,8 @@ export function KeysPage() {
   const updateKey = useUpdateKeyMutation(orgId);
   const revokeKey = useRevokeKeyMutation(orgId);
   const routes = queryView(useRoutesQuery(orgId));
+  const canDeployments = Boolean(me && orgId && allowsAnyTeam(me, "deployment.read", orgId));
+  const deployments = queryView(useDeploymentsQuery(orgId, canDeployments));
   const usage = queryView(useUsageQuery(orgId, ""));
 
   function canBudgetFor(option: ProjectOption | null): boolean {
@@ -276,9 +279,21 @@ export function KeysPage() {
         .map((route) => route.public_model),
     ),
   ].sort((left, right) => left.localeCompare(right));
+  const hintByName = new Map<string, string>();
+  for (const route of routes.data ?? []) {
+    if (route.project_id !== formProjectId) {
+      continue;
+    }
+    const deployment = (deployments.data ?? []).find(
+      (item) => item.id === route.targets[0]?.deployment_id,
+    );
+    if (deployment && deployment.provider_model !== route.public_model) {
+      hintByName.set(route.public_model, deployment.provider_model);
+    }
+  }
   const modelChoices = [
     ...new Set([...publishedModels, ...selectedModels.filter((name) => !publishedModels.includes(name))]),
-  ];
+  ].map((name) => ({ name, hint: hintByName.get(name) }));
 
   function closeForm() {
     setAdding(false);

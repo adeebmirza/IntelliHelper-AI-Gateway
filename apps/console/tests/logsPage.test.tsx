@@ -54,6 +54,9 @@ beforeEach(() => {
       if (url.startsWith("/api/v1/orgs/org-1/requests")) {
         return json({ requests: [], next_before: null });
       }
+      if (url === "/api/v1/orgs/org-1/deployments" || url === "/api/v1/orgs/org-1/routes") {
+        return json([]);
+      }
       throw new Error(`unexpected request ${url}`);
     }),
   );

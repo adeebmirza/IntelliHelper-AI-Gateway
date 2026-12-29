@@ -33,13 +33,18 @@ const MARKS: Record<string, string> = {
 
 export function ModelLogo({
   name,
+  hint,
   className = "size-4 shrink-0",
 }: {
   name: string;
+  /** Provider model id when the visible name is a custom call name. */
+  hint?: string;
   className?: string;
 }) {
   const tone = cn(className, "text-foreground");
-  const key = markKey(name, modelFamily(name));
+  const named = markKey(name, modelFamily(name));
+  const hinted = hint ? markKey(hint, modelFamily(hint)) : "unknown";
+  const key = named === "unknown" ? hinted : named;
   if (key === "gemini") {
     return <GeminiMark className={className} />;
   }

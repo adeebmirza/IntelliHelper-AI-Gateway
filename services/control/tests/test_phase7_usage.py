@@ -265,3 +265,44 @@ def test_a_late_event_adds_to_rollup_metrics(stack) -> None:
     assert row.metrics["input_tokens"] == 9
     assert row.metrics["output_tokens"] == 3
     assert row.metrics["images"] == 0
+
+
+def test_a_later_priced_batch_keeps_the_unpriced_count(stack) -> None:
+    _, runtime, _, org_id, team_id, project_id = _ids(stack)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    unpriced = event_row(
+        when=now,
+        org_id=org_id,
+        team_id=team_id,
+        project_id=project_id,
+        key_id=b"k" * 16,
+        request_id=uuid.uuid4(),
+        public_model="fixture-model",
+        input_tokens=3,
+        cost_micro_usd=None,
+    )
+    unpriced["metrics"]["cache_in_input"] = False
+    priced = event_row(
+        when=now,
+        org_id=org_id,
+        team_id=team_id,
+        project_id=project_id,
+        key_id=b"k" * 16,
+        request_id=uuid.uuid4(),
+        public_model="fixture-model",
+        input_tokens=4,
+        cost_micro_usd=11,
+    )
+    priced["metrics"]["cache_in_input"] = True
+    with runtime.engine.begin() as connection:
+        ensure_partitions(connection, now.date())
+        assert apply_batch(connection, [unpriced]) == 1
+        assert apply_batch(connection, [priced]) == 1
+        row = connection.execute(
+            text("select requests, cost_micro_usd, metrics from usage_rollups")
+        ).one()
+    assert row.requests == 2
+    assert row.cost_micro_usd == 11
+    assert row.metrics["unpriced_requests"] == 1
+    assert row.metrics["cache_beside_requests"] == 1
+    assert row.metrics["cache_in_input_requests"] == 1

@@ -3,7 +3,8 @@
 import uuid
 from collections.abc import Callable
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ih_control.db.models import Deployment, Project, RoutePolicy, RoutePolicyTarget
@@ -26,6 +27,35 @@ def normalize_call_name(value: str) -> str:
     return name
 
 
+def lock_call_names(db: Session, org_id: uuid.UUID) -> None:
+    """One call-name claim at a time for this organization, until the transaction ends."""
+    db.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ih-call-name:{org_id}"},
+    )
+
+
+def _named_aliases(aliases: list[tuple[uuid.UUID, str | None]]) -> dict[uuid.UUID, str]:
+    return {deployment_id: alias for deployment_id, alias in aliases if alias}
+
+
+def _keeps_owner(
+    targets: tuple[uuid.UUID, ...],
+    owner_id: uuid.UUID,
+    name: str,
+    named: dict[uuid.UUID, str],
+) -> bool:
+    """True when every target is the call-name owner or a model with no call name of its own."""
+    if owner_id not in targets:
+        return False
+    key = name.casefold()
+    for deployment_id in targets:
+        alias = named.get(deployment_id)
+        if alias is not None and alias.casefold() != key:
+            return False
+    return True
+
+
 def route_name_conflict(
     name: str,
     target_ids: tuple[uuid.UUID, ...],
@@ -46,16 +76,27 @@ def route_name_conflict(
         owners.append((deployment_id, alias))
     if len(owners) > 1:
         return "alias_taken"
+    owner_id = None
     if len(owners) == 1:
         owner_id, alias = owners[0]
         # The call name can try extra models that do not have their own name.
         if name != alias or owner_id not in target_ids:
             return "alias_taken"
+    named = _named_aliases(aliases)
     for public_model, targets in routes:
         if public_model.casefold() != key:
             continue
-        if public_model != name or targets != target_ids:
+        if public_model != name:
             return "alias_taken"
+        if targets == target_ids:
+            continue
+        if (
+            owner_id is not None
+            and _keeps_owner(targets, owner_id, name, named)
+            and _keeps_owner(target_ids, owner_id, name, named)
+        ):
+            continue
+        return "alias_taken"
     return None
 
 
@@ -119,6 +160,7 @@ def apply_call_name(
     name = None if raw is None or not raw.strip() else normalize_call_name(raw)
     if deployment.capability not in CATALOG:
         raise AliasError("capability")
+    lock_call_names(db, deployment.org_id)
 
     projects = db.scalars(select(Project).where(Project.org_id == deployment.org_id)).all()
     project_ids = {project.id for project in projects}
@@ -216,6 +258,10 @@ def apply_call_name(
         db.flush()
 
     deployment.alias = name
+    try:
+        db.flush()
+    except IntegrityError as err:
+        raise AliasError("alias_taken") from err
     if name is None and not exclusive:
         return
     call_name = name if name is not None else deployment.provider_model

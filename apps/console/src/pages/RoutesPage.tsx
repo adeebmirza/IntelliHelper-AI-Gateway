@@ -300,7 +300,7 @@ export function RoutesPage() {
                 <TableRow key={`${route.project_id}/${route.public_model}`}>
                   <TableCell className="font-medium">
                     <span className="inline-flex items-center gap-2">
-                      <ModelLogo name={route.public_model} />
+                      <ModelLogo name={route.public_model} hint={names[0]?.logo} />
                       {route.public_model}
                     </span>
                   </TableCell>
