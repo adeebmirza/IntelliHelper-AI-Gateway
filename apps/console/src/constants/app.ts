@@ -24,7 +24,7 @@ export const layout = {
       models: "Models",
       routes: "Routes",
       apiKeys: "API keys",
-      usage: "Usage",
+      usage: "Analytics",
       logs: "Logs",
       projects: "Projects",
       teams: "Teams",

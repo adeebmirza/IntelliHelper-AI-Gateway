@@ -64,6 +64,7 @@ pub use secret::SecretString;
 pub use snapshot_gen::*;
 pub use stream_usage::StreamUsage;
 pub use usage::{
-    cost_micro_usd, metrics_json, prefer_provider, ApplyError, MemoryUsage, Pipeline, PriceRates,
-    RequestMeta, SpillFile, UsageRecord, BODY_QUEUE_BYTES, SPILL_CAP_BYTES, USAGE_CHANNEL,
+    charge_micro_usd, cost_micro_usd, event_metrics_json, metrics_json, prefer_provider,
+    ApplyError, MemoryUsage, Pipeline, PriceRates, RequestMeta, SpillFile, UsageRecord,
+    BODY_QUEUE_BYTES, SPILL_CAP_BYTES, USAGE_CHANNEL,
 };

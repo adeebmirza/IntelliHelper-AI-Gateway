@@ -563,6 +563,7 @@ pub async fn forward(
                     saved.body,
                     inflight,
                     &meter,
+                    family,
                 );
             }
             return fail(
@@ -600,6 +601,7 @@ pub async fn forward(
                         saved.body,
                         inflight,
                         &meter,
+                        family,
                     );
                 }
                 let kind = if attempts == 0 {
@@ -682,6 +684,7 @@ pub async fn forward(
                         saved.body,
                         inflight,
                         &meter,
+                        family,
                     );
                 }
                 return fail(
@@ -924,6 +927,7 @@ pub async fn forward(
                     Bytes::new(),
                     inflight,
                     &meter,
+                    family,
                 );
             }
             note_upstream(&state, &published, route_name, opened.overhead, opened.ttfb);
@@ -948,7 +952,7 @@ pub async fn forward(
                     ids: ctx.ids.clone(),
                     meta: ctx.meta_for(status, opened.ttfb, true),
                     usage: Some(Arc::clone(&state.usage)),
-                    meter: Some(stream_meter(family, &lane, &meter)),
+                    meter: Some(stream_meter(&published, family, &lane, &meter)),
                 },
             );
             return upstream_response(status, &opened.headers, &request_id, None, stream);
@@ -989,7 +993,7 @@ pub async fn forward(
                     ids: ctx.ids.clone(),
                     meta: ctx.meta_for(status, opened.ttfb, true),
                     usage: Some(Arc::clone(&state.usage)),
-                    meter: Some(stream_meter(family, &lane, &meter)),
+                    meter: Some(stream_meter(&published, family, &lane, &meter)),
                 },
             );
             return upstream_response(status, &opened.headers, &request_id, retry_after, stream);
@@ -1067,7 +1071,7 @@ pub async fn forward(
                         ids: ctx.ids.clone(),
                         meta: ctx.meta_for(status, opened.ttfb, true),
                         usage: Some(Arc::clone(&state.usage)),
-                        meter: Some(stream_meter(family, &lane, &meter)),
+                        meter: Some(stream_meter(&published, family, &lane, &meter)),
                     },
                 );
                 return upstream_response(
@@ -1141,6 +1145,7 @@ pub async fn forward(
                     body,
                     inflight,
                     &meter,
+                    family,
                 );
             }
         }
@@ -1245,6 +1250,7 @@ fn commit_full(
     body: Bytes,
     inflight: Inflight,
     meter: &Meter<'_>,
+    family: ProtocolFamily,
 ) -> Response<RespBody> {
     let meta = ctx.meta_for(status, ttfb, false);
     if status == 429 {
@@ -1254,6 +1260,9 @@ fn commit_full(
     } else {
         note_usage(
             state,
+            published,
+            &deployment_id,
+            family,
             meter,
             ctx.billing,
             status,
@@ -1441,6 +1450,35 @@ pub(crate) fn budget_charge(
     (highest, false)
 }
 
+fn rates_for(
+    published: &Published,
+    deployment_id: &str,
+    capability: ih_core::Capability,
+) -> Option<ih_core::PriceRates> {
+    let id = Uuid::parse_str(deployment_id).ok()?;
+    let deployment = published
+        .snapshot
+        .deployments
+        .iter()
+        .find(|item| item.id == id)?;
+    let credential = published
+        .snapshot
+        .credentials
+        .iter()
+        .find(|item| item.id == deployment.credential_id)?;
+    let price = published.snapshot.prices.iter().find(|price| {
+        price.provider == credential.provider.to_string()
+            && price.provider_model == deployment.provider_model
+            && price.capability == capability
+    })?;
+    Some(ih_core::PriceRates {
+        input_micro_usd_per_mtok: price.input_micro_usd_per_mtok,
+        output_micro_usd_per_mtok: price.output_micro_usd_per_mtok,
+        cache_read_micro_usd_per_mtok: price.cache_read_micro_usd_per_mtok,
+        cache_write_micro_usd_per_mtok: price.cache_write_micro_usd_per_mtok,
+    })
+}
+
 fn deployment_charge(
     published: &Published,
     route: &CompiledRoute,
@@ -1480,7 +1518,12 @@ fn ceil_micro(tokens: u64, per_million: u64) -> u64 {
     tokens.saturating_mul(per_million).div_ceil(1_000_000)
 }
 
-fn stream_meter(family: ProtocolFamily, lane: &Lane, meter: &Meter<'_>) -> StreamMeter {
+fn stream_meter(
+    published: &Published,
+    family: ProtocolFamily,
+    lane: &Lane,
+    meter: &Meter<'_>,
+) -> StreamMeter {
     let parser: Box<dyn UsageParser> = match family {
         ProtocolFamily::Openai => OpenAiAdapter::new(lane.upstream.api_key.clone()).usage_parser(),
         ProtocolFamily::Anthropic => {
@@ -1491,6 +1534,8 @@ fn stream_meter(family: ProtocolFamily, lane: &Lane, meter: &Meter<'_>) -> Strea
     StreamMeter {
         capability: meter.capability.to_string(),
         estimated: meter.estimated,
+        rates: rates_for(published, &lane.upstream.deployment_id, meter.capability),
+        cache_in_input: matches!(family, ProtocolFamily::Openai),
         parser,
     }
 }
@@ -1505,6 +1550,9 @@ struct Meter<'a> {
 #[allow(clippy::too_many_arguments)]
 fn note_usage(
     state: &State,
+    published: &Published,
+    deployment_id: &str,
+    family: ProtocolFamily,
     meter: &Meter<'_>,
     request_id: Uuid,
     status: u16,
@@ -1516,6 +1564,9 @@ fn note_usage(
         return;
     };
     let usage = crate::usage::settle_usage(meter.estimated, body);
+    let cost_micro_usd = rates_for(published, deployment_id, meter.capability).and_then(|rates| {
+        ih_core::charge_micro_usd(&usage, &rates, matches!(family, ProtocolFamily::Openai))
+    });
     if usage.source == UsageSource::Estimated {
         state.metrics.add_usage_estimated();
     }
@@ -1539,9 +1590,10 @@ fn note_usage(
             status: if status < 400 { "ok" } else { "error" }.into(),
             http_status: status,
             usage,
-            cost_micro_usd: None,
+            cost_micro_usd,
             latency_ms: latency.as_millis() as u64,
             stream: false,
+            cache_in_input: Some(matches!(family, ProtocolFamily::Openai)),
         },
         meta,
     );

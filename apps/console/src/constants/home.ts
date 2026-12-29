@@ -6,7 +6,7 @@ export const home = {
   },
   cards: {
     projects: "Projects",
-    routedModels: "Routed models",
+    routedModels: "Models you can call",
     recordedRequests: "Recorded requests",
   },
   steps: [
@@ -16,14 +16,9 @@ export const home = {
       action: "Add a provider",
     },
     {
-      title: "Add the upstream models",
-      detail: "Name each model that provider can serve, such as a chat or embeddings model.",
+      title: "Add a model",
+      detail: "Pick the provider model and a project. Saving publishes the name your app sends.",
       action: "Add a model",
-    },
-    {
-      title: "Publish a route",
-      detail: "Choose the model name your app sends, and which upstream model answers it.",
-      action: "Publish a route",
     },
     {
       title: "Issue an API key",
@@ -38,7 +33,7 @@ export const home = {
     readyDescription:
       "Send the request to the gateway, not to the provider. Use a key from API keys.",
     notReadyDescription:
-      "Finish the first three steps, then your app can call the gateway like this.",
+      "Finish the first two steps, then your app can call the gateway like this.",
     defaultModelName: "your-model-name",
     gatewayToken: "$GATEWAY",
     apiKeyToken: "$API_KEY",

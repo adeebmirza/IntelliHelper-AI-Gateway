@@ -1,7 +1,8 @@
 import { useState } from "react";
 
-import { useRequestsQuery, useScopeCatalogQuery } from "../lib/query/hooks/resources";
+import { useDeploymentsQuery, useRequestsQuery, useRoutesQuery, useScopeCatalogQuery } from "../lib/query/hooks/resources";
 import { infiniteView, queryView } from "../lib/query/view";
+import { ModelLogo } from "../components/ModelLogo";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { TEXT } from "../constants";
@@ -28,8 +29,19 @@ export function LogsPage() {
   const [projectId, setProjectId] = useState("");
 
   const canRead = Boolean(me && orgId && allowsAnyTeam(me, "request.read", orgId));
+  const canDeployments = Boolean(me && orgId && allowsAnyTeam(me, "deployment.read", orgId));
+  const canRoutes = Boolean(me && orgId && allowsAnyTeam(me, "policy.read", orgId));
   const catalog = queryView(useScopeCatalogQuery(orgId, canRead));
+  const deployments = queryView(useDeploymentsQuery(orgId, canRead && canDeployments));
+  const routes = queryView(useRoutesQuery(orgId, canRead && canRoutes));
   const page = infiniteView(useRequestsQuery(orgId, projectId, canRead));
+  const hintByName = new Map<string, string>();
+  for (const route of routes.data ?? []) {
+    const deployment = (deployments.data ?? []).find((item) => item.id === route.targets[0]?.deployment_id);
+    if (deployment && deployment.provider_model !== route.public_model) {
+      hintByName.set(route.public_model, deployment.provider_model);
+    }
+  }
 
   const projects = catalog.data?.projects ?? [];
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
@@ -94,7 +106,16 @@ export function LogsPage() {
                     <TableRow key={row.request_id}>
                       <TableCell>{formatWhen(row.created_at)}</TableCell>
                       <TableCell>{projectNames.get(row.project_id) ?? row.project_id}</TableCell>
-                      <TableCell>{row.public_model ?? TEXT.logs.placeholder}</TableCell>
+                      <TableCell>
+                        {row.public_model ? (
+                          <span className="inline-flex items-center gap-2">
+                            <ModelLogo name={row.public_model} hint={hintByName.get(row.public_model)} />
+                            {row.public_model}
+                          </span>
+                        ) : (
+                          TEXT.logs.placeholder
+                        )}
+                      </TableCell>
                       <TableCell>
                         <Badge variant={row.status === "ok" ? "default" : "destructive"}>{row.status}</Badge>
                       </TableCell>

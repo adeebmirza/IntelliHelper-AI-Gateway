@@ -79,6 +79,9 @@ beforeEach(() => {
       if (url === "/api/v1/teams/team-1/projects") return json([alpha, beta]);
       if (url === "/api/v1/projects/proj-alpha/keys") return json([key("key-1", "Mobile app")]);
       if (url === "/api/v1/projects/proj-beta/keys") return json([]);
+      if (url === "/api/v1/orgs/org-1/deployments") {
+        return json([]);
+      }
       if (url === "/api/v1/orgs/org-1/routes") {
         return json([
           {
@@ -93,7 +96,7 @@ beforeEach(() => {
           },
         ]);
       }
-      if (url === "/api/v1/orgs/org-1/usage") return json({ rows: [] });
+      if (url.startsWith("/api/v1/orgs/org-1/usage")) return json({ rows: [] });
       if (url.startsWith("/api/v1/budgets")) return json([]);
       throw new Error(`unexpected request ${url}`);
     }),

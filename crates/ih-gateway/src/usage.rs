@@ -528,7 +528,10 @@ select date_trunc('minute', created_at), org_id, team_id, project_id, key_id,
          'pixels', coalesce(sum((metrics->>'pixels')::bigint), 0),
          'seconds', coalesce(sum((metrics->>'seconds')::bigint), 0),
          'pages', coalesce(sum((metrics->>'pages')::bigint), 0),
-         'characters', coalesce(sum((metrics->>'characters')::bigint), 0)
+         'characters', coalesce(sum((metrics->>'characters')::bigint), 0),
+         'unpriced_requests', count(*) filter (where cost_micro_usd is null),
+         'cache_in_input_requests', count(*) filter (where metrics->>'cache_in_input' = 'true'),
+         'cache_beside_requests', count(*) filter (where metrics->>'cache_in_input' = 'false')
        )
 from usage_events
 where request_id = any($1)
@@ -542,8 +545,10 @@ on conflict (bucket_start, key_id, public_model, capability) do update set
   cache_read_tokens = usage_rollups.cache_read_tokens + excluded.cache_read_tokens,
   cache_write_tokens = usage_rollups.cache_write_tokens + excluded.cache_write_tokens,
   estimated_requests = usage_rollups.estimated_requests + excluded.estimated_requests,
-  cost_micro_usd = coalesce(usage_rollups.cost_micro_usd, 0)
-    + coalesce(excluded.cost_micro_usd, 0),
+  cost_micro_usd = case
+    when usage_rollups.cost_micro_usd is null and excluded.cost_micro_usd is null then null
+    else coalesce(usage_rollups.cost_micro_usd, 0) + coalesce(excluded.cost_micro_usd, 0)
+  end,
   latency_ms_sum = usage_rollups.latency_ms_sum + excluded.latency_ms_sum,
   latency_ms_max = greatest(usage_rollups.latency_ms_max, excluded.latency_ms_max),
   metrics = jsonb_build_object(
@@ -573,7 +578,16 @@ on conflict (bucket_start, key_id, public_model, capability) do update set
       + coalesce((excluded.metrics->>'pages')::bigint, 0),
     'characters',
       coalesce((usage_rollups.metrics->>'characters')::bigint, 0)
-      + coalesce((excluded.metrics->>'characters')::bigint, 0)
+      + coalesce((excluded.metrics->>'characters')::bigint, 0),
+    'unpriced_requests',
+      coalesce((usage_rollups.metrics->>'unpriced_requests')::bigint, 0)
+      + coalesce((excluded.metrics->>'unpriced_requests')::bigint, 0),
+    'cache_in_input_requests',
+      coalesce((usage_rollups.metrics->>'cache_in_input_requests')::bigint, 0)
+      + coalesce((excluded.metrics->>'cache_in_input_requests')::bigint, 0),
+    'cache_beside_requests',
+      coalesce((usage_rollups.metrics->>'cache_beside_requests')::bigint, 0)
+      + coalesce((excluded.metrics->>'cache_beside_requests')::bigint, 0)
   )";
 
 const COLUMNS: &str = "id, created_at, org_id, team_id, project_id, key_id, request_id, \
@@ -598,7 +612,7 @@ fn copy_line(record: &UsageRecord) -> String {
         .cost_micro_usd
         .map(|value| value.to_string())
         .unwrap_or_else(|| "\\N".into());
-    let metrics = ih_core::metrics_json(&record.usage);
+    let metrics = ih_core::event_metrics_json(&record.usage, record.cache_in_input);
     format!(
         "{id}\t{created}\t{org}\t{team}\t{project}\t\\\\x{key_hex}\t{request}\t{model}\t\\N\t\\N\t{capability}\t{status}\t{http}\t{source}\t{input}\t{output}\t{cache_read}\t{cache_write}\t{cost}\t{latency}\t\\N\t{stream}\t{metrics}\n",
         id = Uuid::now_v7(),
@@ -751,6 +765,7 @@ mod tests {
             cost_micro_usd: None,
             latency_ms: 1,
             stream: false,
+            cache_in_input: None,
         }
     }
 }

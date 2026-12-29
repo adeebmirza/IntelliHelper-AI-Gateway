@@ -2,7 +2,7 @@ export const models = {
   header: {
     title: "Models",
     description:
-      "The provider id is what the provider expects. Your name is what an app sends. That name belongs to this model only.",
+      "The provider id is what the provider expects. The call name is what an app sends. Saving publishes that name on the project you pick.",
   },
   addModel: "Add model",
   emptyNoProvider: "Add a provider before you add models.",
@@ -10,10 +10,10 @@ export const models = {
   allProviders: "All providers",
   findLabel: "Find a model",
   findPlaceholder: "Filter by your name or provider id",
-  emptyNoModels: "No models yet. Add the upstream ids this provider can serve.",
+  emptyNoModels: "No models yet. Add one and it is ready to call.",
   emptyProvider: "This provider has no models yet.",
   columns: {
-    yourName: "Your name",
+    yourName: "Call name",
     providerId: "Provider id",
     provider: "Provider",
     usedFor: "Used for",
@@ -38,6 +38,9 @@ export const models = {
   priceError: "Enter the price as USD per million tokens, with up to 6 decimal places.",
   nameTaken: "That name is already used by another model.",
   chooseProject: "Choose the project that should answer this name.",
+  noProject: "Create a project before adding a model.",
+  needCallName: "Enter a call name. It cannot contain / \\ ? # %.",
+  notPublished: "Not published",
   probe: {
     generatingImage: "Generating a test image…",
     askingProvider: "Asking the provider…",
@@ -52,7 +55,7 @@ export const models = {
     editTitle: "Edit model",
     addTitle: "Add a model",
     description:
-      "The provider id is the upstream model. Your name is optional, and an app sends that instead. No other model can use it.",
+      "Pick the provider model and the project. The call name is filled from the provider id. Saving publishes it, so an app can send that name.",
     providerLabel: "Provider",
     selectProvider: "Select a provider",
     priceInputLabel: "Input price",
@@ -65,15 +68,17 @@ export const models = {
     priceCacheLabel: "Cached input price",
     priceCacheHint: "Leave blank when the provider has no cached-input rate.",
     priceCachePlaceholder: "0.075",
-    yourNameLabel: "Your name",
+    yourNameLabel: "Call name",
     yourNameHint:
-      "Apps send this in the model field. For example, Adeeb model. Leave it blank to keep using the provider id.",
+      "Apps send this in the model field. It is filled from the provider id. You can type another name, such as Adeeb model. Clear it to save the model without a call name, so it can be a backup.",
+    yourNameAdjustedHint:
+      "The provider id cannot be a call name, so characters such as / were removed. Apps send this name.",
     engineLabel: "Engine",
     searchModelHint:
-      "A search deployment is locked to search.query and this engine id. Add a route next. The route's public name is the tool name for POST /v1/search/{name}.",
+      "A search deployment is locked to search.query and this engine id. Saving publishes the call name for POST /v1/search/{name}.",
     yourNamePlaceholder: "Adeeb model",
     projectLabel: "Project",
-    projectHint: "Calls in this project use your name, and it still points at this model only.",
+    projectHint: "Keys in this project can call this name.",
     selectProject: "Select a project",
     capabilityLabel: "Used for",
     checkModel: "Check model",

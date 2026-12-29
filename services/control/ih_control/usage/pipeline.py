@@ -98,7 +98,12 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
                      'pixels', coalesce(sum((metrics->>'pixels')::bigint), 0),
                      'seconds', coalesce(sum((metrics->>'seconds')::bigint), 0),
                      'pages', coalesce(sum((metrics->>'pages')::bigint), 0),
-                     'characters', coalesce(sum((metrics->>'characters')::bigint), 0)
+                     'characters', coalesce(sum((metrics->>'characters')::bigint), 0),
+                     'unpriced_requests', count(*) filter (where cost_micro_usd is null),
+                     'cache_in_input_requests',
+                       count(*) filter (where metrics->>'cache_in_input' = 'true'),
+                     'cache_beside_requests',
+                       count(*) filter (where metrics->>'cache_in_input' = 'false')
                    )
             from usage_events
             where request_id = any(:ids)
@@ -112,8 +117,12 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
               cache_read_tokens = usage_rollups.cache_read_tokens + excluded.cache_read_tokens,
               cache_write_tokens = usage_rollups.cache_write_tokens + excluded.cache_write_tokens,
               estimated_requests = usage_rollups.estimated_requests + excluded.estimated_requests,
-              cost_micro_usd = coalesce(usage_rollups.cost_micro_usd, 0)
-                + coalesce(excluded.cost_micro_usd, 0),
+              cost_micro_usd = case
+                when usage_rollups.cost_micro_usd is null
+                 and excluded.cost_micro_usd is null then null
+                else coalesce(usage_rollups.cost_micro_usd, 0)
+                  + coalesce(excluded.cost_micro_usd, 0)
+              end,
               latency_ms_sum = usage_rollups.latency_ms_sum + excluded.latency_ms_sum,
               latency_ms_max = greatest(usage_rollups.latency_ms_max, excluded.latency_ms_max),
               metrics = jsonb_build_object(
@@ -143,7 +152,16 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
                   + coalesce((excluded.metrics->>'pages')::bigint, 0),
                 'characters',
                   coalesce((usage_rollups.metrics->>'characters')::bigint, 0)
-                  + coalesce((excluded.metrics->>'characters')::bigint, 0)
+                  + coalesce((excluded.metrics->>'characters')::bigint, 0),
+                'unpriced_requests',
+                  coalesce((usage_rollups.metrics->>'unpriced_requests')::bigint, 0)
+                  + coalesce((excluded.metrics->>'unpriced_requests')::bigint, 0),
+                'cache_in_input_requests',
+                  coalesce((usage_rollups.metrics->>'cache_in_input_requests')::bigint, 0)
+                  + coalesce((excluded.metrics->>'cache_in_input_requests')::bigint, 0),
+                'cache_beside_requests',
+                  coalesce((usage_rollups.metrics->>'cache_beside_requests')::bigint, 0)
+                  + coalesce((excluded.metrics->>'cache_beside_requests')::bigint, 0)
               )
             """
         ),
@@ -163,7 +181,7 @@ def event_row(
     public_model: str,
     input_tokens: int,
     output_tokens: int = 0,
-    cost_micro_usd: int = 0,
+    cost_micro_usd: int | None = 0,
 ) -> dict:
     metrics = {
         "input_tokens": input_tokens,

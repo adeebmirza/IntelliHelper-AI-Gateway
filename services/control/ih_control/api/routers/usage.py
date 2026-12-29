@@ -30,6 +30,7 @@ def usage(
     since: datetime | None = None,
     until: datetime | None = None,
     limit: int = Query(10_000, ge=1, le=50_000),
+    offset: int = Query(0, ge=0),
     actor: Actor = Depends(require_actor),
     db: Session = Depends(get_db),
 ):
@@ -71,6 +72,7 @@ def usage(
     rollup_scope = scope + " and bucket_start >= :since"
     params["since"] = window_start
     params["limit"] = limit
+    params["offset"] = offset
     if until is not None:
         rollup_scope += " and bucket_start < :until"
         params["until"] = _page_before(until)
@@ -78,8 +80,16 @@ def usage(
         text(
             "select bucket_start, team_id, project_id, key_id, public_model, capability, "
             "requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, "
-            "cost_micro_usd from usage_rollups "
-            f"{rollup_scope} order by bucket_start limit :limit"
+            "cost_micro_usd, "
+            "case when metrics ? 'unpriced_requests' then (metrics->>'unpriced_requests')::bigint "
+            "when cost_micro_usd is null then requests else 0 end as unpriced_requests, "
+            "coalesce((metrics->>'cache_in_input_requests')::bigint, 0) "
+            "as cache_in_input_requests, "
+            "coalesce((metrics->>'cache_beside_requests')::bigint, 0) "
+            "as cache_beside_requests "
+            "from usage_rollups "
+            f"{rollup_scope} order by bucket_start, key_id, public_model, capability "
+            "limit :limit offset :offset"
         ),
         params,
     ).mappings()
@@ -98,6 +108,9 @@ def usage(
                 "cache_read_tokens": row["cache_read_tokens"],
                 "cache_write_tokens": row["cache_write_tokens"],
                 "cost_micro_usd": row["cost_micro_usd"],
+                "unpriced_requests": row["unpriced_requests"],
+                "cache_in_input_requests": row["cache_in_input_requests"],
+                "cache_beside_requests": row["cache_beside_requests"],
             }
             for row in rows
         ]

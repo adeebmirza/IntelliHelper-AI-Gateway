@@ -1,9 +1,9 @@
 """Endpoint and credential rules for named providers.
 
-Google AI Studio, Vertex AI, Amazon Bedrock, and Bedrock Mantle are called
-through their OpenAI-compatible chat surfaces. The gateway still sends
-``Authorization: Bearer``. What changes is the host, the path, and which
-secret is allowed.
+Google AI Studio, Vertex AI, Amazon Bedrock, Bedrock Mantle, and the Meta
+Model API are called through their OpenAI-compatible chat surfaces. The
+gateway still sends ``Authorization: Bearer``. What changes is the host, the
+path, and which secret is allowed.
 
 Vertex also accepts a service-account JSON key. That key is not the bearer
 token. The caller exchanges it for a short-lived Google access token.
@@ -32,11 +32,14 @@ OPENAI_FAMILY = frozenset(
         "vertex_ai",
         "bedrock",
         "bedrock_mantle",
+        "meta",
     }
 )
 ANTHROPIC_FAMILY = frozenset({"anthropic", "anthropic_compatible"})
 
 AI_STUDIO_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+META_BASE = "https://api.meta.ai/v1"
+_META_KEY = re.compile(r"^LLM_[0-9]{6,}_[A-Za-z0-9_-]{8,}$")
 _GCP_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 _GCP_LOCATION = re.compile(r"^[a-z]+(?:-[a-z0-9]+)*$")
 _AWS_REGION = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d+$")
@@ -64,6 +67,8 @@ def canonical_base_url(
     """Return the base URL to store. Named cloud providers ignore ``base_url``."""
     if provider == "google_ai_studio":
         return AI_STUDIO_BASE
+    if provider == "meta":
+        return META_BASE
     if provider == "vertex_ai":
         return _vertex_base(gcp_project, gcp_location)
     if provider == "bedrock":
@@ -91,6 +96,9 @@ def validate_secret(provider: str, secret: str) -> None:
         _reject_json_key(secret, "studio_key")
         if len(secret.strip()) < 10:
             raise ProviderInputError("studio_key")
+        return
+    if provider == "meta":
+        _validate_meta_key(secret)
         return
     if provider == "vertex_ai":
         _validate_vertex_secret(secret)
@@ -154,6 +162,12 @@ def validate_search_credential(
 ) -> dict[str, str]:
     validate_search_secret(engine, secret)
     return clean_search_options(engine, options)
+
+
+def _validate_meta_key(secret: str) -> None:
+    _reject_json_key(secret, "meta_key")
+    if _META_KEY.fullmatch(secret.strip()) is None:
+        raise ProviderInputError("meta_key")
 
 
 def _validate_bedrock_key(secret: str) -> None:

@@ -125,6 +125,8 @@ pub struct Done {
 pub struct StreamMeter {
     pub capability: String,
     pub estimated: Usage,
+    pub rates: Option<ih_core::PriceRates>,
+    pub cache_in_input: bool,
     pub parser: Box<dyn UsageParser>,
 }
 
@@ -281,9 +283,12 @@ impl StreamBill {
                             status: meta.status.clone(),
                             http_status: status,
                             usage: settled,
-                            cost_micro_usd: None,
+                            cost_micro_usd: meter.rates.and_then(|rates| {
+                                ih_core::charge_micro_usd(&settled, &rates, meter.cache_in_input)
+                            }),
                             latency_ms: self.done.started.elapsed().as_millis() as u64,
                             stream: true,
+                            cache_in_input: Some(meter.cache_in_input),
                         },
                         Some(meta),
                     );

@@ -82,6 +82,7 @@ export type ProviderName =
   | "vertex_ai"
   | "bedrock"
   | "bedrock_mantle"
+  | "meta"
   | "search";
 
 export const PROVIDERS: ProviderName[] = [
@@ -93,6 +94,7 @@ export const PROVIDERS: ProviderName[] = [
   "vertex_ai",
   "bedrock",
   "bedrock_mantle",
+  "meta",
   "search",
 ];
 
@@ -260,6 +262,12 @@ export interface UsageRow {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_micro_usd: number | null;
+  /** Requests in this row with no stored price. Absent on older responses. */
+  unpriced_requests?: number;
+  /** OpenAI-style requests, where cache reads are inside input tokens. */
+  cache_in_input_requests?: number;
+  /** Anthropic-style requests, where cache reads sit beside input tokens. */
+  cache_beside_requests?: number;
 }
 
 export interface Usage {

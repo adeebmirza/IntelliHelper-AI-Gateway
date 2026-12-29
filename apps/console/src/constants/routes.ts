@@ -2,7 +2,7 @@ export const routes = {
   header: {
     title: "Routes",
     description:
-      "A route is the model name an app sends. It points at one or more models you already added. Without a route, that call is not found.",
+      "Adding a model publishes the name an app sends. Use a route when that name should try a backup model, or to change timeouts.",
   },
   addRoute: "Add route",
   emptyNoProject: "Create a project before you add a route.",
@@ -11,7 +11,7 @@ export const routes = {
   findLabel: "Find a route",
   findPlaceholder: "Filter by model name",
   emptyFiltered: "No routes match this filter.",
-  empty: "No routes yet. Add the model name your app will send.",
+  empty: "No routes yet. Adding a model publishes one.",
   columns: {
     modelName: "Model name",
     project: "Project",

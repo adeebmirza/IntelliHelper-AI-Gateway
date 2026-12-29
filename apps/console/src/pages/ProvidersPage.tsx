@@ -45,6 +45,7 @@ const DEFAULT_BASE_URL: Partial<Record<ProviderName, string>> = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com",
   google_ai_studio: "https://generativelanguage.googleapis.com/v1beta/openai",
+  meta: "https://api.meta.ai/v1",
 };
 
 const SECRET_HINT: Partial<Record<ProviderName, string>> = {
@@ -52,6 +53,7 @@ const SECRET_HINT: Partial<Record<ProviderName, string>> = {
   vertex_ai: TEXT.providers.secretHints.vertex_ai,
   bedrock: TEXT.providers.secretHints.bedrock,
   bedrock_mantle: TEXT.providers.secretHints.bedrock_mantle,
+  meta: TEXT.providers.secretHints.meta,
 };
 
 export function ProvidersPage() {
@@ -76,7 +78,7 @@ export function ProvidersPage() {
   const anthropic = provider === "anthropic" || provider === "anthropic_compatible";
   const vertex = provider === "vertex_ai";
   const bedrock = provider === "bedrock" || provider === "bedrock_mantle";
-  const fixedEndpoint = provider === "google_ai_studio" || vertex || bedrock;
+  const fixedEndpoint = provider === "google_ai_studio" || provider === "meta" || vertex || bedrock;
   const listed = (credentials.data ?? []).filter((credential) => credential.provider !== "search");
 
   const modelCount = new Map<string, number>();

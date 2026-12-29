@@ -1,9 +1,11 @@
 import { useState, type SubmitEvent } from "react";
 
+import { ModelLogo } from "../components/ModelLogo";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { TEXT } from "../constants";
 import { errorMessage } from "../lib/api/errors";
+import { suggestedCallName } from "../lib/callName";
 import {
   useDeploymentsQuery,
   usePutRouteMutation,
@@ -162,15 +164,12 @@ export function RoutesPage() {
     const named = (deployments.data ?? []).find(
       (deployment) => deployment.alias && deployment.alias.toLowerCase() === name.toLowerCase(),
     );
-    if (named && (targetIds.length !== 1 || targetIds[0] !== named.id || named.alias !== name)) {
+    if (named?.alias && (named.alias !== name || !targetIds.includes(named.id))) {
       setError(TEXT.routes.nameTaken);
       return;
     }
     const linked = (deployments.data ?? []).find(
-      (deployment) =>
-        deployment.alias &&
-        targetIds.includes(deployment.id) &&
-        (targetIds.length !== 1 || deployment.alias !== name),
+      (deployment) => deployment.alias && targetIds.includes(deployment.id) && deployment.alias !== name,
     );
     if (linked?.alias) {
       setError(TEXT.routes.linkedAlias(linked.alias));
@@ -287,20 +286,40 @@ export function RoutesPage() {
           </TableHeader>
           <TableBody animated={false}>
             {visible.map((route) => {
-              const names = route.targets.map(
-                (target) => deploymentNames.get(target.deployment_id) ?? TEXT.routes.missingModel,
-              );
-              const answered =
-                names.length === 0
-                  ? TEXT.routes.noModel
-                  : route.strategy === "weighted"
-                    ? names.join(", ")
-                    : names.join(TEXT.routes.sequentialSeparator);
+              const names = route.targets.map((target) => {
+                const deployment = (deployments.data ?? []).find((item) => item.id === target.deployment_id);
+                return {
+                  id: target.deployment_id,
+                  label: deploymentNames.get(target.deployment_id) ?? TEXT.routes.missingModel,
+                  logo: deployment?.provider_model ?? deployment?.alias ?? "",
+                };
+              });
+              const separator =
+                route.strategy === "weighted" ? ", " : TEXT.routes.sequentialSeparator;
               return (
                 <TableRow key={`${route.project_id}/${route.public_model}`}>
-                  <TableCell className="font-medium">{route.public_model}</TableCell>
+                  <TableCell className="font-medium">
+                    <span className="inline-flex items-center gap-2">
+                      <ModelLogo name={route.public_model} hint={names[0]?.logo} />
+                      {route.public_model}
+                    </span>
+                  </TableCell>
                   <TableCell>{projectNames.get(route.project_id) ?? route.project_id}</TableCell>
-                  <TableCell>{answered}</TableCell>
+                  <TableCell>
+                    {names.length === 0 ? (
+                      TEXT.routes.noModel
+                    ) : (
+                      <span className="inline-flex flex-wrap items-center gap-x-1 gap-y-1">
+                        {names.map((target, index) => (
+                          <span key={`${target.id}-${index}`} className="inline-flex items-center gap-1.5">
+                            {index > 0 ? <span>{separator}</span> : null}
+                            {target.logo ? <ModelLogo name={target.logo} /> : null}
+                            {target.label}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     {capabilityLabel(route.capability)} ({route.capability})
                     {isReserved(route.capability) ? (
@@ -435,7 +454,9 @@ export function RoutesPage() {
                       );
                       if (index === 0 && !editing && deploymentId) {
                         const selectedDeployment = (deployments.data ?? []).find((item) => item.id === deploymentId);
-                        const model = selectedDeployment?.alias || selectedDeployment?.provider_model;
+                        const model =
+                          selectedDeployment?.alias ||
+                          (selectedDeployment ? suggestedCallName(selectedDeployment.provider_model) : "");
                         setPublicModel((current) => (current === "" && model ? model : current));
                       }
                     }}

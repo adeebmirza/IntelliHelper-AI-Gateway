@@ -35,7 +35,7 @@ def _account() -> str:
 
 
 def test_cloud_providers_use_the_openai_family_and_fixed_endpoints() -> None:
-    for provider in ("google_ai_studio", "vertex_ai", "bedrock", "bedrock_mantle"):
+    for provider in ("google_ai_studio", "vertex_ai", "bedrock", "bedrock_mantle", "meta"):
         assert protocol_family(provider) == "openai"
     assert (
         canonical_base_url(provider="google_ai_studio", base_url="https://evil.example/v1")
@@ -67,6 +67,10 @@ def test_cloud_providers_use_the_openai_family_and_fixed_endpoints() -> None:
         )
         == "https://bedrock-mantle.eu-west-1.api.aws/openai/v1"
     )
+    assert (
+        canonical_base_url(provider="meta", base_url="https://evil.example/v1")
+        == "https://api.meta.ai/v1"
+    )
 
 
 def test_cloud_credentials_reject_the_wrong_secret_shape() -> None:
@@ -74,8 +78,10 @@ def test_cloud_credentials_reject_the_wrong_secret_shape() -> None:
     validate_secret("vertex_ai", "ya29." + "t" * 40)
     validate_secret("vertex_ai", _account())
     validate_secret("bedrock", "bedrock-api-key-value")
+    validate_secret("meta", "LLM_1607358788850350_nx9secretLJY")
     for provider, secret, code in (
         ("google_ai_studio", _account(), "studio_key"),
+        ("meta", "sk-not-a-meta-key", "meta_key"),
         ("vertex_ai", "short", "vertex_key"),
         ("bedrock", "AKIAIOSFODNN7EXAMPLE", "bedrock_key"),
         ("bedrock_mantle", '{"aws_secret_access_key":"x"}', "bedrock_key"),
