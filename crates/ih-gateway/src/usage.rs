@@ -146,10 +146,17 @@ impl UsageHub {
 
 fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc<Mutex<()>>) {
     let mut pipeline = Pipeline::new(MemoryUsage::new(), master);
+    let spill_path = std::env::var("IH_USAGE_SPILL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("ih-gateway-usage.spill"));
+    pipeline.remember_spill(spill_path);
     let database = std::env::var("IH_DATABASE_URL")
         .ok()
         .filter(|value| !value.is_empty())
         .map(|value| value.replace("postgresql+psycopg://", "postgresql://"));
+    let mut client = None;
     while let Ok(message) = rx.recv() {
         let _held = block.lock().unwrap_or_else(|err| err.into_inner());
         match message {
@@ -167,7 +174,14 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                         }
                         Ok(Msg::Meta(next)) => rows.push(*next),
                         Ok(Msg::Drain(ack)) => {
-                            apply_batch(&database, &mut pipeline, &usage, &rows, &metrics);
+                            apply_batch(
+                                &database,
+                                &mut client,
+                                &mut pipeline,
+                                &usage,
+                                &rows,
+                                &metrics,
+                            );
                             let _ = ack.send(pipeline.drain(now_unix()).is_ok());
                             usage.clear();
                             rows.clear();
@@ -176,7 +190,14 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                     }
                 }
                 if !usage.is_empty() || !rows.is_empty() {
-                    apply_batch(&database, &mut pipeline, &usage, &rows, &metrics);
+                    apply_batch(
+                        &database,
+                        &mut client,
+                        &mut pipeline,
+                        &usage,
+                        &rows,
+                        &metrics,
+                    );
                 }
             }
             Msg::Meta(row) => {
@@ -185,11 +206,25 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                     match rx.try_recv() {
                         Ok(Msg::Meta(next)) => rows.push(*next),
                         Ok(Msg::Event(next, next_meta)) => {
-                            apply_batch(&database, &mut pipeline, &[*next], &[], &metrics);
+                            apply_batch(
+                                &database,
+                                &mut client,
+                                &mut pipeline,
+                                &[*next],
+                                &[],
+                                &metrics,
+                            );
                             rows.extend(next_meta.into_iter().map(|row| *row));
                         }
                         Ok(Msg::Drain(ack)) => {
-                            apply_batch(&database, &mut pipeline, &[], &rows, &metrics);
+                            apply_batch(
+                                &database,
+                                &mut client,
+                                &mut pipeline,
+                                &[],
+                                &rows,
+                                &metrics,
+                            );
                             let _ = ack.send(pipeline.drain(now_unix()).is_ok());
                             rows.clear();
                         }
@@ -197,7 +232,7 @@ fn worker(rx: Receiver<Msg>, metrics: Arc<Metrics>, master: [u8; 32], block: Arc
                     }
                 }
                 if !rows.is_empty() {
-                    apply_batch(&database, &mut pipeline, &[], &rows, &metrics);
+                    apply_batch(&database, &mut client, &mut pipeline, &[], &rows, &metrics);
                 }
             }
             Msg::Drain(ack) => {
@@ -265,8 +300,15 @@ fn set_body_object_key(
         let updated = client
             .execute(
                 "update request_metadata set body_object_key = $1
-                 where request_id = $2 and created_at = $3::text::timestamptz",
-                &[&key, &request_id, &timestamp(created_at_unix)],
+                 where request_id = $2
+                   and created_at >= $3::text::timestamptz
+                   and created_at <= $4::text::timestamptz",
+                &[
+                    &key,
+                    &request_id,
+                    &timestamp(created_at_unix.saturating_sub(2)),
+                    &timestamp(created_at_unix.saturating_add(2)),
+                ],
             )
             .map_err(|_| ApplyError::Unavailable)?;
         if updated > 0 {
@@ -279,15 +321,17 @@ fn set_body_object_key(
 
 fn apply_batch(
     database: &Option<String>,
+    client: &mut Option<Client>,
     pipeline: &mut Pipeline<MemoryUsage>,
     usage: &[UsageRecord],
     rows: &[RequestMeta],
     metrics: &Metrics,
 ) {
     if let Some(url) = database {
-        match postgres_apply(url, usage, rows) {
+        match postgres_apply(client, url, usage, rows) {
             Ok(_) => return,
             Err(err) => {
+                *client = None;
                 pipeline.store_mut().fail_with(Some(err));
             }
         }
@@ -303,28 +347,38 @@ fn apply_batch(
 }
 
 fn postgres_apply(
+    cached: &mut Option<Client>,
     url: &str,
     usage: &[UsageRecord],
     rows: &[RequestMeta],
 ) -> Result<u64, ApplyError> {
-    let mut client = Client::connect(url, postgres::NoTls).map_err(|_| ApplyError::Unavailable)?;
+    if cached.is_none() {
+        *cached = Some(Client::connect(url, postgres::NoTls).map_err(|_| ApplyError::Unavailable)?);
+    }
+    let client = cached.as_mut().expect("client");
+    let mut tx = client.transaction().map_err(|_| ApplyError::Unavailable)?;
     let mut inserted = Vec::new();
     if !usage.is_empty() {
-        client
-            .batch_execute("truncate usage_events_staging")
-            .map_err(|_| ApplyError::Unavailable)?;
-        let copy = format!("copy usage_events_staging ({COLUMNS}) from stdin");
-        let mut writer = client.copy_in(&copy).map_err(|_| ApplyError::Unavailable)?;
+        // A session temp table, not the shared unlogged staging table. Two
+        // appliers (replicas, or this task and the control plane) cannot
+        // truncate each other's rows. The transaction commits the dedup key
+        // only after the event insert and the rollup both succeed.
+        tx.batch_execute(
+            "create temp table usage_apply_batch (like usage_events including defaults) on commit drop",
+        )
+        .map_err(|_| ApplyError::Unavailable)?;
+        let copy = format!("copy usage_apply_batch ({COLUMNS}) from stdin");
+        let mut writer = tx.copy_in(&copy).map_err(|_| ApplyError::Unavailable)?;
         for record in usage {
             let line = copy_line(record);
             std::io::Write::write_all(&mut writer, line.as_bytes())
                 .map_err(|_| ApplyError::Unavailable)?;
         }
         writer.finish().map_err(|_| ApplyError::Unavailable)?;
-        let fresh = client
+        let fresh = tx
             .query(
                 "insert into usage_request_ids (request_id, created_at)
-                 select request_id, created_at from usage_events_staging
+                 select request_id, created_at from usage_apply_batch
                  on conflict (request_id) do nothing
                  returning request_id",
                 &[],
@@ -334,10 +388,10 @@ fn postgres_apply(
         if !inserted.is_empty() {
             let insert_events = format!(
                 "insert into usage_events ({COLUMNS})
-                 select {COLUMNS} from usage_events_staging
+                 select {COLUMNS} from usage_apply_batch
                  where request_id = any($1)"
             );
-            if let Err(err) = client.execute(&insert_events, &[&inserted]) {
+            if let Err(err) = tx.execute(&insert_events, &[&inserted]) {
                 if err
                     .to_string()
                     .to_ascii_lowercase()
@@ -347,46 +401,19 @@ fn postgres_apply(
                 }
                 return Err(ApplyError::Unavailable);
             }
-            client
-                .execute(
-                    "insert into usage_rollups (
-                       bucket_start, org_id, team_id, project_id, key_id, public_model, capability,
-                       requests, cancelled, errors, input_tokens, output_tokens, cache_read_tokens,
-                       cache_write_tokens, estimated_requests, cost_micro_usd, latency_ms_sum,
-                       latency_ms_max, metrics
-                     )
-                     select date_trunc('minute', created_at), org_id, team_id, project_id, key_id,
-                            public_model, capability, count(*),
-                            count(*) filter (where status = 'cancelled'),
-                            count(*) filter (where status = 'error'),
-                            coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
-                            coalesce(sum(cache_read_tokens), 0), coalesce(sum(cache_write_tokens), 0),
-                            count(*) filter (where usage_source = 'estimated'),
-                            sum(cost_micro_usd), coalesce(sum(latency_ms), 0), coalesce(max(latency_ms), 0),
-                            metrics
-                     from usage_events
-                     where request_id = any($1)
-                     group by 1, 2, 3, 4, 5, 6, 7, metrics
-                     on conflict (bucket_start, key_id, public_model, capability) do update set
-                       requests = usage_rollups.requests + excluded.requests,
-                       input_tokens = usage_rollups.input_tokens + excluded.input_tokens,
-                       output_tokens = usage_rollups.output_tokens + excluded.output_tokens,
-                       cache_read_tokens = usage_rollups.cache_read_tokens + excluded.cache_read_tokens,
-                       cache_write_tokens = usage_rollups.cache_write_tokens + excluded.cache_write_tokens,
-                       cost_micro_usd = coalesce(usage_rollups.cost_micro_usd, 0)
-                         + coalesce(excluded.cost_micro_usd, 0),
-                       latency_ms_sum = usage_rollups.latency_ms_sum + excluded.latency_ms_sum,
-                       latency_ms_max = greatest(usage_rollups.latency_ms_max, excluded.latency_ms_max)",
-                    &[&inserted],
-                )
+            tx.execute(ROLLUP_SQL, &[&inserted])
                 .map_err(|_| ApplyError::Unavailable)?;
         }
     }
-    insert_meta(&mut client, rows)?;
+    insert_meta(&mut tx, rows)?;
+    tx.commit().map_err(|_| ApplyError::Unavailable)?;
     Ok(inserted.len() as u64)
 }
 
-fn insert_meta(client: &mut Client, rows: &[RequestMeta]) -> Result<(), ApplyError> {
+fn insert_meta(
+    client: &mut impl postgres::GenericClient,
+    rows: &[RequestMeta],
+) -> Result<(), ApplyError> {
     for row in rows {
         let key = STANDARD
             .decode(row.key_id_b64.as_bytes())
@@ -433,6 +460,82 @@ fn insert_meta(client: &mut Client, rows: &[RequestMeta]) -> Result<(), ApplyErr
     }
     Ok(())
 }
+
+const ROLLUP_SQL: &str = "insert into usage_rollups (
+  bucket_start, org_id, team_id, project_id, key_id, public_model, capability,
+  requests, cancelled, errors, input_tokens, output_tokens, cache_read_tokens,
+  cache_write_tokens, estimated_requests, cost_micro_usd, latency_ms_sum,
+  latency_ms_max, metrics
+)
+select date_trunc('minute', created_at), org_id, team_id, project_id, key_id,
+       public_model, capability,
+       count(*),
+       count(*) filter (where status = 'cancelled'),
+       count(*) filter (where status = 'error'),
+       coalesce(sum(input_tokens), 0),
+       coalesce(sum(output_tokens), 0),
+       coalesce(sum(cache_read_tokens), 0),
+       coalesce(sum(cache_write_tokens), 0),
+       count(*) filter (where usage_source = 'estimated'),
+       sum(cost_micro_usd),
+       coalesce(sum(latency_ms), 0),
+       coalesce(max(latency_ms), 0),
+       jsonb_build_object(
+         'input_tokens', coalesce(sum(input_tokens), 0),
+         'output_tokens', coalesce(sum(output_tokens), 0),
+         'cache_read_tokens', coalesce(sum(cache_read_tokens), 0),
+         'cache_write_tokens', coalesce(sum(cache_write_tokens), 0),
+         'images', coalesce(sum((metrics->>'images')::bigint), 0),
+         'pixels', coalesce(sum((metrics->>'pixels')::bigint), 0),
+         'seconds', coalesce(sum((metrics->>'seconds')::bigint), 0),
+         'pages', coalesce(sum((metrics->>'pages')::bigint), 0),
+         'characters', coalesce(sum((metrics->>'characters')::bigint), 0)
+       )
+from usage_events
+where request_id = any($1)
+group by 1, 2, 3, 4, 5, 6, 7
+on conflict (bucket_start, key_id, public_model, capability) do update set
+  requests = usage_rollups.requests + excluded.requests,
+  cancelled = usage_rollups.cancelled + excluded.cancelled,
+  errors = usage_rollups.errors + excluded.errors,
+  input_tokens = usage_rollups.input_tokens + excluded.input_tokens,
+  output_tokens = usage_rollups.output_tokens + excluded.output_tokens,
+  cache_read_tokens = usage_rollups.cache_read_tokens + excluded.cache_read_tokens,
+  cache_write_tokens = usage_rollups.cache_write_tokens + excluded.cache_write_tokens,
+  estimated_requests = usage_rollups.estimated_requests + excluded.estimated_requests,
+  cost_micro_usd = coalesce(usage_rollups.cost_micro_usd, 0)
+    + coalesce(excluded.cost_micro_usd, 0),
+  latency_ms_sum = usage_rollups.latency_ms_sum + excluded.latency_ms_sum,
+  latency_ms_max = greatest(usage_rollups.latency_ms_max, excluded.latency_ms_max),
+  metrics = jsonb_build_object(
+    'input_tokens',
+      coalesce((usage_rollups.metrics->>'input_tokens')::bigint, 0)
+      + coalesce((excluded.metrics->>'input_tokens')::bigint, 0),
+    'output_tokens',
+      coalesce((usage_rollups.metrics->>'output_tokens')::bigint, 0)
+      + coalesce((excluded.metrics->>'output_tokens')::bigint, 0),
+    'cache_read_tokens',
+      coalesce((usage_rollups.metrics->>'cache_read_tokens')::bigint, 0)
+      + coalesce((excluded.metrics->>'cache_read_tokens')::bigint, 0),
+    'cache_write_tokens',
+      coalesce((usage_rollups.metrics->>'cache_write_tokens')::bigint, 0)
+      + coalesce((excluded.metrics->>'cache_write_tokens')::bigint, 0),
+    'images',
+      coalesce((usage_rollups.metrics->>'images')::bigint, 0)
+      + coalesce((excluded.metrics->>'images')::bigint, 0),
+    'pixels',
+      coalesce((usage_rollups.metrics->>'pixels')::bigint, 0)
+      + coalesce((excluded.metrics->>'pixels')::bigint, 0),
+    'seconds',
+      coalesce((usage_rollups.metrics->>'seconds')::bigint, 0)
+      + coalesce((excluded.metrics->>'seconds')::bigint, 0),
+    'pages',
+      coalesce((usage_rollups.metrics->>'pages')::bigint, 0)
+      + coalesce((excluded.metrics->>'pages')::bigint, 0),
+    'characters',
+      coalesce((usage_rollups.metrics->>'characters')::bigint, 0)
+      + coalesce((excluded.metrics->>'characters')::bigint, 0)
+  )";
 
 const COLUMNS: &str = "id, created_at, org_id, team_id, project_id, key_id, request_id, \
 public_model, provider_model, deployment_id, capability, status, http_status, usage_source, \

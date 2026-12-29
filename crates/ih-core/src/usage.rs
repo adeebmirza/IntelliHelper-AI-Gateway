@@ -2,8 +2,11 @@
 //!
 //! The request task only enqueues. This module never reads a prompt.
 
-use crate::{seal_snapshot, Usage, UsageSource};
+use crate::{open_snapshot, seal_snapshot, Usage, UsageSource};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub const USAGE_CHANNEL: usize = 65_536;
@@ -237,6 +240,7 @@ impl Default for SpillFile {
 pub struct Pipeline<S> {
     store: S,
     spill: SpillFile,
+    spill_path: Option<PathBuf>,
     master: [u8; 32],
     spilled: u64,
     spilled_meta: u64,
@@ -249,12 +253,24 @@ impl<S: UsageStore> Pipeline<S> {
         Self {
             store,
             spill: SpillFile::new(),
+            spill_path: None,
             master,
             spilled: 0,
             spilled_meta: 0,
             partition_missing: 0,
             dropped_old: 0,
         }
+    }
+
+    /// Load a sealed spill from `path` and write later seals back to it.
+    pub fn remember_spill(&mut self, path: PathBuf) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            if let Ok(opened) = open_snapshot(&self.master, &bytes) {
+                self.spill.plain = opened.json;
+                self.spill.sealed = bytes;
+            }
+        }
+        self.spill_path = Some(path);
     }
 
     pub fn store_mut(&mut self) -> &mut S {
@@ -309,6 +325,9 @@ impl<S: UsageStore> Pipeline<S> {
         self.dropped_old += old;
         if keep.is_empty() {
             self.spill = SpillFile::new();
+            if let Some(path) = &self.spill_path {
+                let _ = std::fs::remove_file(path);
+            }
             return Ok(());
         }
         let mut usage = Vec::new();
@@ -326,6 +345,9 @@ impl<S: UsageStore> Pipeline<S> {
             self.store.apply_meta(&meta)?;
         }
         self.spill = SpillFile::new();
+        if let Some(path) = &self.spill_path {
+            let _ = std::fs::remove_file(path);
+        }
         Ok(())
     }
 
@@ -354,9 +376,38 @@ impl<S: UsageStore> Pipeline<S> {
     }
 
     fn seal(&mut self) {
-        let nonce = [0x44u8; 12];
+        let nonce = fresh_nonce();
         self.spill.sealed = seal_snapshot(&self.master, 1, 0, 1, &nonce, &self.spill.plain);
+        if let Some(path) = &self.spill_path {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::write(path, &self.spill.sealed).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = std::fs::metadata(path) {
+                        let mut perms = meta.permissions();
+                        perms.set_mode(0o600);
+                        let _ = std::fs::set_permissions(path, perms);
+                    }
+                }
+            }
+        }
     }
+}
+
+fn fresh_nonce() -> [u8; 12] {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tick = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut nonce = [0u8; 12];
+    nonce[..8].copy_from_slice(&n.to_le_bytes());
+    nonce[8..].copy_from_slice(&(tick as u32).to_le_bytes());
+    nonce
 }
 
 /// One spill line. Metadata only in both kinds; a body never reaches this file.
@@ -367,13 +418,42 @@ enum SpillRow {
 }
 
 fn usage_line(record: &UsageRecord) -> Vec<u8> {
-    format!(
-        "u {} {} {}\n",
-        record.request_id,
-        record.created_at_unix,
-        metrics_json(&record.usage)
-    )
-    .into_bytes()
+    let cost = record
+        .cost_micro_usd
+        .map(|value| value.to_string())
+        .unwrap_or_default();
+    let source = match record.usage.source {
+        UsageSource::Provider => "p",
+        UsageSource::Estimated => "e",
+    };
+    let fields = [
+        record.request_id.to_string(),
+        record.created_at_unix.to_string(),
+        record.org_id.to_string(),
+        record.team_id.to_string(),
+        record.project_id.to_string(),
+        record.key_id_b64.clone(),
+        record.public_model.clone(),
+        record.capability.clone(),
+        record.status.clone(),
+        record.http_status.to_string(),
+        cost,
+        record.latency_ms.to_string(),
+        if record.stream {
+            "t".into()
+        } else {
+            "f".into()
+        },
+        metrics_json(&record.usage),
+        source.into(),
+    ];
+    let mut line = String::from("u");
+    for field in fields {
+        line.push('\t');
+        line.push_str(&escape_field(&field));
+    }
+    line.push('\n');
+    line.into_bytes()
 }
 
 fn meta_line(row: &RequestMeta) -> Vec<u8> {
@@ -473,6 +553,9 @@ fn decode_meta(line: &[u8]) -> RequestMeta {
 }
 
 fn decode_usage(line: &[u8]) -> UsageRecord {
+    if line.starts_with(b"u\t") {
+        return decode_usage_fields(line);
+    }
     let text = String::from_utf8_lossy(line);
     let body = text.strip_prefix("u ").unwrap_or(&text);
     let mut parts = body.splitn(3, ' ');
@@ -500,6 +583,64 @@ fn decode_usage(line: &[u8]) -> UsageRecord {
         cost_micro_usd: None,
         latency_ms: 0,
         stream: false,
+    }
+}
+
+fn decode_usage_fields(line: &[u8]) -> UsageRecord {
+    let text = String::from_utf8_lossy(line);
+    let mut fields = text.split('\t');
+    fields.next();
+    let mut next = || fields.next().map(unescape_field).unwrap_or_default();
+    let uuid = |value: String| Uuid::parse_str(&value).unwrap_or(Uuid::nil());
+    let request_id = uuid(next());
+    let created_at_unix = next().parse().unwrap_or(0);
+    let org_id = uuid(next());
+    let team_id = uuid(next());
+    let project_id = uuid(next());
+    let key_id_b64 = next();
+    let public_model = next();
+    let capability = {
+        let value = next();
+        if value.is_empty() {
+            "text.chat".into()
+        } else {
+            value
+        }
+    };
+    let status = {
+        let value = next();
+        if value.is_empty() {
+            "ok".into()
+        } else {
+            value
+        }
+    };
+    let http_status = next().parse().unwrap_or(200);
+    let cost_micro_usd = next().parse().ok();
+    let latency_ms = next().parse().unwrap_or(0);
+    let stream = next() == "t";
+    let metrics = next();
+    let source = match next().as_str() {
+        "e" => UsageSource::Estimated,
+        _ => UsageSource::Provider,
+    };
+    let mut usage = usage_from_metrics(metrics.as_bytes());
+    usage.source = source;
+    UsageRecord {
+        request_id,
+        created_at_unix,
+        org_id,
+        team_id,
+        project_id,
+        key_id_b64,
+        public_model,
+        capability,
+        status,
+        http_status,
+        usage,
+        cost_micro_usd,
+        latency_ms,
+        stream,
     }
 }
 
@@ -729,6 +870,32 @@ mod tests {
         assert_eq!(back.error_code.as_deref(), Some("upstream\ttimeout"));
         assert_eq!(back.body_object_key, None);
         assert!(!back.stream);
+    }
+
+    #[test]
+    fn spilled_usage_keeps_billing_attribution_and_a_fresh_nonce() {
+        let mut pipeline = Pipeline::new(MemoryUsage::new(), [0x11; 32]);
+        pipeline
+            .store_mut()
+            .fail_with(Some(ApplyError::Unavailable));
+        let row = record(9, 7);
+        assert!(pipeline.apply(std::slice::from_ref(&row)).is_err());
+        let first = pipeline.spill().sealed().to_vec();
+        assert!(pipeline.apply(&[record(10, 1)]).is_err());
+        let second = pipeline.spill().sealed();
+        assert_ne!(&first[16..28], &second[16..28]);
+        let decoded = decode_rows(&pipeline.spill().plain);
+        let SpillRow::Usage(back) = &decoded[0] else {
+            panic!("expected a usage row");
+        };
+        assert_eq!(back.org_id, row.org_id);
+        assert_eq!(back.team_id, row.team_id);
+        assert_eq!(back.project_id, row.project_id);
+        assert_eq!(back.key_id_b64, "key");
+        assert_eq!(back.public_model, "fixture-model");
+        assert_eq!(back.http_status, 200);
+        assert_eq!(back.cost_micro_usd, Some(9));
+        assert_ne!(back.org_id, Uuid::nil());
     }
 
     #[test]

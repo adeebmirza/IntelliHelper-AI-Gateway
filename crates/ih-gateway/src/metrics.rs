@@ -3,6 +3,8 @@
 use ih_modalities_reserved as reserved;
 use ih_providers_anthropic::{COUNT_TOKENS_PATH, MESSAGES};
 use ih_providers_openai::{CHAT, EMBEDDINGS};
+use ih_providers_search::SEARCH;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -26,6 +28,7 @@ const ROUTES: &[&str] = &[
     reserved::IMAGES_VARIATIONS,
     reserved::AUDIO_TRANSCRIPTIONS,
     reserved::AUDIO_SPEECH,
+    SEARCH,
 ];
 
 struct Hist {
@@ -89,12 +92,15 @@ struct RouteHist {
 impl RouteHist {
     fn new() -> Self {
         Self {
-            slots: ROUTES.iter().map(|_| Hist::new()).collect(),
+            slots: (0..=ROUTES.len()).map(|_| Hist::new()).collect(),
         }
     }
 
     fn slot(&self, route: &str) -> &Hist {
-        let index = ROUTES.iter().position(|item| *item == route).unwrap_or(0);
+        let index = ROUTES
+            .iter()
+            .position(|item| *item == route)
+            .unwrap_or(ROUTES.len());
         &self.slots[index]
     }
 
@@ -106,7 +112,7 @@ impl RouteHist {
 pub struct Metrics {
     overhead: RouteHist,
     ttfb: RouteHist,
-    duration: Mutex<Vec<(&'static str, u16, Hist)>>,
+    duration: Mutex<HashMap<(&'static str, u16), Hist>>,
     inflight: AtomicUsize,
     pool_idle: AtomicUsize,
     deployment_id: Mutex<Option<String>>,
@@ -132,7 +138,7 @@ impl Metrics {
         Self {
             overhead: RouteHist::new(),
             ttfb: RouteHist::new(),
-            duration: Mutex::new(Vec::new()),
+            duration: Mutex::new(HashMap::new()),
             inflight: AtomicUsize::new(0),
             pool_idle: AtomicUsize::new(0),
             deployment_id: Mutex::new(deployment_id),
@@ -231,16 +237,9 @@ impl Metrics {
 
     pub fn observe_duration(&self, route: &'static str, status: u16, duration: Duration) {
         let mut rows = self.duration.lock().unwrap_or_else(|err| err.into_inner());
-        if let Some((_, _, hist)) = rows
-            .iter()
-            .find(|(label, code, _)| *label == route && *code == status)
-        {
-            hist.observe(duration);
-            return;
-        }
-        let hist = Hist::new();
-        hist.observe(duration);
-        rows.push((route, status, hist));
+        rows.entry((route, status))
+            .or_insert_with(Hist::new)
+            .observe(duration);
     }
 
     pub fn set_inflight(&self, value: usize) {
@@ -278,7 +277,7 @@ impl Metrics {
         if !rows.is_empty() {
             out.push_str("# TYPE ih_request_duration_seconds histogram\n");
         }
-        for (route, status, hist) in rows.iter() {
+        for ((route, status), hist) in rows.iter() {
             hist.render(
                 "ih_request_duration_seconds",
                 &format!("route=\"{route}\",status=\"{status}\""),
@@ -388,15 +387,21 @@ impl Metrics {
 
 fn render_routes(out: &mut String, name: &str, hist: &RouteHist, labels: impl Fn(&str) -> String) {
     let mut typed = false;
-    for (route, slot) in ROUTES.iter().zip(hist.slots.iter()) {
+    let mut paint = |label: &str, slot: &Hist| {
         if slot.samples() == 0 {
-            continue;
+            return;
         }
         if !typed {
             out.push_str(&format!("# TYPE {name} histogram\n"));
             typed = true;
         }
-        slot.render(name, &labels(route), out);
+        slot.render(name, &labels(label), out);
+    };
+    for (route, slot) in ROUTES.iter().zip(hist.slots.iter()) {
+        paint(route, slot);
+    }
+    if let Some(slot) = hist.slots.get(ROUTES.len()) {
+        paint("other", slot);
     }
 }
 

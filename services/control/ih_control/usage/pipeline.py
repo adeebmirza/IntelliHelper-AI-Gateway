@@ -22,12 +22,21 @@ class PartitionMissing(Exception):
 
 
 def apply_batch(connection: Connection, rows: list[dict]) -> int:
-    connection.execute(text("truncate usage_events_staging"))
+    # Session-local staging. The shared unlogged table lets two appliers
+    # truncate each other. Dropping and recreating works for a second batch
+    # inside the same transaction.
+    connection.execute(text("drop table if exists usage_apply_batch"))
+    connection.execute(
+        text(
+            "create temp table usage_apply_batch "
+            "(like usage_events including defaults) on commit drop"
+        )
+    )
     if not rows:
         return 0
     raw = cast(Any, connection.connection.dbapi_connection)
     with raw.cursor() as cursor, cursor.copy(
-        f"COPY usage_events_staging ({_COLUMNS}) FROM STDIN"
+        f"COPY usage_apply_batch ({_COLUMNS}) FROM STDIN"
     ) as copy:
         for row in rows:
             copy.write_row(_copy_row(row))
@@ -35,7 +44,7 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
         text(
             """
             insert into usage_request_ids (request_id, created_at)
-            select request_id, created_at from usage_events_staging
+            select request_id, created_at from usage_apply_batch
             on conflict (request_id) do nothing
             returning request_id
             """
@@ -48,7 +57,7 @@ def apply_batch(connection: Connection, rows: list[dict]) -> int:
             text(
                 f"""
                 insert into usage_events ({_COLUMNS})
-                select {_COLUMNS} from usage_events_staging
+                select {_COLUMNS} from usage_apply_batch
                 where request_id = any(:ids)
                 """
             ),

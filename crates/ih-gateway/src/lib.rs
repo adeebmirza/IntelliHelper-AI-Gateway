@@ -9,6 +9,7 @@ mod objects;
 mod otel;
 mod pool;
 mod redact;
+mod redis_lease;
 mod router;
 mod routes;
 mod server;

@@ -36,9 +36,7 @@ pub async fn serve(
     let (parts, _) = request.into_parts();
     let request_id = request_id(&parts.headers);
     let published = state.published();
-    let deployment = published
-        .as_ref()
-        .and_then(|item| item.lanes.keys().min().map(|id| id.to_string()));
+    let deployment: Option<String> = None;
     let mut ids = LogIds::default();
     let authed = match admit(&state, published.as_deref(), &parts.headers, shape) {
         Ok(key) => key,

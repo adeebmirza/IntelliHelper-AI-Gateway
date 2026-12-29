@@ -1,13 +1,13 @@
 //! Background snapshot pull. The request path never waits on this task.
 //!
-//! Boot and the 2 second poll take the highest authentic revision among the
-//! private control-plane pull, Redis, and the last-known-good file. A blob
-//! whose revision is not strictly newer is ignored. `127.0.0.1:8001` is never dialed.
+//! Boot reads the last-known-good file. The 2 second poll then pulls the
+//! control plane over HTTP or HTTPS. A blob whose revision is not strictly
+//! newer is ignored. Loopback addresses are never dialed.
 
 use crate::config::State;
 use ih_core::{open_snapshot, Snapshot};
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,14 +15,37 @@ pub fn pull_is_allowed(url: &str) -> bool {
     let Some(host) = pull_host(url) else {
         return false;
     };
-    if host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "::1" {
+    if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("ip6-localhost") {
         return false;
     }
-    match (host.as_str(), 0u16).to_socket_addrs() {
-        Ok(addrs) => addrs
-            .into_iter()
-            .all(|addr| addr.ip() != IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))),
-        Err(_) => true,
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return !pull_ip_blocked(ip);
+    }
+    let port = pull_port(url).unwrap_or(80);
+    match (host.as_str(), port).to_socket_addrs() {
+        Ok(addrs) => {
+            let mut any = false;
+            for addr in addrs {
+                any = true;
+                if pull_ip_blocked(addr.ip()) {
+                    return false;
+                }
+            }
+            any
+        }
+        Err(_) => false,
+    }
+}
+
+fn pull_ip_blocked(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(value) => value.is_loopback(),
+        IpAddr::V6(value) => {
+            value.is_loopback()
+                || value
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| mapped.is_loopback())
+        }
     }
 }
 
@@ -43,6 +66,12 @@ pub fn ingest(state: &State, blob: &[u8]) -> bool {
     if snapshot.revision != opened.revision {
         return false;
     }
+    if state
+        .published()
+        .is_some_and(|current| snapshot.revision <= current.snapshot.revision)
+    {
+        return false;
+    }
     let before = state.current_revision();
     if state.try_publish(snapshot).is_err() {
         return false;
@@ -61,6 +90,11 @@ pub fn spawn(state: Arc<State>) {
         let url = std::env::var("IH_CONTROL_SNAPSHOT_URL")
             .unwrap_or_else(|_| "http://ih-control:8001/internal/snapshot".to_string());
         let token = std::env::var("IH_INTERNAL_TOKEN").unwrap_or_default();
+        if let Some(path) = &state.lkg_path {
+            if let Ok(blob) = std::fs::read(path) {
+                let _ = ingest(&state, &blob);
+            }
+        }
         loop {
             if pull_is_allowed(&url) {
                 if let Some(blob) = http_get(&url, &token) {
@@ -86,37 +120,63 @@ fn pull_host(url: &str) -> Option<String> {
     Some(authority.split(':').next().unwrap_or("").to_string())
 }
 
+fn pull_port(url: &str) -> Option<u16> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split('/').next().unwrap_or("");
+    let tls = url.starts_with("https://");
+    if let Some(host) = authority.strip_prefix('[') {
+        let rest = host.split_once(']')?.1;
+        return rest
+            .strip_prefix(':')
+            .and_then(|port| port.parse().ok())
+            .or(Some(if tls { 443 } else { 80 }));
+    }
+    match authority.rsplit_once(':') {
+        Some((_, port)) => port.parse().ok(),
+        None => Some(if tls { 443 } else { 80 }),
+    }
+}
+
 fn http_get(url: &str, token: &str) -> Option<Vec<u8>> {
-    let rest = url.strip_prefix("http://")?;
+    let tls = url.starts_with("https://");
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
     let (authority, path) = match rest.find('/') {
         Some(index) => (&rest[..index], &rest[index..]),
         None => (rest, "/"),
     };
     let host = pull_host(url)?;
-    let port = authority
-        .rsplit_once(':')
-        .and_then(|(_, port)| port.parse().ok())
-        .unwrap_or(80);
-    let addr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
-    if addr.ip() == IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)) {
-        return None;
-    }
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .ok()?;
+    let port = pull_port(url)?;
+    let addr = (host.as_str(), port)
+        .to_socket_addrs()
+        .ok()?
+        .find(|addr| !pull_ip_blocked(addr.ip()))?;
+    let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    tcp.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
     );
-    stream.write_all(request.as_bytes()).ok()?;
     let mut bytes = Vec::new();
-    stream.read_to_end(&mut bytes).ok()?;
-    let header_end = bytes.windows(4).position(|window| window == b"\r\n\r\n")?;
-    let status = bytes.get(9..12)?;
-    if status != b"200" {
+    if tls {
+        let config = crate::config::rustls_config().ok()?;
+        let name = rustls::pki_types::ServerName::try_from(host).ok()?;
+        let mut connection = rustls::ClientConnection::new(Arc::new(config), name).ok()?;
+        let mut stream = rustls::Stream::new(&mut connection, &mut tcp);
+        stream.write_all(request.as_bytes()).ok()?;
+        stream.read_to_end(&mut bytes).ok()?;
+    } else {
+        tcp.write_all(request.as_bytes()).ok()?;
+        tcp.read_to_end(&mut bytes).ok()?;
+    }
+    let (status, body) = crate::http::decode_response(&bytes)?;
+    if status != 200 {
         return None;
     }
-    Some(bytes[header_end + 4..].to_vec())
+    Some(body)
 }
 
 fn write_lkg(path: &std::path::Path, blob: &[u8]) -> std::io::Result<()> {
@@ -132,32 +192,40 @@ fn write_lkg(path: &std::path::Path, blob: &[u8]) -> std::io::Result<()> {
 
 pub fn spawn_leases(state: Arc<State>) {
     std::thread::spawn(move || {
-        let store = ih_core::MemoryStore::new();
-        if !state.redis_configured {
-            store.set_down(true);
-        }
-        let mut engine = ih_core::Engine::new(
-            ih_core::Books::from_specs(state.replica_count, Vec::new(), !state.redis_configured),
-            store,
-        );
-        loop {
-            if let Some(published) = state.published() {
-                engine.set_books(published.limits.clone());
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or(Duration::ZERO)
-                    .as_secs() as i64;
-                engine.tick(now);
-                state
-                    .metrics
-                    .set_lease_degraded(published.limits.degraded());
-                state
-                    .metrics
-                    .set_lease_dropped(published.limits.dropped_deltas());
+        if state.redis_configured {
+            if let Ok(store) = crate::redis_lease::RedisStore::from_env() {
+                lease_loop(state, store);
+                return;
             }
-            std::thread::sleep(Duration::from_millis(200));
         }
+        let store = ih_core::MemoryStore::new();
+        store.set_down(true);
+        lease_loop(state, store);
     });
+}
+
+fn lease_loop<S: ih_core::Store>(state: Arc<State>, store: S) {
+    let mut engine = ih_core::Engine::new(
+        ih_core::Books::from_specs(state.replica_count, Vec::new(), !state.redis_configured),
+        store,
+    );
+    loop {
+        if let Some(published) = state.published() {
+            engine.set_books(published.limits.clone());
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or(Duration::ZERO)
+                .as_secs() as i64;
+            engine.tick(now);
+            state
+                .metrics
+                .set_lease_degraded(published.limits.degraded());
+            state
+                .metrics
+                .set_lease_dropped(published.limits.dropped_deltas());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 #[cfg(test)]
@@ -167,8 +235,12 @@ mod tests {
     #[test]
     fn the_gateway_does_not_dial_loopback_port_8001() {
         assert!(!pull_is_allowed("http://127.0.0.1:8001/internal/snapshot"));
+        assert!(!pull_is_allowed("http://127.0.0.2:9/internal/snapshot"));
         assert!(!pull_is_allowed("http://localhost:8001/internal/snapshot"));
-        assert!(pull_is_allowed("http://127.0.0.2:9/internal/snapshot"));
+        assert!(!pull_is_allowed(
+            "http://[::ffff:127.0.0.1]:9/internal/snapshot"
+        ));
+        assert!(pull_is_allowed("http://203.0.113.10:9/internal/snapshot"));
     }
 
     #[test]

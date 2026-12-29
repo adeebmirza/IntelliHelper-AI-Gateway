@@ -63,12 +63,12 @@ impl TokenCache {
         }
     }
 
-    pub fn store(&mut self, token: SecretString, ttl: Duration) {
+    pub fn store(&mut self, token: SecretString, ttl: Duration, now: Instant) {
         let hold = ttl
             .saturating_sub(Duration::from_secs(300))
             .max(Duration::from_secs(30));
         self.token = Some(token);
-        self.refresh_at = Some(Instant::now() + hold);
+        self.refresh_at = Some(now + hold);
     }
 }
 
@@ -585,6 +585,31 @@ fn books_for(snapshot: &Snapshot, replicas: u64, degraded: bool) -> Books {
     Books::from_specs(replicas, specs, degraded)
 }
 
+fn adopt_live_lanes(previous: &Published, built: &mut Published) {
+    let ids: Vec<_> = built.lanes.keys().copied().collect();
+    for id in ids {
+        let Some(old) = previous.lanes.get(&id) else {
+            continue;
+        };
+        let Some(new) = built.lanes.get(&id) else {
+            continue;
+        };
+        if old.provider_model == new.provider_model && same_upstream(&old.upstream, &new.upstream) {
+            built.lanes.insert(id, Arc::clone(old));
+        }
+    }
+}
+
+fn same_upstream(left: &UpstreamTarget, right: &UpstreamTarget) -> bool {
+    left.pinned == right.pinned
+        && left.tls == right.tls
+        && left.server_name == right.server_name
+        && left.base_path == right.base_path
+        && left.provider == right.provider
+        && left.deployment_id == right.deployment_id
+        && left.api_key.expose() == right.api_key.expose()
+}
+
 fn min_deployment(published: &Published) -> Option<String> {
     published.lanes.keys().min().map(|id| id.to_string())
 }
@@ -605,16 +630,14 @@ impl State {
     }
 
     pub fn try_publish(&self, snapshot: Snapshot) -> Result<(), BootError> {
-        let built = Arc::new(build_published(
-            snapshot,
-            self.replica_count,
-            !self.redis_configured,
-        )?);
+        let mut built = build_published(snapshot, self.replica_count, !self.redis_configured)?;
         if let Some(current) = self.published() {
             if built.snapshot.revision <= current.snapshot.revision {
                 return Ok(());
             }
+            adopt_live_lanes(&current, &mut built);
         }
+        let built = Arc::new(built);
         self.metrics.set_deployment(min_deployment(&built));
         self.metrics.set_lease_degraded(built.limits.degraded());
         self.published.store(Some(built));

@@ -458,7 +458,7 @@ async fn reset_before_headers_is_504_and_not_retried() {
         CHAT.as_bytes(),
     )
     .await;
-    assert_eq!(status, 504);
+    assert_eq!(status, 502);
     assert_eq!(stack.mock.connection_count(), 1);
 }
 

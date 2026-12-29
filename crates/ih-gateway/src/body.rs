@@ -176,68 +176,29 @@ pub fn spawn_stream(
     let (tx, rx) = mpsc::channel(4);
     let task = tokio::spawn(async move {
         let mut done = done;
-        let mut meter = done.meter.take();
+        let meter = done.meter.take();
+        let limit = PumpLimit {
+            idle,
+            deadline,
+            stream_error: done.stream_error,
+        };
+        let mut bill = StreamBill {
+            done,
+            meter,
+            end: StreamEnd::ClientGone,
+            recorded: false,
+        };
         if !prefix.is_empty() {
-            if let Some(meter) = meter.as_mut() {
+            if let Some(meter) = bill.meter.as_mut() {
                 meter.parser.observe(&prefix);
             }
             if tx.send(prefix).await.is_err() {
                 return;
             }
         }
-        let limit = PumpLimit {
-            idle,
-            deadline,
-            stream_error: done.stream_error,
-        };
-        pump(conn, pool, mode, reusable, limit, tx, meter.as_mut()).await;
-        done.metrics
-            .observe_duration(done.route, done.status, done.started.elapsed());
-        access_log(
-            &done.request_id,
-            &done.ids,
-            done.deployment_id.as_deref(),
-            done.status,
-            done.started.elapsed(),
-        );
-        if let (Some(usage), Some(mut meta)) = (&done.usage, done.meta.clone()) {
-            meta.latency_ms = Some(done.started.elapsed().as_millis() as i32);
-            match meter {
-                Some(meter) => {
-                    let parsed = meter.parser.usage();
-                    let settled = if parsed.source == UsageSource::Provider {
-                        parsed
-                    } else {
-                        meter.estimated
-                    };
-                    if settled.source == UsageSource::Estimated {
-                        done.metrics.add_usage_estimated();
-                    }
-                    usage.try_record(
-                        UsageRecord {
-                            request_id: meta.request_id,
-                            created_at_unix: meta.created_at_unix,
-                            org_id: meta.org_id,
-                            team_id: meta.team_id,
-                            project_id: meta.project_id,
-                            key_id_b64: meta.key_id_b64.clone(),
-                            public_model: meta.public_model.clone().unwrap_or_default(),
-                            capability: meter.capability,
-                            status: if done.status < 400 { "ok" } else { "error" }.into(),
-                            http_status: done.status,
-                            usage: settled,
-                            cost_micro_usd: None,
-                            latency_ms: done.started.elapsed().as_millis() as u64,
-                            stream: true,
-                        },
-                        Some(meta),
-                    );
-                }
-                None => usage.try_meta(meta),
-            }
-        }
-        drop(done.deployment);
-        drop(done.inflight);
+        let end = pump(conn, pool, mode, reusable, limit, tx, bill.meter.as_mut()).await;
+        bill.end = end;
+        bill.record();
     });
     RespBody {
         inner: Inner::Chan(ChanBody {
@@ -254,6 +215,92 @@ struct PumpLimit {
     stream_error: &'static [u8],
 }
 
+enum StreamEnd {
+    Finished,
+    ClientGone,
+    Timeout,
+    Io,
+}
+
+/// Records usage when the pump task finishes or is aborted. `Drop` runs on
+/// abort, so a client disconnect cannot skip the ledger write.
+struct StreamBill {
+    done: Done,
+    meter: Option<StreamMeter>,
+    end: StreamEnd,
+    recorded: bool,
+}
+
+impl StreamBill {
+    fn record(&mut self) {
+        if self.recorded {
+            return;
+        }
+        self.recorded = true;
+        let status = match self.end {
+            StreamEnd::Timeout => 504,
+            StreamEnd::Io => 502,
+            StreamEnd::Finished | StreamEnd::ClientGone => self.done.status,
+        };
+        self.done
+            .metrics
+            .observe_duration(self.done.route, status, self.done.started.elapsed());
+        access_log(
+            &self.done.request_id,
+            &self.done.ids,
+            self.done.deployment_id.as_deref(),
+            status,
+            self.done.started.elapsed(),
+        );
+        if let (Some(usage), Some(mut meta)) = (&self.done.usage, self.done.meta.clone()) {
+            meta.latency_ms = Some(self.done.started.elapsed().as_millis() as i32);
+            meta.http_status = Some(i32::from(status));
+            meta.status = if status < 400 { "ok" } else { "error" }.into();
+            match self.meter.take() {
+                Some(meter) => {
+                    let parsed = meter.parser.usage();
+                    let settled = if parsed.source == UsageSource::Provider {
+                        parsed
+                    } else {
+                        meter.estimated
+                    };
+                    if settled.source == UsageSource::Estimated {
+                        self.done.metrics.add_usage_estimated();
+                    }
+                    usage.try_record(
+                        UsageRecord {
+                            request_id: meta.request_id,
+                            created_at_unix: meta.created_at_unix,
+                            org_id: meta.org_id,
+                            team_id: meta.team_id,
+                            project_id: meta.project_id,
+                            key_id_b64: meta.key_id_b64.clone(),
+                            public_model: meta.public_model.clone().unwrap_or_default(),
+                            capability: meter.capability,
+                            status: meta.status.clone(),
+                            http_status: status,
+                            usage: settled,
+                            cost_micro_usd: None,
+                            latency_ms: self.done.started.elapsed().as_millis() as u64,
+                            stream: true,
+                        },
+                        Some(meta),
+                    );
+                }
+                None => usage.try_meta(meta),
+            }
+        }
+        self.done.deployment.take();
+        self.done.inflight.take();
+    }
+}
+
+impl Drop for StreamBill {
+    fn drop(&mut self) {
+        self.record();
+    }
+}
+
 async fn pump(
     mut conn: Conn,
     pool: Arc<Pool>,
@@ -262,15 +309,15 @@ async fn pump(
     limit: PumpLimit,
     tx: mpsc::Sender<Bytes>,
     mut meter: Option<&mut StreamMeter>,
-) {
+) -> StreamEnd {
     loop {
         if Instant::now() >= limit.deadline {
             let _ = tx.send(Bytes::from_static(limit.stream_error)).await;
-            return;
+            return StreamEnd::Timeout;
         }
         let read = conn.next_data(&mut mode);
         tokio::select! {
-            _ = tx.closed() => return,
+            _ = tx.closed() => return StreamEnd::ClientGone,
             result = timeout(limit.idle, read) => {
                 match result {
                     Ok(Ok(Some(bytes))) => {
@@ -281,18 +328,22 @@ async fn pump(
                             meter.parser.observe(&bytes);
                         }
                         if tx.send(bytes).await.is_err() {
-                            return;
+                            return StreamEnd::ClientGone;
                         }
                     }
                     Ok(Ok(None)) => {
                         if reusable && !matches!(mode, BodyMode::Close) && conn.buf_empty() {
                             pool.release(conn);
                         }
-                        return;
+                        return StreamEnd::Finished;
                     }
-                    Ok(Err(_)) | Err(_) => {
+                    Ok(Err(_)) => {
                         let _ = tx.send(Bytes::from_static(limit.stream_error)).await;
-                        return;
+                        return StreamEnd::Io;
+                    }
+                    Err(_) => {
+                        let _ = tx.send(Bytes::from_static(limit.stream_error)).await;
+                        return StreamEnd::Timeout;
                     }
                 }
             }

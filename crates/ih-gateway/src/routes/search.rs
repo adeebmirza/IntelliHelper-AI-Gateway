@@ -2,21 +2,22 @@
 //! The body is the unified search document. The tool name selects a route
 //! whose capability is `search.query`.
 
-use crate::body::{access_log, Inflight, LogIds, RespBody};
-use crate::config::{snapshot_is_known, State};
+use crate::body::{access_log, DeploymentPermit, Inflight, LogIds, RespBody};
+use crate::config::{snapshot_is_known, Lane, Published, State};
 use crate::pool::{release_complete, request_head, BodyMode, Buffered};
 use crate::router::error_response;
 use crate::routes::chat::{
-    admit, allowlist_error, content_length_too_big, drain, encoding_rejected, read_body,
-    request_id, ReadFail,
+    admit, allowlist_error, budget_charge, content_length_too_big, drain, encoding_rejected,
+    now_unix, read_body, request_id, rng_seed, xorshift, ReadFail,
 };
 use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use ih_core::{
     build_search, choose, find_route, normalize_search_response, parse_search_body, route_error,
-    shaped_error, BreakerState, Charge, Deny, DeploymentFamily, ErrorBody, ErrorShape, Pick,
-    ProtocolFamily, RouteError, SearchBuildError, DEPLOYMENT_INFLIGHT, MAX_INFLIGHT,
+    shaped_error, AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny, DeploymentFamily,
+    ErrorBody, ErrorShape, Pick, ProtocolFamily, RequestMeta, RouteError, SearchBuildError,
+    TargetGate, Usage, UsageRecord, DEPLOYMENT_INFLIGHT, MAX_INFLIGHT,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -32,6 +33,7 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     let path = request.uri().path().to_string();
     let (parts, body) = request.into_parts();
     let request_id = request_id(&parts.headers);
+    let billing = Uuid::now_v7();
     let shape = ErrorShape::Openai;
     let family = ProtocolFamily::Openai;
     let published = state.published();
@@ -161,7 +163,27 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             route_error(family, RouteError::ModelNotFound),
         );
     };
+    let ids = authed.as_ref().map(|key| LogIds {
+        org_id: Some(key.org_id.to_string()),
+        project_id: Some(key.project_id.to_string()),
+        key_id: Some(key.key_id.clone()),
+    });
+    let mut rng = rng_seed();
+    let first_roll = xorshift(&mut rng);
+    let open_gates = search_gates(&published, route, &[], &[], &[]);
+    let priced = match choose(
+        route.strategy,
+        &route.targets,
+        &open_gates,
+        None,
+        first_roll,
+    ) {
+        Pick::Use(index) | Pick::Force(index) => Some(route.targets[index].deployment_id),
+        Pick::None => None,
+    };
     if let Some(key) = &authed {
+        let (budget, missing) =
+            budget_charge(&published, key, route, priced, bytes.len() as u64, 0);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or(Duration::ZERO)
@@ -173,8 +195,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             key_id: key.key_id.clone(),
             rpm: 1,
             tpm: 0,
-            budget_micro_usd: 0,
-            price_missing: false,
+            budget_micro_usd: budget,
+            price_missing: missing,
             now_unix: now,
         };
         match published.limits.admit(&charge) {
@@ -197,221 +219,382 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             }
         }
     }
-    let gates: Vec<_> = route
-        .targets
-        .iter()
-        .map(|target| {
-            let lane = published.lanes.get(&target.deployment_id);
-            let open = lane.is_some_and(|lane| {
-                lane.breaker
-                    .lock()
-                    .unwrap_or_else(|err| err.into_inner())
-                    .state(Instant::now())
-                    == BreakerState::Open
-            });
-            ih_core::TargetGate {
-                blocked: lane.is_none(),
-                open,
-                probe_busy: false,
-                at_cap: lane.is_some_and(|lane| {
-                    lane.inflight.load(Ordering::Relaxed) >= DEPLOYMENT_INFLIGHT
-                }),
-            }
-        })
-        .collect();
-    let (Pick::Use(index) | Pick::Force(index)) =
-        choose(route.strategy, &route.targets, &gates, None, 0)
-    else {
-        return fail(
-            &state,
-            &request_id,
-            started,
-            route_error(family, RouteError::Overloaded),
-        );
-    };
-    let target = &route.targets[index];
-    let Some(lane) = published.lanes.get(&target.deployment_id) else {
-        return fail(
-            &state,
-            &request_id,
-            started,
-            route_error(family, RouteError::UpstreamConnect),
-        );
-    };
-    let Some(credential) = published.snapshot.credentials.iter().find(|item| {
-        item.id == {
-            published
-                .snapshot
-                .deployments
-                .iter()
-                .find(|item| item.id == lane.id)
-                .map(|item| item.credential_id)
-                .unwrap_or(lane.id)
-        }
-    }) else {
-        return fail(
-            &state,
-            &request_id,
-            started,
-            route_error(family, RouteError::UpstreamConnect),
-        );
-    };
-    let engine = credential
-        .search_engine
-        .as_deref()
-        .unwrap_or(lane.provider_model.as_str());
-    let call = match build_search(
-        engine,
-        &lane.upstream.base_path,
-        credential.secret.expose(),
-        &credential.search_options,
-        &query,
-    ) {
-        Ok(call) => call,
-        Err(SearchBuildError::UnknownEngine) => {
-            return fail(
-                &state,
-                &request_id,
-                started,
-                route_error(family, RouteError::NotImplemented),
-            );
-        }
-        Err(_) => {
-            return fail(
-                &state,
-                &request_id,
-                started,
-                route_error(family, RouteError::WrongType("search")),
-            );
-        }
-    };
-    let head = request_head(
-        &lane.upstream,
-        call.method,
-        &call.path_and_query,
-        &call.headers,
-        call.body.len(),
-    );
+    let max_attempts = route.max_attempts.max(1);
     let deadline = Instant::now() + route.total;
-    let upstream = lane
-        .pool
-        .send(&head, &call.body, started, route.per_try, deadline)
-        .await;
-    let upstream = match upstream {
-        Ok(upstream) => upstream,
-        Err(_) => {
+    let mut failed: Vec<Uuid> = Vec::new();
+    let mut skip_cap: Vec<Uuid> = Vec::new();
+    let mut skip_probe: Vec<Uuid> = Vec::new();
+    let mut reuse_roll = Some(first_roll);
+    let mut attempts = 0u8;
+    let mut reused = false;
+    let mut last_connect = false;
+    loop {
+        if attempts >= max_attempts
+            || (attempts > 0
+                && deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(1))
+        {
+            let kind = if last_connect {
+                RouteError::UpstreamConnect
+            } else {
+                RouteError::UpstreamTimeout
+            };
+            return fail(&state, &request_id, started, route_error(family, kind));
+        }
+        let gates = search_gates(&published, route, &failed, &skip_cap, &skip_probe);
+        let roll = reuse_roll.take().unwrap_or_else(|| xorshift(&mut rng));
+        let pick = choose(route.strategy, &route.targets, &gates, None, roll);
+        let (index, force) = match pick {
+            Pick::Use(index) => (index, false),
+            Pick::Force(index) => (index, true),
+            Pick::None if !failed.is_empty() && attempts < max_attempts && !reused => {
+                failed.clear();
+                reused = true;
+                continue;
+            }
+            Pick::None => {
+                let kind = if attempts == 0 {
+                    RouteError::Overloaded
+                } else if last_connect {
+                    RouteError::UpstreamConnect
+                } else {
+                    RouteError::UpstreamTimeout
+                };
+                return fail(&state, &request_id, started, route_error(family, kind));
+            }
+        };
+        let target = &route.targets[index];
+        let Some(lane) = published.lanes.get(&target.deployment_id).cloned() else {
             return fail(
                 &state,
                 &request_id,
                 started,
                 route_error(family, RouteError::UpstreamConnect),
             );
-        }
-    };
-    let mut mode = upstream.mode;
-    let mut conn = upstream.conn;
-    let read = if let Some(socket) = conn.as_mut() {
-        socket
-            .buffer_error(
-                &mut mode,
-                RESPONSE_MAX,
-                lane.upstream.idle_timeout,
-                deadline,
-            )
-            .await
-    } else {
-        Ok(Buffered::Fits(Bytes::new()))
-    };
-    let raw = match read {
-        Ok(Buffered::Fits(bytes)) => bytes,
-        Ok(Buffered::Overflow(_)) => {
-            if let Some(socket) = conn.take() {
-                release_complete(&lane.pool, socket, false);
+        };
+        let mut guard = None;
+        {
+            let mut breaker = lane.breaker.lock().unwrap_or_else(|err| err.into_inner());
+            let now = Instant::now();
+            let open_state = breaker.state(now);
+            if breaker.probe_busy() && (force || open_state != BreakerState::Closed) {
+                skip_probe.push(lane.id);
+                continue;
             }
+            if force || open_state == BreakerState::HalfOpen {
+                breaker.begin_probe();
+                guard = Some(ProbeGuard {
+                    lane: Arc::clone(&lane),
+                    active: true,
+                });
+            }
+        }
+        let Some(permit) = DeploymentPermit::try_acquire(&lane.inflight, DEPLOYMENT_INFLIGHT)
+        else {
+            drop(guard);
+            skip_cap.push(lane.id);
+            continue;
+        };
+        let Some(credential) = published.snapshot.credentials.iter().find(|item| {
+            item.id == {
+                published
+                    .snapshot
+                    .deployments
+                    .iter()
+                    .find(|item| item.id == lane.id)
+                    .map(|item| item.credential_id)
+                    .unwrap_or(lane.id)
+            }
+        }) else {
             return fail(
                 &state,
                 &request_id,
                 started,
-                route_error(family, RouteError::RequestTooLarge),
+                route_error(family, RouteError::UpstreamConnect),
             );
+        };
+        let engine = credential
+            .search_engine
+            .as_deref()
+            .unwrap_or(lane.provider_model.as_str());
+        let call = match build_search(
+            engine,
+            &lane.upstream.base_path,
+            credential.secret.expose(),
+            &credential.search_options,
+            &query,
+        ) {
+            Ok(call) => call,
+            Err(SearchBuildError::UnknownEngine) => {
+                return fail(
+                    &state,
+                    &request_id,
+                    started,
+                    route_error(family, RouteError::NotImplemented),
+                );
+            }
+            Err(_) => {
+                return fail(
+                    &state,
+                    &request_id,
+                    started,
+                    route_error(family, RouteError::WrongType("search")),
+                );
+            }
+        };
+        let head = request_head(
+            &lane.upstream,
+            call.method,
+            &call.path_and_query,
+            &call.headers,
+            call.body.len(),
+        );
+        attempts = attempts.saturating_add(1);
+        let upstream = lane
+            .pool
+            .send(&head, &call.body, started, route.per_try, deadline)
+            .await;
+        let upstream = match upstream {
+            Ok(upstream) => upstream,
+            Err(_) => {
+                settle_breaker(&lane, false);
+                if let Some(guard) = guard.as_mut() {
+                    guard.settle();
+                }
+                drop(permit);
+                failed.push(lane.id);
+                last_connect = true;
+                continue;
+            }
+        };
+        let mut mode = upstream.mode;
+        let mut conn = upstream.conn;
+        let read = if let Some(socket) = conn.as_mut() {
+            socket
+                .buffer_error(
+                    &mut mode,
+                    RESPONSE_MAX,
+                    lane.upstream.idle_timeout,
+                    deadline,
+                )
+                .await
+        } else {
+            Ok(Buffered::Fits(Bytes::new()))
+        };
+        let raw = match read {
+            Ok(Buffered::Fits(bytes)) => bytes,
+            Ok(Buffered::Overflow(_)) => {
+                if let Some(socket) = conn.take() {
+                    release_complete(&lane.pool, socket, false);
+                }
+                settle_breaker(&lane, false);
+                if let Some(guard) = guard.as_mut() {
+                    guard.settle();
+                }
+                return fail(
+                    &state,
+                    &request_id,
+                    started,
+                    route_error(family, RouteError::RequestTooLarge),
+                );
+            }
+            Err(_) => {
+                settle_breaker(&lane, false);
+                if let Some(guard) = guard.as_mut() {
+                    guard.settle();
+                }
+                drop(permit);
+                failed.push(lane.id);
+                last_connect = false;
+                continue;
+            }
+        };
+        if let Some(socket) = conn.take() {
+            let reusable =
+                upstream.reusable && matches!(mode, BodyMode::Length(0) | BodyMode::Close);
+            release_complete(&lane.pool, socket, reusable && upstream.status < 500);
         }
-        Err(_) => {
-            return fail(
-                &state,
-                &request_id,
-                started,
-                route_error(family, RouteError::UpstreamTimeout),
-            );
+        let retry = matches!(upstream.status, 502..=504);
+        settle_breaker(&lane, upstream.status < 500);
+        if let Some(guard) = guard.as_mut() {
+            guard.settle();
         }
-    };
-    if let Some(socket) = conn.take() {
-        let reusable = upstream.reusable && matches!(mode, BodyMode::Length(0) | BodyMode::Close);
-        release_complete(&lane.pool, socket, reusable && upstream.status < 500);
+        drop(permit);
+        if retry && attempts < max_attempts {
+            failed.push(lane.id);
+            last_connect = false;
+            continue;
+        }
+        let status = if (200..300).contains(&upstream.status) {
+            StatusCode::OK
+        } else {
+            StatusCode::from_u16(upstream.status).unwrap_or(StatusCode::BAD_GATEWAY)
+        };
+        let response_body = if status == StatusCode::OK {
+            Bytes::from(normalize_search_response(&raw, query.max_results))
+        } else {
+            raw
+        };
+        record_search(
+            &state,
+            authed.as_ref(),
+            billing,
+            &tool,
+            status.as_u16(),
+            started,
+            status.as_u16() != 429,
+        );
+        let logged = ids.unwrap_or_default();
+        state
+            .metrics
+            .observe_duration(ROUTE, status.as_u16(), started.elapsed());
+        access_log(
+            &request_id,
+            &logged,
+            Some(&lane.id.to_string()),
+            status.as_u16(),
+            started.elapsed(),
+        );
+        drop(inflight);
+        return Response::builder()
+            .status(status)
+            .header("content-type", "application/json")
+            .header("x-request-id", request_id)
+            .body(RespBody::full(response_body))
+            .expect("search response");
     }
-    let status = if (200..300).contains(&upstream.status) {
-        StatusCode::OK
+}
+
+fn search_gates(
+    published: &Published,
+    route: &CompiledRoute,
+    blocked: &[Uuid],
+    skip_cap: &[Uuid],
+    skip_probe: &[Uuid],
+) -> Vec<TargetGate> {
+    let now = Instant::now();
+    route
+        .targets
+        .iter()
+        .map(|target| {
+            let Some(lane) = published.lanes.get(&target.deployment_id) else {
+                return TargetGate {
+                    blocked: true,
+                    open: false,
+                    probe_busy: false,
+                    at_cap: true,
+                };
+            };
+            let breaker = lane.breaker.lock().unwrap_or_else(|err| err.into_inner());
+            let state = breaker.state(now);
+            let probe = breaker.probe_busy() || skip_probe.contains(&lane.id);
+            TargetGate {
+                blocked: blocked.contains(&lane.id),
+                open: state == BreakerState::Open,
+                probe_busy: probe && state != BreakerState::Closed,
+                at_cap: skip_cap.contains(&lane.id)
+                    || lane.inflight.load(Ordering::Relaxed) >= DEPLOYMENT_INFLIGHT,
+            }
+        })
+        .collect()
+}
+
+fn settle_breaker(lane: &Lane, ok: bool) {
+    let mut breaker = lane.breaker.lock().unwrap_or_else(|err| err.into_inner());
+    let now = Instant::now();
+    if ok {
+        breaker.succeed(now);
     } else {
-        StatusCode::from_u16(upstream.status).unwrap_or(StatusCode::BAD_GATEWAY)
-    };
-    let response_body = if status == StatusCode::OK {
-        Bytes::from(normalize_search_response(&raw, query.max_results))
-    } else {
-        raw
-    };
-    if let Some(key) = &authed {
-        if let Ok(request_uuid) = Uuid::parse_str(&request_id) {
-            state.usage.try_record(
-                ih_core::UsageRecord {
-                    request_id: request_uuid,
-                    created_at_unix: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or(Duration::ZERO)
-                        .as_secs() as i64,
-                    org_id: key.org_id,
-                    team_id: key.team_id,
-                    project_id: key.project_id,
-                    key_id_b64: key.key_id.clone(),
-                    public_model: tool,
-                    capability: "search.query".into(),
-                    status: if status.is_success() { "ok" } else { "error" }.into(),
-                    http_status: status.as_u16(),
-                    usage: ih_core::Usage {
-                        input_tokens: 0,
-                        output_tokens: 0,
-                        cache_read_tokens: 0,
-                        cache_write_tokens: 0,
-                        images: 0,
-                        pixels: 0,
-                        seconds: 0,
-                        pages: 0,
-                        characters: 0,
-                        source: ih_core::UsageSource::Provider,
-                    },
-                    cost_micro_usd: None,
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    stream: false,
-                },
-                None,
-            );
+        breaker.fail(now);
+    }
+}
+
+struct ProbeGuard {
+    lane: Arc<Lane>,
+    active: bool,
+}
+
+impl ProbeGuard {
+    fn settle(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for ProbeGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.lane
+                .breaker
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .cancel_probe();
         }
     }
-    state
-        .metrics
-        .observe_duration(ROUTE, status.as_u16(), started.elapsed());
-    access_log(
-        &request_id,
-        &LogIds::default(),
-        Some(&lane.id.to_string()),
-        status.as_u16(),
-        started.elapsed(),
+}
+
+fn record_search(
+    state: &State,
+    key: Option<&AuthenticatedKey>,
+    billing: Uuid,
+    tool: &str,
+    status: u16,
+    started: Instant,
+    bill_usage: bool,
+) {
+    let Some(key) = key else {
+        return;
+    };
+    let meta = RequestMeta {
+        request_id: billing,
+        created_at_unix: now_unix(),
+        org_id: key.org_id,
+        team_id: key.team_id,
+        project_id: key.project_id,
+        key_id_b64: key.key_id.clone(),
+        protocol: "openai".into(),
+        route: ROUTE.into(),
+        public_model: Some(tool.to_string()),
+        status: if status < 400 { "ok" } else { "error" }.into(),
+        http_status: Some(i32::from(status)),
+        latency_ms: Some(started.elapsed().as_millis() as i32),
+        ttfb_ms: None,
+        stream: false,
+        error_code: (status >= 400).then(|| format!("upstream_{status}")),
+        body_object_key: None,
+    };
+    if !bill_usage {
+        state.usage.try_meta(meta);
+        return;
+    }
+    state.usage.try_record(
+        UsageRecord {
+            request_id: billing,
+            created_at_unix: meta.created_at_unix,
+            org_id: key.org_id,
+            team_id: key.team_id,
+            project_id: key.project_id,
+            key_id_b64: key.key_id.clone(),
+            public_model: tool.to_string(),
+            capability: "search.query".into(),
+            status: meta.status.clone(),
+            http_status: status,
+            usage: Usage {
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                images: 0,
+                pixels: 0,
+                seconds: 0,
+                pages: 0,
+                characters: 0,
+                source: ih_core::UsageSource::Provider,
+            },
+            cost_micro_usd: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            stream: false,
+        },
+        Some(meta),
     );
-    drop(inflight);
-    Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
-        .header("x-request-id", request_id)
-        .body(RespBody::full(response_body))
-        .expect("search response")
 }
 
 fn tool_name(path: &str, body_tool: Option<&str>) -> Option<String> {

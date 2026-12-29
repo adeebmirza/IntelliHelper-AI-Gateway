@@ -215,8 +215,14 @@ async fn a_later_revision_still_dials_the_pin_and_not_the_metadata_address() {
     }
     assert_eq!(
         stack.mock.connection_count(),
-        2,
-        "a fresh pool must dial the pin once and reuse it"
+        1,
+        "an unchanged pin keeps the warm pool, which already dialed the pin"
+    );
+    let recorded = stack.mock.requests.lock().unwrap();
+    let head = recorded.last().unwrap().head.to_ascii_lowercase();
+    assert!(
+        head.contains(&format!("host: {METADATA}")),
+        "the later revision still sends the credential name as a header only: {head}"
     );
 }
 

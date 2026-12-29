@@ -2,6 +2,7 @@
 //! call, not the provider's catalog.
 
 use crate::Route;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub const OWNED_BY: &str = "intellihelper";
@@ -51,9 +52,10 @@ pub fn all_models(routes: &[Route]) -> Vec<String> {
 }
 
 fn unique_models<'a>(routes: impl Iterator<Item = &'a Route>) -> Vec<String> {
+    let mut seen = HashSet::new();
     let mut out = Vec::new();
     for route in routes {
-        if !out.iter().any(|id| id == &route.public_model) {
+        if seen.insert(route.public_model.clone()) {
             out.push(route.public_model.clone());
         }
     }

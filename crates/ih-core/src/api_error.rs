@@ -167,12 +167,23 @@ pub fn overloaded() -> ErrorBody {
 }
 
 pub fn upstream_failed(timeout: bool) -> ErrorBody {
-    let message = if timeout {
-        "upstream timeout"
+    if timeout {
+        openai(
+            504,
+            "upstream timeout",
+            "api_error",
+            None,
+            "upstream_timeout",
+        )
     } else {
-        "upstream connection failed"
-    };
-    openai(504, message, "api_error", None, "upstream_timeout")
+        openai(
+            502,
+            "upstream connection failed",
+            "api_error",
+            None,
+            "upstream_connect",
+        )
+    }
 }
 
 pub fn not_found() -> ErrorBody {
@@ -306,9 +317,7 @@ fn anthropic_kind(kind: RouteError) -> ErrorBody {
         RouteError::GatewayNotReady => anthropic(503, "snapshot is not loaded", "api_error"),
         RouteError::Overloaded => anthropic(503, "too many requests in flight", "api_error"),
         RouteError::UpstreamTimeout => anthropic(504, "upstream timeout", "timeout_error"),
-        RouteError::UpstreamConnect => {
-            anthropic(504, "upstream connection failed", "timeout_error")
-        }
+        RouteError::UpstreamConnect => anthropic(502, "upstream connection failed", "api_error"),
         RouteError::NotFound => anthropic(404, "unknown route", "not_found_error"),
         RouteError::NotImplemented => anthropic(501, "not implemented", "not_implemented_error"),
         RouteError::ModelNotAllowed => anthropic(403, "model not allowed", "permission_error"),
@@ -344,7 +353,7 @@ fn neutral_kind(kind: RouteError) -> ErrorBody {
         RouteError::Overloaded => neutral(503, "overloaded", "too many requests in flight"),
         RouteError::UpstreamTimeout => neutral(504, "upstream_timeout", "upstream timeout"),
         RouteError::UpstreamConnect => {
-            neutral(504, "upstream_connect", "upstream connection failed")
+            neutral(502, "upstream_connect", "upstream connection failed")
         }
         RouteError::NotFound => neutral(404, "not_found", "unknown route"),
         RouteError::NotImplemented => neutral(501, "not_implemented", "not implemented"),

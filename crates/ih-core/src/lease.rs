@@ -177,6 +177,7 @@ impl Counter {
     }
 }
 
+#[derive(Clone)]
 struct Refund {
     kind: ScopeKind,
     id: String,
@@ -275,8 +276,9 @@ impl Books {
             (ScopeKind::Project, charge.project_id.as_str()),
             (ScopeKind::Key, charge.key_id.as_str()),
         ] {
-            if self.inner.scopes.contains_key(&(kind, id.to_string())) {
-                keys.push((kind, id.to_string()));
+            let key = (kind, id.to_string());
+            if self.inner.scopes.contains_key(&key) {
+                keys.push(key);
             }
         }
         keys.sort_by_key(|(kind, _)| *kind);
@@ -587,6 +589,35 @@ impl<S: Store> Engine<S> {
     }
 
     pub fn set_books(&mut self, books: Books) {
+        if Arc::ptr_eq(&self.books.inner, &books.inner) {
+            return;
+        }
+        {
+            let mut from = self.books.inner.refunds.lock();
+            let mut into = books.inner.refunds.lock();
+            while let Some(item) = from.pop_front() {
+                into.push_back(item);
+            }
+        }
+        if self.books.inner.budget_blocked.load(Ordering::Relaxed) {
+            books.inner.budget_blocked.store(true, Ordering::Relaxed);
+        }
+        let dropped = self.books.inner.dropped_deltas.load(Ordering::Relaxed);
+        books
+            .inner
+            .dropped_deltas
+            .fetch_add(dropped, Ordering::Relaxed);
+        for (key, old) in &self.books.inner.scopes {
+            let Some(next) = books.inner.scopes.get(key) else {
+                continue;
+            };
+            let src = old.lock();
+            let mut dst = next.lock();
+            copy_counter(&src.rpm, &mut dst.rpm);
+            copy_counter(&src.tpm, &mut dst.tpm);
+            copy_counter(&src.day, &mut dst.day);
+            copy_counter(&src.month, &mut dst.month);
+        }
         self.books = books;
     }
 
@@ -608,11 +639,16 @@ impl<S: Store> Engine<S> {
             return;
         }
         self.books.set_degraded(false);
+        self.books
+            .inner
+            .budget_blocked
+            .store(false, Ordering::Relaxed);
     }
 
     fn flush_refunds(&mut self, now: i64, refunds: Vec<Refund>) -> Result<(), StoreDown> {
         let window = ((now.max(0) as u64) / 60).to_string();
-        for refund in refunds {
+        let mut rest = std::collections::VecDeque::from(refunds);
+        while let Some(refund) = rest.pop_front() {
             if matches!(refund.dim, Dim::Rpm | Dim::Tpm) && refund.period != window {
                 continue;
             }
@@ -624,20 +660,42 @@ impl<S: Store> Engine<S> {
             else {
                 continue;
             };
-            let surplus = {
+            let (keep, surplus) = {
                 let mut guard = book.lock();
                 let counter = counter_mut(&mut guard, refund.dim);
                 let room = counter.last_grant.saturating_sub(counter.remaining);
                 let keep = refund.amount.min(room);
                 counter.remaining += keep;
-                refund.amount - keep
+                (keep, refund.amount - keep)
             };
             if surplus == 0 {
                 continue;
             }
             let key = redis_key(refund.kind, &refund.id, refund.dim, &refund.period);
-            self.store
-                .add(&key, -(surplus as i64), ttl(refund.dim, now))?;
+            if self
+                .store
+                .add(&key, -(surplus as i64), ttl(refund.dim, now))
+                .is_err()
+            {
+                if let Some(book) = self
+                    .books
+                    .inner
+                    .scopes
+                    .get(&(refund.kind, refund.id.clone()))
+                {
+                    let mut guard = book.lock();
+                    let counter = counter_mut(&mut guard, refund.dim);
+                    counter.remaining = counter.remaining.saturating_sub(keep);
+                }
+                let mut prefix = std::collections::VecDeque::new();
+                prefix.push_back(refund);
+                prefix.append(&mut rest);
+                let mut queue = self.books.inner.refunds.lock();
+                while let Some(item) = prefix.pop_back() {
+                    queue.push_front(item);
+                }
+                return Err(StoreDown);
+            }
         }
         Ok(())
     }
@@ -746,6 +804,14 @@ fn plan_line(
     (dim, limit, period.to_string(), remaining)
 }
 
+fn copy_counter(src: &Counter, dst: &mut Counter) {
+    dst.period = src.period.clone();
+    dst.remaining = src.remaining;
+    dst.last_grant = src.last_grant;
+    dst.local_used = src.local_used;
+    dst.pending = src.pending;
+}
+
 fn counter_mut(guard: &mut ScopeState, dim: Dim) -> &mut Counter {
     match dim {
         Dim::Rpm => &mut guard.rpm,
@@ -781,9 +847,38 @@ pub struct MemoryStore {
     inner: Arc<Mutex<MemInner>>,
 }
 
+struct MemEntry {
+    value: u64,
+    expires: Option<std::time::Instant>,
+}
+
 struct MemInner {
-    values: HashMap<String, u64>,
+    values: HashMap<String, MemEntry>,
     down: bool,
+}
+
+impl MemInner {
+    fn sweep(&mut self, now: std::time::Instant) {
+        self.values.retain(|_, entry| match entry.expires {
+            Some(expires) => now < expires,
+            None => true,
+        });
+    }
+
+    fn live(&mut self, key: &str) -> Option<&mut MemEntry> {
+        let now = std::time::Instant::now();
+        if self.values.len() > 1024 {
+            self.sweep(now);
+        }
+        let expired = self
+            .values
+            .get(key)
+            .is_some_and(|entry| entry.expires.is_some_and(|expires| now >= expires));
+        if expired {
+            self.values.remove(key);
+        }
+        self.values.get_mut(key)
+    }
 }
 
 impl MemoryStore {
@@ -801,7 +896,8 @@ impl MemoryStore {
     }
 
     pub fn get_shared(&self, key: &str) -> u64 {
-        self.inner.lock().values.get(key).copied().unwrap_or(0)
+        let mut inner = self.inner.lock();
+        inner.live(key).map(|entry| entry.value).unwrap_or(0)
     }
 }
 
@@ -817,62 +913,93 @@ impl Store for MemoryStore {
         key: &str,
         limit: u64,
         requested: u64,
-        _ttl_secs: u64,
+        ttl_secs: u64,
     ) -> Result<u64, StoreDown> {
         let mut inner = self.inner.lock();
         if inner.down {
             return Err(StoreDown);
         }
-        let used = inner.values.get(key).copied().unwrap_or(0);
+        let used = inner.live(key).map(|entry| entry.value).unwrap_or(0);
         let granted = lua_grant(used, limit, requested);
         if granted > 0 {
-            inner.values.insert(key.to_string(), used + granted);
+            let next = used + granted;
+            if let Some(entry) = inner.values.get_mut(key) {
+                entry.value = next;
+            } else {
+                inner.values.insert(
+                    key.to_string(),
+                    MemEntry {
+                        value: next,
+                        expires: expiry(ttl_secs),
+                    },
+                );
+            }
         }
         Ok(granted)
     }
 
-    fn add(&mut self, key: &str, delta: i64, _ttl_secs: u64) -> Result<u64, StoreDown> {
+    fn add(&mut self, key: &str, delta: i64, ttl_secs: u64) -> Result<u64, StoreDown> {
         let mut inner = self.inner.lock();
         if inner.down {
             return Err(StoreDown);
         }
-        let used = inner.values.get(key).copied().unwrap_or(0);
+        let used = inner.live(key).map(|entry| entry.value).unwrap_or(0);
         let next = if delta >= 0 {
             used.saturating_add(delta as u64)
         } else {
             used.saturating_sub(delta.unsigned_abs())
         };
-        inner.values.insert(key.to_string(), next);
+        if let Some(entry) = inner.values.get_mut(key) {
+            entry.value = next;
+        } else {
+            inner.values.insert(
+                key.to_string(),
+                MemEntry {
+                    value: next,
+                    expires: expiry(ttl_secs),
+                },
+            );
+        }
         Ok(next)
     }
 
     fn get(&mut self, key: &str) -> Result<u64, StoreDown> {
-        let inner = self.inner.lock();
-        if inner.down {
-            return Err(StoreDown);
-        }
-        Ok(inner.values.get(key).copied().unwrap_or(0))
-    }
-
-    fn exists(&mut self, key: &str) -> Result<bool, StoreDown> {
-        let inner = self.inner.lock();
-        if inner.down {
-            return Err(StoreDown);
-        }
-        Ok(inner.values.contains_key(key))
-    }
-
-    fn setnx(&mut self, key: &str, value: u64, _ttl_secs: u64) -> Result<bool, StoreDown> {
         let mut inner = self.inner.lock();
         if inner.down {
             return Err(StoreDown);
         }
-        if inner.values.contains_key(key) {
+        Ok(inner.live(key).map(|entry| entry.value).unwrap_or(0))
+    }
+
+    fn exists(&mut self, key: &str) -> Result<bool, StoreDown> {
+        let mut inner = self.inner.lock();
+        if inner.down {
+            return Err(StoreDown);
+        }
+        Ok(inner.live(key).is_some())
+    }
+
+    fn setnx(&mut self, key: &str, value: u64, ttl_secs: u64) -> Result<bool, StoreDown> {
+        let mut inner = self.inner.lock();
+        if inner.down {
+            return Err(StoreDown);
+        }
+        if inner.live(key).is_some() {
             return Ok(false);
         }
-        inner.values.insert(key.to_string(), value);
+        inner.values.insert(
+            key.to_string(),
+            MemEntry {
+                value,
+                expires: expiry(ttl_secs),
+            },
+        );
         Ok(true)
     }
+}
+
+fn expiry(ttl_secs: u64) -> Option<std::time::Instant> {
+    Some(std::time::Instant::now() + std::time::Duration::from_secs(ttl_secs))
 }
 
 #[cfg(test)]
@@ -907,6 +1034,42 @@ mod tests {
             price_missing: false,
             now_unix: now,
         }
+    }
+
+    #[test]
+    fn a_zero_ttl_does_not_keep_the_counter() {
+        let mut store = MemoryStore::new();
+        assert_eq!(store.grant("k", 10, 4, 0).unwrap(), 4);
+        assert_eq!(store.get("k").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_budget_deny_latch_clears_once_refunds_flush() {
+        let books = Books::from_specs(
+            1,
+            vec![ScopeSpec {
+                kind: ScopeKind::Org,
+                id: "org".into(),
+                rpm: None,
+                tpm: None,
+                day_micro_usd: Some(1_000_000),
+                month_micro_usd: None,
+                max_concurrent: None,
+            }],
+            false,
+        );
+        let mut engine = Engine::new(books.clone(), MemoryStore::new());
+        let now = 1_700_000_000;
+        engine.tick(now);
+        for _ in 0..REFUND_CAP {
+            books.enqueue_refund(ScopeKind::Org, "org", Dim::Day, "2023-11-14", 1);
+        }
+        books.enqueue_refund(ScopeKind::Org, "org", Dim::Day, "2023-11-14", 1);
+        let mut request = charge(now);
+        request.budget_micro_usd = 1;
+        assert!(matches!(books.admit(&request), Err(Deny::Budget)));
+        engine.tick(now);
+        assert!(books.admit(&request).is_ok());
     }
 
     #[test]

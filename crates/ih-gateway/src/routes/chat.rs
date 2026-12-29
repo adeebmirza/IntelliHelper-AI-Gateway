@@ -80,6 +80,9 @@ struct Ctx {
     ids: LogIds,
     meta: Option<RequestMeta>,
     span: Option<SpanHandle>,
+    /// Server-generated billing id. The client `x-request-id` is only a
+    /// correlation header and is never the usage idempotency key.
+    billing: Uuid,
 }
 
 impl Ctx {
@@ -93,6 +96,7 @@ impl Ctx {
             ids: LogIds::default(),
             meta: None,
             span,
+            billing: Uuid::now_v7(),
         }
     }
 
@@ -100,7 +104,7 @@ impl Ctx {
         &mut self,
         state: &State,
         key: &AuthenticatedKey,
-        request_id: &str,
+        _request_id: &str,
         family: ProtocolFamily,
         route: &'static str,
     ) {
@@ -117,9 +121,7 @@ impl Ctx {
         if !sampled(state.sample_rate) {
             return;
         }
-        let Ok(request_id) = Uuid::parse_str(request_id) else {
-            return;
-        };
+        let request_id = self.billing;
         self.meta = Some(RequestMeta {
             request_id,
             created_at_unix: now_unix(),
@@ -201,7 +203,7 @@ fn retain_body(
     state: &State,
     published: &Published,
     key: &AuthenticatedKey,
-    request_id: &str,
+    request_id: Uuid,
     headers: &HeaderMap,
     bytes: &Bytes,
 ) {
@@ -218,9 +220,6 @@ fn retain_body(
     if !retained {
         return;
     }
-    let Ok(request_id) = Uuid::parse_str(request_id) else {
-        return;
-    };
     let mut secrets = Vec::new();
     if let Some(secret) = presented_secret(headers) {
         secrets.push(secret);
@@ -483,6 +482,20 @@ pub async fn forward(
         );
     };
 
+    let mut rng = rng_seed();
+    let first_roll = xorshift(&mut rng);
+    let mut reuse_roll = Some(first_roll);
+    let limit_gates = target_gates(&published, &route.targets, &[], &[], &[]);
+    let priced = match choose(
+        route.strategy,
+        &route.targets,
+        &limit_gates,
+        None,
+        first_roll,
+    ) {
+        Pick::Use(index) | Pick::Force(index) => Some(route.targets[index].deployment_id),
+        Pick::None => None,
+    };
     if let Err(err) = apply_limits(
         &state,
         &published,
@@ -493,6 +506,7 @@ pub async fn forward(
             route,
             bytes: &bytes,
             scanned: &scanned,
+            deployment_id: priced,
         },
     ) {
         return fail(
@@ -508,7 +522,7 @@ pub async fn forward(
     }
 
     if let Some(key) = &authed {
-        retain_body(&state, &published, key, &request_id, &parts.headers, &bytes);
+        retain_body(&state, &published, key, ctx.billing, &parts.headers, &bytes);
     }
 
     let output_estimate = scanned
@@ -536,7 +550,6 @@ pub async fn forward(
     let mut previous_retry = false;
     let mut give_up = RouteError::Overloaded;
     let mut saved_429: Option<Saved429> = None;
-    let mut rng = rng_seed();
 
     loop {
         if attempts > 0
@@ -573,13 +586,8 @@ pub async fn forward(
             );
         }
         let gates = target_gates(&published, &targets, &blocked, &skip_cap, &skip_probe);
-        let pick = choose(
-            strategy,
-            &targets,
-            &gates,
-            after_position,
-            xorshift(&mut rng),
-        );
+        let roll = reuse_roll.take().unwrap_or_else(|| xorshift(&mut rng));
+        let pick = choose(strategy, &targets, &gates, after_position, roll);
         let (index, force) = match pick {
             Pick::Use(index) => (index, false),
             Pick::Force(index) => (index, true),
@@ -764,8 +772,7 @@ pub async fn forward(
         let prepared = match family {
             ProtocolFamily::Openai => OpenAiAdapter::new(api_key).prepare(&mut call),
             ProtocolFamily::Anthropic => {
-                AnthropicAdapter::new(lane.upstream.api_key.clone(), lane.version_default.clone())
-                    .prepare(&mut call)
+                AnthropicAdapter::new(api_key, lane.version_default.clone()).prepare(&mut call)
             }
         };
         if let Err(err) = prepared {
@@ -1249,15 +1256,21 @@ fn commit_full(
     meter: &Meter<'_>,
 ) -> Response<RespBody> {
     let meta = ctx.meta_for(status, ttfb, false);
-    note_usage(
-        state,
-        meter,
-        request_id,
-        status,
-        &body,
-        started.elapsed(),
-        meta,
-    );
+    if status == 429 {
+        if let Some(meta) = meta {
+            state.usage.try_meta(meta);
+        }
+    } else {
+        note_usage(
+            state,
+            meter,
+            ctx.billing,
+            status,
+            &body,
+            started.elapsed(),
+            meta,
+        );
+    }
     note_upstream(state, published, route, overhead, ttfb);
     state
         .metrics
@@ -1316,7 +1329,7 @@ fn clamp_retry_after(value: Option<u64>, deadline: Instant) -> Option<u64> {
     value.map(|seconds| seconds.min(deadline.saturating_duration_since(Instant::now()).as_secs()))
 }
 
-fn xorshift(state: &mut u64) -> u64 {
+pub(crate) fn xorshift(state: &mut u64) -> u64 {
     let mut x = *state;
     if x == 0 {
         x = 0x9E37_79B9_7F4A_7C15;
@@ -1328,7 +1341,7 @@ fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
-fn rng_seed() -> u64 {
+pub(crate) fn rng_seed() -> u64 {
     static SEQ: AtomicU64 = AtomicU64::new(0x1234_5678_9ABC_DEF0);
     SEQ.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed)
         ^ u64::from(std::process::id()).wrapping_shl(32)
@@ -1339,6 +1352,7 @@ struct LimitRequest<'a> {
     route: &'a CompiledRoute,
     bytes: &'a [u8],
     scanned: &'a Scan<'a>,
+    deployment_id: Option<Uuid>,
 }
 
 fn apply_limits(
@@ -1360,12 +1374,18 @@ fn apply_limits(
         request.scanned.max_completion_tokens,
         request.scanned.max_tokens,
     );
+    let output_tokens = request
+        .scanned
+        .max_completion_tokens
+        .or(request.scanned.max_tokens)
+        .unwrap_or(256);
     let (budget, missing) = budget_charge(
         published,
         key,
         request.route,
+        request.deployment_id,
         request.bytes.len() as u64,
-        request.scanned,
+        output_tokens,
     );
     let charge = Charge {
         org_id: key.org_id.to_string(),
@@ -1394,34 +1414,34 @@ fn apply_limits(
     }
 }
 
-fn budget_charge(
+pub(crate) fn budget_charge(
     published: &Published,
     key: &AuthenticatedKey,
     route: &CompiledRoute,
+    deployment_id: Option<Uuid>,
     body_bytes: u64,
-    scanned: &Scan<'_>,
+    output_tokens: u64,
 ) -> (u64, bool) {
     let applies = published.snapshot.limits.iter().any(|limit| {
-        let id = match limit.scope_type {
-            LimitScopeType::Org => key.org_id.to_string(),
-            LimitScopeType::Team => key.team_id.to_string(),
-            LimitScopeType::Project => key.project_id.to_string(),
-            LimitScopeType::Key => key.key_id.clone(),
+        let same = match limit.scope_type {
+            LimitScopeType::Org => uuid_eq(key.org_id, &limit.scope_id),
+            LimitScopeType::Team => uuid_eq(key.team_id, &limit.scope_id),
+            LimitScopeType::Project => uuid_eq(key.project_id, &limit.scope_id),
+            LimitScopeType::Key => limit.scope_id == key.key_id,
         };
-        limit.scope_id == id
-            && (limit.budget_day_micro_usd.is_some() || limit.budget_month_micro_usd.is_some())
+        same && (limit.budget_day_micro_usd.is_some() || limit.budget_month_micro_usd.is_some())
     });
     if !applies {
         return (0, false);
     }
-    let Some(target) = route.targets.first() else {
+    let Some(deployment_id) = deployment_id else {
         return (0, true);
     };
     let Some(deployment) = published
         .snapshot
         .deployments
         .iter()
-        .find(|item| item.id == target.deployment_id)
+        .find(|item| item.id == deployment_id)
     else {
         return (0, true);
     };
@@ -1441,16 +1461,18 @@ fn budget_charge(
         return (0, true);
     };
     let input = body_bytes / 4;
-    let output = scanned
-        .max_completion_tokens
-        .or(scanned.max_tokens)
-        .unwrap_or(256);
+    let output = output_tokens;
     let input_rate = price.input_micro_usd_per_mtok.unwrap_or(0);
     let output_rate = price.output_micro_usd_per_mtok.unwrap_or(0);
     (
         ceil_micro(input, input_rate) + ceil_micro(output, output_rate),
         false,
     )
+}
+
+fn uuid_eq(id: Uuid, scope: &str) -> bool {
+    let mut buf = [0u8; 36];
+    id.hyphenated().encode_lower(&mut buf) == scope
 }
 
 fn ceil_micro(tokens: u64, per_million: u64) -> u64 {
@@ -1486,16 +1508,13 @@ struct Meter<'a> {
 fn note_usage(
     state: &State,
     meter: &Meter<'_>,
-    request_id: &str,
+    request_id: Uuid,
     status: u16,
     body: &[u8],
     latency: Duration,
     meta: Option<RequestMeta>,
 ) {
     let Some(key) = meter.authed else {
-        return;
-    };
-    let Ok(request_id) = Uuid::parse_str(request_id) else {
         return;
     };
     let usage = crate::usage::settle_usage(meter.estimated, body);
