@@ -37,6 +37,7 @@ import { useSession } from "../session";
 import type { PriceRow, UsageRow } from "../types";
 import { Button } from "../ui-kit/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../ui-kit/components/ui/card";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
   Table,
@@ -156,11 +157,20 @@ export function UsagePage() {
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="usage-team" label={TEXT.usage.teamLabel}>
-              <NativeSelect
+              <Combobox
                 id="usage-team"
+                options={[
+                  { value: "", label: TEXT.usage.allTeams },
+                  ...teamEntries.map((entry) => ({
+                    value: entry.team.id,
+                    label: entry.team.name,
+                  })),
+                ]}
                 value={teamId}
-                onChange={(event) => {
-                  const next = event.target.value;
+                placeholder={TEXT.usage.allTeams}
+                searchPlaceholder={TEXT.common.search}
+                emptyMessage={TEXT.common.noMatch}
+                onValueChange={(next) => {
                   setTeamId(next);
                   if (projectId && next) {
                     const stillVisible = teamEntries
@@ -171,28 +181,21 @@ export function UsagePage() {
                     }
                   }
                 }}
-              >
-                <option value="">{TEXT.usage.allTeams}</option>
-                {teamEntries.map((entry) => (
-                  <option key={entry.team.id} value={entry.team.id}>
-                    {entry.team.name}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
             </Field>
             <Field id="usage-project" label={TEXT.usage.projectLabel}>
-              <NativeSelect
+              <Combobox
                 id="usage-project"
+                options={[
+                  { value: "", label: TEXT.usage.allProjects },
+                  ...projects.map((project) => ({ value: project.id, label: project.name })),
+                ]}
                 value={projectId}
-                onChange={(event) => setProjectId(event.target.value)}
-              >
-                <option value="">{TEXT.usage.allProjects}</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </NativeSelect>
+                placeholder={TEXT.usage.allProjects}
+                searchPlaceholder={TEXT.common.search}
+                emptyMessage={TEXT.common.noMatch}
+                onValueChange={setProjectId}
+              />
             </Field>
             <Field id="usage-range" label={TEXT.usage.rangeLabel}>
               <NativeSelect

@@ -16,6 +16,7 @@ export const limits = {
   },
   targetLabel: "Target",
   emptyScope: "Nothing to limit at this scope yet.",
+  restricted: "You can review limits on a team or project you belong to.",
   rateLimitsTitle: "Rate limits",
   emptyRateLimits: "No limits. This dimension is uncapped.",
   budgetsTitle: "Budgets",

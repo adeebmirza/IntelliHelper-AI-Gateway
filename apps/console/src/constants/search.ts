@@ -6,6 +6,7 @@ export const searchTools = {
   },
   addSearchTool: "Add search tool",
   empty: "No search tools yet. Add the engine the gateway should call.",
+  restricted: "Search tools are managed by an organization owner.",
   columns: {
     name: "Name",
     tool: "Tool",
@@ -35,6 +36,8 @@ export const searchTools = {
     description:
       "Choose the engine, set its base URL, and name the call. The base URL replaces the vendor host.",
     engineLabel: "Search engine",
+    searchEngines: "Search engines",
+    noEngineMatch: "No engine matches that search.",
     engineHint: "The base URL below replaces this engine's vendor host, including a server you host yourself.",
     nameLabel: "Name",
     nameHint: "A name you will recognize in this list.",

@@ -29,6 +29,7 @@ ProviderName = Literal[
     "bedrock",
     "bedrock_mantle",
     "meta",
+    "openrouter",
     "search",
 ]
 Environment = Literal["production", "development"]
@@ -108,6 +109,19 @@ class InvitationAccept(APIModel):
     token: str = Field(min_length=1, max_length=512)
     name: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=12, max_length=1024)
+
+
+class InvitationCreated(APIModel):
+    id: uuid.UUID | None = None
+    email: str
+    expires_at: datetime | None = None
+    token: str | None = None
+    user_id: uuid.UUID | None = None
+    role: TeamRole | None = None
+
+
+class InvitationAccepted(APIModel):
+    user_id: uuid.UUID
 
 
 class ProjectCreate(APIModel):

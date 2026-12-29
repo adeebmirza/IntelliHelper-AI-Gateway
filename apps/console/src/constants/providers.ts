@@ -6,6 +6,7 @@ export const providers = {
   },
   addProvider: "Add provider",
   empty: "No providers yet. Add the API account the gateway should call.",
+  restricted: "Provider accounts are managed by an organization owner.",
   columns: {
     name: "Name",
     api: "API",
@@ -28,6 +29,8 @@ export const providers = {
     bedrock_mantle:
       "An Amazon Bedrock API key. Most Mantle models use the /v1 prefix. Use /openai/v1 only when the model card says that path.",
     meta: "A Meta Model API key. It starts with LLM_ and is sent as a bearer token to api.meta.ai.",
+    openrouter:
+      "An OpenRouter API key. It starts with sk-or-v1- and is sent as a bearer token to openrouter.ai.",
   },
   deleteConfirm: (name: string, extra: string) => `Delete “${name}”?${extra}`,
   deleteCascade: (count: string, modelWord: string) =>
@@ -41,6 +44,8 @@ export const providers = {
     nameLabel: "Name",
     nameHint: "A name you will recognize, such as Nebius or Production OpenAI.",
     apiLabel: "API",
+    searchApis: "Search APIs",
+    noApiMatch: "No API matches that search.",
     gcpProjectLabel: "Google Cloud project",
     gcpProjectHint: "The project id, not the project number.",
     gcpProjectPlaceholder: "my-vertex-project",

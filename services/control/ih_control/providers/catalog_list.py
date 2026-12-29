@@ -155,7 +155,13 @@ def _plan(provider: str, base_url: str) -> dict | None:
         return {"kind": "mantle", "url": _mantle_models_url(base_url)}
     if host == "api.tokenfactory.nebius.com":
         return {"kind": "openai", "url": _join(base_url, "models")}
-    if provider in {"openai", "openai_compatible", "anthropic", "anthropic_compatible"}:
+    if provider in {
+        "openai",
+        "openai_compatible",
+        "openrouter",
+        "anthropic",
+        "anthropic_compatible",
+    }:
         return {"kind": "openai", "url": _join(base_url, "models")}
     return {"kind": "openai", "url": _join(base_url, "models")}
 

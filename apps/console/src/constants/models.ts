@@ -110,6 +110,8 @@ export const models = {
     label: "Model",
     defaultHint: "The id the provider documents, such as gemini-3.1-flash-lite.",
     selectModel: "Select a model",
+    searchModels: "Search models",
+    noMatch: "No models match that search.",
     typeAnId: "Type an id",
     loadingPlaceholder: "Loading models…",
     placeholder: "Provider model id",

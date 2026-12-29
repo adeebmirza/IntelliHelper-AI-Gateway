@@ -34,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -156,7 +157,15 @@ export function RoutesPage() {
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!projectId || !publicModel) {
+    if (!projectId) {
+      setError(TEXT.routes.dialog.selectProject);
+      return;
+    }
+    if (targets.some((target) => target.deployment_id === "")) {
+      setError(TEXT.routes.dialog.selectModel);
+      return;
+    }
+    if (!publicModel) {
       return;
     }
     const name = publicModel.trim();
@@ -243,18 +252,18 @@ export function RoutesPage() {
       {projects.length > 0 ? (
         <div className="flex flex-wrap gap-4">
           <Field id="route-project-filter" label={TEXT.routes.projectLabel}>
-            <NativeSelect
+            <Combobox
               id="route-project-filter"
+              options={[
+                { value: "", label: TEXT.routes.allProjects },
+                ...projects.map((project) => ({ value: project.id, label: project.name })),
+              ]}
               value={projectFilter}
-              onChange={(event) => setProjectFilter(event.target.value)}
-            >
-              <option value="">{TEXT.routes.allProjects}</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </NativeSelect>
+              placeholder={TEXT.routes.allProjects}
+              searchPlaceholder={TEXT.common.search}
+              emptyMessage={TEXT.common.noMatch}
+              onValueChange={setProjectFilter}
+            />
           </Field>
           <Field id="route-filter" label={TEXT.routes.findLabel}>
             <Input
@@ -361,20 +370,22 @@ export function RoutesPage() {
           </DialogHeader>
           <form className="mt-4 flex flex-col gap-4" onSubmit={save}>
             <Field id="route-project" label={TEXT.routes.dialog.projectLabel}>
-              <NativeSelect
+              <Combobox
                 id="route-project"
+                options={[
+                  { value: "", label: TEXT.routes.dialog.selectProject },
+                  ...projects.map((project) => ({
+                    value: project.id,
+                    label: TEXT.routes.dialog.projectOption(project.name, project.environment),
+                  })),
+                ]}
                 value={projectId}
+                placeholder={TEXT.routes.dialog.selectProject}
+                searchPlaceholder={TEXT.common.search}
+                emptyMessage={TEXT.common.noMatch}
                 disabled={editing}
-                onChange={(event) => setProjectId(event.target.value)}
-                required
-              >
-                <option value="">{TEXT.routes.dialog.selectProject}</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {TEXT.routes.dialog.projectOption(project.name, project.environment)}
-                  </option>
-                ))}
-              </NativeSelect>
+                onValueChange={setProjectId}
+              />
             </Field>
             <Field
               id="route-model"
@@ -442,11 +453,21 @@ export function RoutesPage() {
                       : TEXT.routes.dialog.backupLabel(index)
                   }
                 >
-                  <NativeSelect
+                  <Combobox
                     id={`target-deployment-${index}`}
+                    options={[
+                      { value: "", label: TEXT.routes.dialog.selectModel },
+                      ...available.map((deployment) => ({
+                        value: deployment.id,
+                        label: deployment.provider_model,
+                        keywords: [deployment.alias ?? ""],
+                      })),
+                    ]}
                     value={target.deployment_id}
-                    onChange={(event) => {
-                      const deploymentId = event.target.value;
+                    placeholder={TEXT.routes.dialog.selectModel}
+                    searchPlaceholder={TEXT.common.search}
+                    emptyMessage={TEXT.common.noMatch}
+                    onValueChange={(deploymentId) => {
                       setTargets((current) =>
                         current.map((entry, position) =>
                           position === index ? { ...entry, deployment_id: deploymentId } : entry,
@@ -460,14 +481,7 @@ export function RoutesPage() {
                         setPublicModel((current) => (current === "" && model ? model : current));
                       }
                     }}
-                  >
-                    <option value="">{TEXT.routes.dialog.selectModel}</option>
-                    {available.map((deployment) => (
-                      <option key={deployment.id} value={deployment.id}>
-                        {deployment.provider_model}
-                      </option>
-                    ))}
-                  </NativeSelect>
+                  />
                 </Field>
                 {strategy === "weighted" ? (
                   <Field
@@ -557,7 +571,11 @@ export function RoutesPage() {
               <Button type="button" variant="outline" onClick={close}>
                 {TEXT.routes.dialog.cancel}
               </Button>
-              <Button type="submit" variant="primary" disabled={!canWrite || putRoute.isPending || !ready}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!canWrite || putRoute.isPending || !ready || !projectId}
+              >
                 {TEXT.routes.dialog.saveRoute}
               </Button>
             </DialogFooter>

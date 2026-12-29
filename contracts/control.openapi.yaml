@@ -597,7 +597,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/InvitationCreated'
         '422':
           description: Validation Error
           content:
@@ -648,7 +649,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/InvitationAccepted'
         '422':
           description: Validation Error
           content:
@@ -1747,6 +1749,7 @@ components:
           - bedrock
           - bedrock_mantle
           - meta
+          - openrouter
           - search
           title: Provider
         base_url:
@@ -1977,6 +1980,16 @@ components:
       - name
       - password
       title: InvitationAccept
+    InvitationAccepted:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+      type: object
+      required:
+      - user_id
+      title: InvitationAccepted
     InvitationCreate:
       properties:
         email:
@@ -2011,6 +2024,47 @@ components:
       - email
       - org_role
       title: InvitationCreate
+    InvitationCreated:
+      properties:
+        id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Id
+        email:
+          type: string
+          title: Email
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        token:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Token
+        user_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: User Id
+        role:
+          anyOf:
+          - type: string
+            enum:
+            - team_admin
+            - developer
+            - viewer
+          - type: 'null'
+          title: Role
+      type: object
+      required:
+      - email
+      title: InvitationCreated
     KeyCreate:
       properties:
         name:
@@ -2211,6 +2265,7 @@ components:
           - bedrock
           - bedrock_mantle
           - meta
+          - openrouter
           - search
           title: Provider
         provider_model:

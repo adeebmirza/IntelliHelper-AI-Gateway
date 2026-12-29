@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -92,18 +93,21 @@ export function ProjectsPage() {
 
       {teams.data && teams.data.length > 0 ? (
         <Field id="project-team" label={TEXT.projects.teamLabel}>
-          <NativeSelect
+          <Combobox
             id="project-team"
+            options={[
+              ...(teams.data.length > 1 ? [{ value: "", label: TEXT.projects.selectTeam }] : []),
+              ...teams.data.map((entry) => ({
+                value: entry.team.id,
+                label: entry.team.name,
+              })),
+            ]}
             value={activeTeamId}
-            onChange={(event) => setTeamId(event.target.value)}
-          >
-            {teams.data.length > 1 ? <option value="">{TEXT.projects.selectTeam}</option> : null}
-            {teams.data.map((entry) => (
-              <option key={entry.team.id} value={entry.team.id}>
-                {entry.team.name}
-              </option>
-            ))}
-          </NativeSelect>
+            placeholder={TEXT.projects.selectTeam}
+            searchPlaceholder={TEXT.common.search}
+            emptyMessage={TEXT.common.noMatch}
+            onValueChange={setTeamId}
+          />
         </Field>
       ) : null}
 

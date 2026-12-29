@@ -20,7 +20,7 @@ See [`docs/ai-gateway-design.md`](docs/ai-gateway-design.md) for the full archit
   - OpenAI: `POST /v1/chat/completions` (stream and non-stream), `POST /v1/embeddings`, `GET /v1/models`, `GET /v1/models/{id}`
   - Anthropic: `POST /v1/messages` (stream and non-stream), `POST /v1/messages/count_tokens`, `GET /v1/models` (`anthropic-version` selects the response shape)
   - Reserved modality paths (images, audio, videos, OCR, batches, `/v1/responses`) authenticate, authorize, and rate-limit first, then return `501`. Adapters are post-GA.
-- **Provider families:** `openai`, `anthropic`, `openai_compatible`, `anthropic_compatible`, `google_ai_studio`, `vertex_ai`, `bedrock`, `bedrock_mantle`.
+- **Provider families:** `openai`, `anthropic`, `openai_compatible`, `anthropic_compatible`, `google_ai_studio`, `vertex_ai`, `bedrock`, `bedrock_mantle`, `meta`, `openrouter`, `search`.
 - **Routing:** per-project model routes with `priority` or `weighted` strategies, same-family fallback, attempt caps, circuit breaker, jitter, per-deployment inflight caps, and per-project IP allowlists with a trusted-proxy CIDR list.
 - **Identity and access:** org / team / project hierarchy; roles owner, admin, billing, member at org level and team_admin, developer, viewer at team level; invitations; OIDC single sign-on per org; session cookie auth with a forced password change on first login.
 - **Virtual keys:** show-once secrets (hashed at rest), key ids, expiry, per-key RPM/TPM, model allowlists, spend limits, and revocation. The gateway authenticates from memory; a snapshot miss never reads Postgres.

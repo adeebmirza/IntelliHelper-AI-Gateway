@@ -11,6 +11,7 @@ const ChangePasswordPage = lazy(() =>
 const KeysPage = lazy(() => import("./pages/KeysPage").then((m) => ({ default: m.KeysPage })));
 const LimitsPage = lazy(() => import("./pages/LimitsPage").then((m) => ({ default: m.LimitsPage })));
 const HomePage = lazy(() => import("./pages/HomePage").then((m) => ({ default: m.HomePage })));
+const JoinPage = lazy(() => import("./pages/JoinPage").then((m) => ({ default: m.JoinPage })));
 const LoginPage = lazy(() => import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 const LogsPage = lazy(() => import("./pages/LogsPage").then((m) => ({ default: m.LogsPage })));
 const ModelsPage = lazy(() => import("./pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
@@ -61,6 +62,7 @@ export function App() {
         <BrowserRouter>
         <Routes>
           <Route path="/login" element={<Page><LoginPage /></Page>} />
+          <Route path="/join/:invitationId" element={<Page><JoinPage /></Page>} />
           <Route
             path="/password"
             element={

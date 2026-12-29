@@ -4,6 +4,8 @@ export const common = {
   emptyJson: "{}",
   usdPrefix: "$",
   invalid: "invalid",
+  search: "Search",
+  noMatch: "Nothing matches that search.",
 } as const;
 
 export const states = {

@@ -31,8 +31,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
-import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import { PasswordInput } from "../ui-kit/components/ui/password-input";
 import {
   Table,
@@ -73,9 +73,10 @@ export function SearchToolsPage() {
   });
   const saveAttempt = useRef(0);
 
-  const credentials = queryView(useCredentialsQuery(orgId));
-  const deployments = queryView(useDeploymentsQuery(orgId));
-  const routes = queryView(useRoutesQuery(orgId));
+  const canRead = Boolean(me && orgId && allowsAnyTeam(me, "credential.read", orgId));
+  const credentials = queryView(useCredentialsQuery(orgId, canRead));
+  const deployments = queryView(useDeploymentsQuery(orgId, canRead));
+  const routes = queryView(useRoutesQuery(orgId, canRead));
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
   const createCredential = useCreateCredentialMutation(orgId);
   const createDeployment = useCreateDeploymentMutation(orgId);
@@ -290,8 +291,11 @@ export function SearchToolsPage() {
     );
   }
 
-  const loading = credentials.loading || deployments.loading || routes.loading || teams.loading;
-  const loadError = credentials.error ?? deployments.error ?? routes.error ?? teams.error;
+  const loading =
+    (canRead && (credentials.loading || deployments.loading || routes.loading)) || teams.loading;
+  const loadError = canRead
+    ? credentials.error ?? deployments.error ?? routes.error ?? teams.error
+    : teams.error;
 
   return (
     <section className="mx-auto flex min-h-full w-full max-w-6xl flex-col gap-6">
@@ -308,15 +312,18 @@ export function SearchToolsPage() {
         <ErrorBanner
           message={loadError}
           onRetry={() => {
-            credentials.reload();
-            deployments.reload();
-            routes.reload();
             teams.reload();
+            if (canRead) {
+              credentials.reload();
+              deployments.reload();
+              routes.reload();
+            }
           }}
         />
       ) : null}
       {error && !draft ? <FormError>{error}</FormError> : null}
-      {!loading && !loadError && searchCredentials.length === 0 ? (
+      {!canRead ? <EmptyState>{TEXT.searchTools.restricted}</EmptyState> : null}
+      {canRead && !loading && !loadError && searchCredentials.length === 0 ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState>{TEXT.searchTools.empty}</EmptyState>
         </div>
@@ -414,17 +421,18 @@ export function SearchToolsPage() {
                       label={TEXT.searchTools.dialog.engineLabel}
                       hint={TEXT.searchTools.dialog.engineHint}
                     >
-                      <NativeSelect
+                      <Combobox
                         id="search-engine"
+                        options={SEARCH_ENGINES.map((engine) => ({
+                          value: engine.id,
+                          label: engine.label,
+                          keywords: [engine.id],
+                        }))}
                         value={draft.engine.id}
-                        onChange={(event) => chooseEngine(event.target.value)}
-                      >
-                        {SEARCH_ENGINES.map((engine) => (
-                          <option key={engine.id} value={engine.id}>
-                            {engine.label}
-                          </option>
-                        ))}
-                      </NativeSelect>
+                        searchPlaceholder={TEXT.searchTools.dialog.searchEngines}
+                        emptyMessage={TEXT.searchTools.dialog.noEngineMatch}
+                        onValueChange={chooseEngine}
+                      />
                     </Field>
                     <Field
                       id="search-base-url"
@@ -505,19 +513,21 @@ export function SearchToolsPage() {
                       {TEXT.searchTools.noProject}
                     </Link>
                   ) : (
-                    <NativeSelect
+                    <Combobox
                       id="search-project"
+                      options={[
+                        { value: "", label: TEXT.searchTools.dialog.selectProject },
+                        ...projects.map((project: Project) => ({
+                          value: project.id,
+                          label: project.name,
+                        })),
+                      ]}
                       value={draft.projectId || soleProjectId()}
-                      onChange={(event) => setDraft({ ...draft, projectId: event.target.value })}
-                      required
-                    >
-                      <option value="">{TEXT.searchTools.dialog.selectProject}</option>
-                      {projects.map((project: Project) => (
-                        <option key={project.id} value={project.id}>
-                          {project.name}
-                        </option>
-                      ))}
-                    </NativeSelect>
+                      placeholder={TEXT.searchTools.dialog.selectProject}
+                      searchPlaceholder={TEXT.common.search}
+                      emptyMessage={TEXT.common.noMatch}
+                      onValueChange={(next) => setDraft({ ...draft, projectId: next })}
+                    />
                   )}
                 </Field>
                 {error ? <FormError>{error}</FormError> : null}

@@ -20,6 +20,7 @@ import { useSession } from "../session";
 import type { Period, ScopeType } from "../types";
 
 import { Button } from "../ui-kit/components/ui/button";
+import { Combobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
@@ -42,7 +43,12 @@ interface ScopeOption {
 
 export function LimitsPage() {
   const { me, orgId } = useSession();
-  const [scopeType, setScopeType] = useState<ScopeType>("org");
+  const canReadOrg = Boolean(
+    me &&
+      orgId &&
+      (allows(me, "rate_limit.read", { orgId }) || allows(me, "budget.read", { orgId })),
+  );
+  const [scopeType, setScopeType] = useState<ScopeType>(canReadOrg ? "org" : "team");
   const [scopeId, setScopeId] = useState("");
   const [period, setPeriod] = useState<Period>("day");
   const [amount, setAmount] = useState("");
@@ -87,17 +93,16 @@ export function LimitsPage() {
 
   const active = options.find((option) => option.id === scopeId) ?? options[0] ?? null;
   const activeScopeId = active?.id ?? "";
+  const scope = { orgId: orgId ?? "", teamId: active?.teamId, environment: active?.environment };
+  const canReadLimits = Boolean(me && orgId && active && allows(me, "rate_limit.read", scope));
+  const canReadBudgets = Boolean(me && orgId && active && allows(me, "budget.read", scope));
+  const canWriteLimits = Boolean(me && orgId && active && allows(me, "rate_limit.write", scope));
+  const canWriteBudgets = Boolean(me && orgId && active && allows(me, "budget.write", scope));
 
-  const limits = queryView(useRateLimitsQuery(scopeType, activeScopeId));
-  const budgets = queryView(useBudgetsQuery(scopeType, activeScopeId));
+  const limits = queryView(useRateLimitsQuery(scopeType, activeScopeId, canReadLimits));
+  const budgets = queryView(useBudgetsQuery(scopeType, activeScopeId, canReadBudgets));
   const putBudget = usePutBudgetMutation(scopeType, activeScopeId);
   const deleteBudget = useDeleteBudgetMutation(scopeType, activeScopeId);
-
-  const scope = { orgId: orgId ?? "", teamId: active?.teamId, environment: active?.environment };
-  const canWriteLimits = Boolean(
-    me && orgId && active && allows(me, "rate_limit.write", scope),
-  );
-  const canWriteBudgets = Boolean(me && orgId && active && allows(me, "budget.write", scope));
 
   async function saveBudget(event: SubmitEvent) {
     event.preventDefault();
@@ -145,7 +150,7 @@ export function LimitsPage() {
             setScopeId("");
           }}
         >
-          <option value="org">{TEXT.limits.scopeOptions.org}</option>
+          {canReadOrg ? <option value="org">{TEXT.limits.scopeOptions.org}</option> : null}
           <option value="team">{TEXT.limits.scopeOptions.team}</option>
           <option value="project">{TEXT.limits.scopeOptions.project}</option>
           <option value="key">{TEXT.limits.scopeOptions.key}</option>
@@ -153,23 +158,27 @@ export function LimitsPage() {
       </Field>
       {options.length > 0 ? (
         <Field id="limit-scope" label={TEXT.limits.targetLabel}>
-          <NativeSelect
+          <Combobox
             id="limit-scope"
+            options={options.map((option) => ({
+              value: option.id,
+              label: option.label,
+            }))}
             value={activeScopeId}
-            onChange={(event) => setScopeId(event.target.value)}
-          >
-            {options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </NativeSelect>
+            searchPlaceholder={TEXT.common.search}
+            emptyMessage={TEXT.common.noMatch}
+            onValueChange={setScopeId}
+          />
         </Field>
       ) : (
         <EmptyState>{TEXT.limits.emptyScope}</EmptyState>
       )}
 
-      {activeScopeId ? (
+      {active && !canReadLimits && !canReadBudgets ? (
+        <EmptyState>{TEXT.limits.restricted}</EmptyState>
+      ) : null}
+
+      {activeScopeId && canReadLimits ? (
         <>
           <TypographyH3 className="text-xl">{TEXT.limits.rateLimitsTitle}</TypographyH3>
           {limits.loading ? <Loading rows={2} /> : null}
@@ -184,7 +193,11 @@ export function LimitsPage() {
             canWrite={canWriteLimits}
             onChanged={limits.reload}
           />
+        </>
+      ) : null}
 
+      {activeScopeId && canReadBudgets ? (
+        <>
           <TypographyH3 className="text-xl">{TEXT.limits.budgetsTitle}</TypographyH3>
           {budgets.loading ? <Loading rows={2} /> : null}
           {budgets.error ? <ErrorBanner message={budgets.error} onRetry={budgets.reload} /> : null}

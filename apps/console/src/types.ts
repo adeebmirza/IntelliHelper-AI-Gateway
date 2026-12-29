@@ -83,6 +83,7 @@ export type ProviderName =
   | "bedrock"
   | "bedrock_mantle"
   | "meta"
+  | "openrouter"
   | "search";
 
 export const PROVIDERS: ProviderName[] = [
@@ -95,6 +96,7 @@ export const PROVIDERS: ProviderName[] = [
   "bedrock",
   "bedrock_mantle",
   "meta",
+  "openrouter",
   "search",
 ];
 
@@ -141,6 +143,15 @@ export interface Member {
   user_id: string;
   email: string;
   role: string;
+}
+
+export interface InvitationCreated {
+  id: string | null;
+  email: string;
+  expires_at: string | null;
+  token: string | null;
+  user_id?: string | null;
+  role?: string | null;
 }
 
 export interface Project {
