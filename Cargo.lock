@@ -595,6 +595,7 @@ dependencies = [
  "ih-modalities-reserved",
  "ih-providers-anthropic",
  "ih-providers-openai",
+ "ih-providers-search",
  "libc",
  "postgres",
  "ring",
@@ -645,6 +646,10 @@ version = "0.0.0"
 dependencies = [
  "ih-core",
 ]
+
+[[package]]
+name = "ih-providers-search"
+version = "0.0.0"
 
 [[package]]
 name = "inout"

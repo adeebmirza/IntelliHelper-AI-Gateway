@@ -190,6 +190,7 @@ crates/ih-gateway/                 # binary. accept loop, router, admin, metrics
 crates/ih-core/                    # snapshot types, auth, policy, rate limit, router, usage event
 crates/ih-providers-openai/        # OpenAI-family adapter
 crates/ih-providers-anthropic/     # Anthropic-family adapter
+crates/ih-providers-search/        # public search paths
 crates/ih-modalities-reserved/     # 501 routes only. No image, OCR, or video adapter in Phases 0–12.
 crates/ih-mock/                    # scripted upstream, tests only
 crates/ih-load/                    # in-repo load generator used as a test gate
@@ -215,7 +216,7 @@ docs/runbooks/credentials.md
 .github/workflows/ci.yml
 ```
 
-Crate graph: `ih-gateway` depends on `ih-core`, the two provider crates, and `ih-modalities-reserved`. Provider crates depend on `ih-core` only. `ih-core` does not depend on hyper. The architecture test is an allowlist of crates that may register routes: `ih-gateway` (health and admin only), `ih-providers-openai`, `ih-providers-anthropic`, `ih-modalities-reserved`. It also denies `async-openai`, `anthropic-sdk`, and `reqwest` anywhere in `ih-gateway`'s dependency tree. `ih-core` is allowed to name modalities in the `Capability` enum. The test does not grep for `ocr` or `image`.
+Crate graph: `ih-gateway` depends on `ih-core`, the provider crates, and `ih-modalities-reserved`. The chat provider crates depend on `ih-core` only. `ih-providers-search` names the public search paths and has no dependencies. `ih-core` does not depend on hyper. The architecture test is an allowlist of crates that may register routes: `ih-gateway` (health and admin only), `ih-providers-openai`, `ih-providers-anthropic`, `ih-providers-search`, `ih-modalities-reserved`. It also denies `async-openai`, `anthropic-sdk`, and `reqwest` anywhere in `ih-gateway`'s dependency tree. `ih-core` is allowed to name modalities in the `Capability` enum. The test does not grep for `ocr` or `image`.
 
 ### Shared snapshot schema
 
@@ -1913,7 +1914,7 @@ Each phase lists what is deliberately not built. A phase that starts early work 
 
 - Unit: kernel pipeline order is authenticate, authorize capability, rate limit, then handler. A missing key never increments the rate-limit counter (assert the bucket). An authorized key with a zero RPM bucket is 429, not 501.
 - Contract: 501 body fixture.
-- Architecture test: the only crates that may register routes are `ih-gateway` (health and admin), `ih-providers-openai`, `ih-providers-anthropic`, and `ih-modalities-reserved`. `ih-gateway`'s dependency tree does not contain `async-openai`, `anthropic-sdk`, or `reqwest`. `ih-core` may name `ImageGenerate`, `VisionOcr`, and `CountTokens`. The test is that allowlist. It is not a grep for `ocr` or `image`. A missing key on `POST /v1/ocr` does not increment the rate-limit counter. An authorized key with zero RPM is 429, not 501.
+- Architecture test: the only crates that may register routes are `ih-gateway` (health and admin), `ih-providers-openai`, `ih-providers-anthropic`, `ih-providers-search`, and `ih-modalities-reserved`. `ih-gateway`'s dependency tree does not contain `async-openai`, `anthropic-sdk`, or `reqwest`. `ih-core` may name `ImageGenerate`, `VisionOcr`, and `CountTokens`. The test is that allowlist. It is not a grep for `ocr` or `image`. A missing key on `POST /v1/ocr` does not increment the rate-limit counter. An authorized key with zero RPM is 429, not 501.
 
 **Performance check.** CI smoke on chat must be unchanged. The 501 route is not part of the lab gate.
 

@@ -85,7 +85,7 @@ async fn public(request: Request<Incoming>, state: Arc<State>) -> Response<RespB
         .is_some_and(|value| !value.is_empty());
     let request_id = chat::request_id(request.headers());
 
-    if method == "POST" && (path == "/v1/search" || path.starts_with("/v1/search/")) {
+    if ih_providers_search::is_search(method, path) {
         return search::serve(request, state).await;
     }
 

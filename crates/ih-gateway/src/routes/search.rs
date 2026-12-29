@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 const BODY_MAX: usize = 64 * 1024;
 const RESPONSE_MAX: usize = 1024 * 1024;
-const ROUTE: &str = "/v1/search";
+const ROUTE: &str = ih_providers_search::SEARCH;
 
 pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<RespBody> {
     let started = Instant::now();
@@ -415,10 +415,10 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
 }
 
 fn tool_name(path: &str, body_tool: Option<&str>) -> Option<String> {
-    if let Some(rest) = path.strip_prefix("/v1/search/") {
+    if let Some(rest) = path.strip_prefix(ih_providers_search::SEARCH_TOOL) {
         return ih_core::single_segment(rest);
     }
-    if path == "/v1/search" {
+    if path == ih_providers_search::SEARCH {
         return body_tool
             .map(str::to_string)
             .filter(|name| !name.is_empty());

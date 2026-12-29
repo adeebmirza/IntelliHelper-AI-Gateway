@@ -5,6 +5,7 @@ members = [
     "crates/ih-core",
     "crates/ih-providers-openai",
     "crates/ih-providers-anthropic",
+    "crates/ih-providers-search",
     "crates/ih-modalities-reserved",
     "crates/ih-mock",
     "crates/ih-load",

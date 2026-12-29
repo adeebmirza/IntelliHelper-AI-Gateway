@@ -37,6 +37,7 @@ crates/
   ih-gateway/               data-plane binary and admin listener
   ih-providers-openai/      OpenAI protocol adapter and route table
   ih-providers-anthropic/   Anthropic Messages adapter and route table
+  ih-providers-search/      public search paths
   ih-modalities-reserved/   reserved paths that answer 501 after the policy kernel
   ih-mock/                  mock upstream and load-test fixture server
   ih-load/                  load and stream test driver

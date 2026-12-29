@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// The crates allowed to name a public path.
-const ROUTE_CRATES: [&str; 3] = [
+const ROUTE_CRATES: [&str; 4] = [
     "ih-providers-openai",
     "ih-providers-anthropic",
+    "ih-providers-search",
     "ih-modalities-reserved",
 ];
 
