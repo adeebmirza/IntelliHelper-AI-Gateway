@@ -25,9 +25,12 @@ test("operate a tenant: login, team, project, key shown once, usage empty", asyn
 
   await page.getByRole("link", { name: "Projects" }).click();
   await page.getByLabel("Team").selectOption({ label: "Smoke team" });
-  await page.getByLabel("Name").fill("Smoke project");
-  await page.getByLabel("Slug").fill("smoke-project");
   await page.getByRole("button", { name: "Create project" }).click();
+  const projectDialog = page.getByRole("dialog");
+  await expect(projectDialog).toBeVisible();
+  await projectDialog.getByLabel("Name").fill("Smoke project");
+  await projectDialog.getByLabel("Slug").fill("smoke-project");
+  await projectDialog.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("cell", { name: "Smoke project" })).toBeVisible();
 
   await page.getByRole("link", { name: "API keys" }).click();

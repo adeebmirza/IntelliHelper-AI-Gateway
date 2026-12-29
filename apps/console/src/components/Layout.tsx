@@ -16,6 +16,7 @@ import {
   LogOutIcon,
   PlayIcon,
   PlugIcon,
+  SearchIcon,
   SlidersIcon,
   SplitIcon,
   TableIcon,
@@ -53,6 +54,7 @@ const GROUPS: {
     label: TEXT.layout.nav.groups.callModel,
     links: [
       { to: "/providers", label: TEXT.layout.nav.links.providers, icon: PlugIcon },
+      { to: "/search", label: TEXT.layout.nav.links.searchTools, icon: SearchIcon },
       { to: "/models", label: TEXT.layout.nav.links.models, icon: BoxesIcon },
       { to: "/routes", label: TEXT.layout.nav.links.routes, icon: SplitIcon },
       { to: "/keys", label: TEXT.layout.nav.links.apiKeys, icon: KeyRoundIcon },

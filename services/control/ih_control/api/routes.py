@@ -80,6 +80,7 @@ from ih_control.providers.catalog_list import list_provider_models
 from ih_control.providers.check import probe_model
 from ih_control.providers.search import BY_ID as SEARCH_ENGINES
 from ih_control.providers.search import engine_catalog
+from ih_control.providers.search_probe import probe_search
 from ih_control.snapshot.compile import CATALOG
 from ih_control.ssrf import SsrfError, normalize_base_url
 from ih_control.tokens import (
@@ -1971,6 +1972,53 @@ def check_model(
         "reply": result.reply,
         "image": result.image,
         "error": result.error,
+    }
+
+
+@router.post("/orgs/{org_id}/credentials/{credential_id}/search-check")
+def check_search(
+    org_id: uuid.UUID,
+    credential_id: uuid.UUID,
+    request: Request,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
+    _org(db, actor, org_id, "deployment.read", any_team=True)
+    credential = db.get(ProviderCredential, credential_id)
+    if credential is None or credential.org_id != org_id or credential.provider != "search":
+        _forbid()
+    keys = request.app.state.runtime.keys
+    if keys is None:
+        raise HTTPException(status_code=503, detail="master_key")
+    secret = decrypt_provider_secret(
+        keys,
+        credential_id=credential.id.bytes,
+        org_id=credential.org_id.bytes,
+        ciphertext=bytes(credential.ciphertext),
+        nonce=bytes(credential.nonce),
+        dek_wrapped=bytes(credential.dek_wrapped),
+        dek_nonce=bytes(credential.dek_nonce),
+    )
+    raw_options = credential.search_options or "{}"
+    try:
+        parsed = json.loads(raw_options)
+    except json.JSONDecodeError as err:
+        raise HTTPException(status_code=400, detail="search_option") from err
+    if not isinstance(parsed, dict) or any(not isinstance(item, str) for item in parsed.values()):
+        raise HTTPException(status_code=400, detail="search_option")
+    result = probe_search(
+        base_url=credential.base_url,
+        secret=secret.reveal(),
+        engine=credential.search_engine or "",
+        options=parsed,
+        allow_insecure=request.app.state.runtime.settings.allow_insecure_upstream,
+        resolve=request.app.state.runtime.resolve,
+    )
+    return {
+        "ok": result.ok,
+        "http_status": result.http_status,
+        "message": result.message,
+        "reply": result.reply,
     }
 
 

@@ -16,6 +16,7 @@ import { models } from "./models";
 import { projects } from "./projects";
 import { providers } from "./providers";
 import { routes } from "./routes";
+import { searchTools } from "./search";
 import { teams } from "./teams";
 import { uiKit } from "./uiKit";
 import { usage } from "./usage";
@@ -35,6 +36,7 @@ export const TEXT = {
   providers,
   models,
   routes,
+  searchTools,
   limits,
   usage,
   logs,

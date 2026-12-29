@@ -84,6 +84,17 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         method: "DELETE",
       }),
 
+    checkSearch: (orgId: string, credentialId: string) =>
+      api<{
+        ok: boolean;
+        http_status: number;
+        message: string;
+        reply: string | null;
+      }>(`/api/v1/orgs/${pathId(orgId)}/credentials/${pathId(credentialId)}/search-check`, {
+        method: "POST",
+        timeoutMs: 40_000,
+      }),
+
     checkModel: (
       orgId: string,
       credentialId: string,

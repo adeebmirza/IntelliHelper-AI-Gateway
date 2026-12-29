@@ -1,78 +1,103 @@
 import { useState, type FormEvent } from "react";
 
-import { errorMessage } from "../lib/api/errors";
-import { TEXT } from "../constants";
-import { useCreateProjectMutation, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
-import { queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { TEXT } from "../constants";
+import { errorMessage } from "../lib/api/errors";
+import { useCreateProjectMutation, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
+import { queryView } from "../lib/query/view";
 import { allows } from "../rbac";
 import { useSession } from "../session";
 import type { Environment } from "../types";
-
 import { Button } from "../ui-kit/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui-kit/components/ui/dialog";
 import { Input } from "../ui-kit/components/ui/input";
 import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
-import { TypographyH3 } from "../ui-kit/components/ui/typography";
 
 export function ProjectsPage() {
   const { me, orgId } = useSession();
   const [teamId, setTeamId] = useState("");
+  const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [environment, setEnvironment] = useState<Environment>("development");
   const [error, setError] = useState<string | null>(null);
 
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
-  const createProject = useCreateProjectMutation(teamId);
-  const selected = teams.data?.find((entry) => entry.team.id === teamId) ?? null;
+  const activeTeamId = teamId || (teams.data?.length === 1 ? teams.data[0].team.id : "");
+  const createProject = useCreateProjectMutation(activeTeamId);
+  const selected = teams.data?.find((entry) => entry.team.id === activeTeamId) ?? null;
   const canCreate = Boolean(
-    me && orgId && teamId && allows(me, "project.create", { orgId, teamId }),
+    me && orgId && activeTeamId && allows(me, "project.create", { orgId, teamId: activeTeamId }),
   );
 
-  async function create(event: FormEvent) {
+  function closeForm() {
+    setCreating(false);
+    setError(null);
+    setName("");
+    setSlug("");
+    setEnvironment("development");
+  }
+
+  function create(event: FormEvent) {
     event.preventDefault();
-    if (!teamId) {
+    if (!activeTeamId) {
       return;
     }
     setError(null);
     createProject.mutate(
       { name, slug, environment },
       {
-        onSuccess: () => {
-          setName("");
-          setSlug("");
-        },
+        onSuccess: closeForm,
         onError: (err) => setError(errorMessage(err)),
       },
     );
   }
 
+  const showEmpty = Boolean(selected && selected.projects.length === 0);
+
   return (
-    <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <PageHeader
-        title={TEXT.projects.header.title}
-        description={TEXT.projects.header.description}
-      />
+    <section className="mx-auto flex min-h-full w-full max-w-6xl flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <PageHeader title={TEXT.projects.header.title} description={TEXT.projects.header.description} />
+        {canCreate ? (
+          <Button type="button" variant="primary" onClick={() => setCreating(true)}>
+            {TEXT.projects.create}
+          </Button>
+        ) : null}
+      </div>
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
+      {error && !creating ? <FormError>{error}</FormError> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
-        <EmptyState>{TEXT.projects.createTeamFirst}</EmptyState>
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState>{TEXT.projects.createTeamFirst}</EmptyState>
+        </div>
       ) : null}
 
       {teams.data && teams.data.length > 0 ? (
         <Field id="project-team" label={TEXT.projects.teamLabel}>
-          <NativeSelect id="project-team" value={teamId} onChange={(event) => setTeamId(event.target.value)}>
-            <option value="">{TEXT.projects.selectTeam}</option>
+          <NativeSelect
+            id="project-team"
+            value={activeTeamId}
+            onChange={(event) => setTeamId(event.target.value)}
+          >
+            {teams.data.length > 1 ? <option value="">{TEXT.projects.selectTeam}</option> : null}
             {teams.data.map((entry) => (
               <option key={entry.team.id} value={entry.team.id}>
                 {entry.team.name}
@@ -82,79 +107,86 @@ export function ProjectsPage() {
         </Field>
       ) : null}
 
-      {selected ? (
-        <>
-          {selected.projects.length === 0 ? (
-            <EmptyState>{TEXT.projects.empty}</EmptyState>
-          ) : (
-            <Table>
-              <TableCaption>{TEXT.projects.tableCaption(selected.team.name)}</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col">{TEXT.projects.columns.name}</TableHead>
-                  <TableHead scope="col">{TEXT.projects.columns.slug}</TableHead>
-                  <TableHead scope="col">{TEXT.projects.columns.environment}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {selected.projects.map((project) => (
-                  <TableRow key={project.id}>
-                    <TableCell>{project.name}</TableCell>
-                    <TableCell>{project.slug}</TableCell>
-                    <TableCell>{project.environment}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-
-          {canCreate ? (
-            <form className="flex max-w-xl flex-col gap-4" onSubmit={(event) => void create(event)}>
-              <TypographyH3 className="text-xl">{TEXT.projects.createTitle}</TypographyH3>
-              <Field id="project-name" label={TEXT.projects.nameLabel}>
-                <Input
-                  id="project-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  required
-                />
-              </Field>
-              <Field
-                id="project-slug"
-                label={TEXT.projects.slugLabel}
-                hint={TEXT.projects.slugHint}
-              >
-                <Input
-                  id="project-slug"
-                  value={slug}
-                  onChange={(event) => setSlug(event.target.value)}
-                  required
-                />
-              </Field>
-              <Field
-                id="project-environment"
-                label={TEXT.projects.environmentLabel}
-                hint={TEXT.projects.environmentHint}
-              >
-                <NativeSelect
-                  id="project-environment"
-                  value={environment}
-                  onChange={(event) => setEnvironment(event.target.value as Environment)}
-                >
-                  <option value="development">{TEXT.projects.environmentDevelopment}</option>
-                  <option value="production">{TEXT.projects.environmentProduction}</option>
-                </NativeSelect>
-              </Field>
-              {error ? (
-                <FormError>{error}</FormError>
-              ) : null}
-              <Button type="submit" disabled={createProject.isPending} variant="primary">
-                {TEXT.projects.create}
-              </Button>
-            </form>
-          ) : null}
-        </>
+      {showEmpty ? (
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState>{TEXT.projects.empty}</EmptyState>
+        </div>
       ) : null}
+
+      {selected && selected.projects.length > 0 ? (
+        <Table animated={false}>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">{TEXT.projects.columns.name}</TableHead>
+              <TableHead scope="col">{TEXT.projects.columns.slug}</TableHead>
+              <TableHead scope="col">{TEXT.projects.columns.environment}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody animated={false}>
+            {selected.projects.map((project) => (
+              <TableRow key={project.id}>
+                <TableCell className="font-medium">{project.name}</TableCell>
+                <TableCell>{project.slug}</TableCell>
+                <TableCell>
+                  {project.environment === "production"
+                    ? TEXT.projects.environmentProductionShort
+                    : TEXT.projects.environmentDevelopmentShort}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+
+      <Dialog open={creating} onOpenChange={(open) => (open ? setCreating(true) : closeForm())}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{TEXT.projects.dialog.title}</DialogTitle>
+            <DialogDescription>{TEXT.projects.dialog.description}</DialogDescription>
+          </DialogHeader>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={create}>
+            <Field id="project-name" label={TEXT.projects.dialog.nameLabel}>
+              <Input
+                id="project-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+              />
+            </Field>
+            <Field id="project-slug" label={TEXT.projects.dialog.slugLabel} hint={TEXT.projects.dialog.slugHint}>
+              <Input
+                id="project-slug"
+                value={slug}
+                onChange={(event) => setSlug(event.target.value)}
+                required
+              />
+            </Field>
+            <Field
+              id="project-environment"
+              label={TEXT.projects.dialog.environmentLabel}
+              hint={TEXT.projects.dialog.environmentHint}
+            >
+              <NativeSelect
+                id="project-environment"
+                value={environment}
+                onChange={(event) => setEnvironment(event.target.value as Environment)}
+              >
+                <option value="development">{TEXT.projects.dialog.environmentDevelopment}</option>
+                <option value="production">{TEXT.projects.dialog.environmentProduction}</option>
+              </NativeSelect>
+            </Field>
+            {error ? <FormError>{error}</FormError> : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closeForm}>
+                {TEXT.projects.dialog.cancel}
+              </Button>
+              <Button type="submit" variant="primary" disabled={createProject.isPending}>
+                {TEXT.projects.dialog.save}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

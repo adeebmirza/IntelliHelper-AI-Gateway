@@ -20,6 +20,7 @@ export const layout = {
     links: {
       getStarted: "Get started",
       providers: "Providers",
+      searchTools: "Search tools",
       models: "Models",
       routes: "Routes",
       apiKeys: "API keys",

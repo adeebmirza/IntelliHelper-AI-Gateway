@@ -230,10 +230,14 @@ export function ModelsPage() {
   const canPrice = Boolean(me && orgId && allowsAnyTeam(me, "price.read", orgId));
   const prices = queryView(usePricesQuery(orgId, canPrice));
   const catalog = useProviderModelsQuery(orgId, draft?.credentialId || null, draft !== null);
-  const names = new Map((credentials.data ?? []).map((credential) => [credential.id, credential.name]));
+  const modelCredentials = (credentials.data ?? []).filter((credential) => credential.provider !== "search");
+  const names = new Map(modelCredentials.map((credential) => [credential.id, credential.name]));
   const providers = new Map((credentials.data ?? []).map((credential) => [credential.id, credential]));
 
   const rows = (deployments.data ?? []).filter((deployment) => {
+    if (providers.get(deployment.credential_id)?.provider === "search") {
+      return false;
+    }
     if (providerId && deployment.credential_id !== providerId) {
       return false;
     }
@@ -439,7 +443,7 @@ export function ModelsPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <PageHeader title={TEXT.models.header.title} description={TEXT.models.header.description} />
         {canWrite ? (
-          <Button type="button" variant="primary" onClick={openAdd} disabled={(credentials.data?.length ?? 0) === 0}>
+          <Button type="button" variant="primary" onClick={openAdd} disabled={modelCredentials.length === 0}>
             {TEXT.models.addModel}
           </Button>
         ) : null}
@@ -449,11 +453,11 @@ export function ModelsPage() {
       {credentials.error ? <ErrorBanner message={credentials.error} onRetry={credentials.reload} /> : null}
       {deployments.error ? <ErrorBanner message={deployments.error} onRetry={deployments.reload} /> : null}
 
-      {!credentials.loading && !credentials.error && credentials.data?.length === 0 ? (
+      {!credentials.loading && !credentials.error && modelCredentials.length === 0 ? (
         <EmptyState>{TEXT.models.emptyNoProvider}</EmptyState>
       ) : null}
 
-      {(credentials.data?.length ?? 0) > 0 ? (
+      {modelCredentials.length > 0 ? (
         <div className="flex flex-wrap gap-4">
           <Field id="model-provider" label={TEXT.models.providerFilterLabel}>
             <div className="flex items-center gap-2">
@@ -470,7 +474,7 @@ export function ModelsPage() {
                 }}
               >
                 <option value="">{TEXT.models.allProviders}</option>
-                {(credentials.data ?? []).map((credential) => (
+                {modelCredentials.map((credential) => (
                   <option key={credential.id} value={credential.id}>
                     {credential.name}
                   </option>
@@ -489,7 +493,7 @@ export function ModelsPage() {
         </div>
       ) : null}
 
-      {!deployments.loading && !deployments.error && (credentials.data?.length ?? 0) > 0 && rows.length === 0 ? (
+      {!deployments.loading && !deployments.error && modelCredentials.length > 0 && rows.length === 0 ? (
         <EmptyState>
           {providerId ? TEXT.models.emptyProvider : TEXT.models.emptyNoModels}
         </EmptyState>
@@ -614,7 +618,7 @@ export function ModelsPage() {
                     disabled={draft.mode === "edit"}
                   >
                     <option value="">{TEXT.models.dialog.selectProvider}</option>
-                    {(credentials.data ?? []).map((credential) => (
+                    {modelCredentials.map((credential) => (
                       <option key={credential.id} value={credential.id}>
                         {credential.name}
                       </option>

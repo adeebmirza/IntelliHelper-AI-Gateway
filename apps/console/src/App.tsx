@@ -14,6 +14,7 @@ import { ModelsPage } from "./pages/ModelsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProvidersPage } from "./pages/ProvidersPage";
 import { RoutesPage } from "./pages/RoutesPage";
+import { SearchToolsPage } from "./pages/SearchToolsPage";
 import { TeamsPage } from "./pages/TeamsPage";
 import { UsagePage } from "./pages/UsagePage";
 import { AppProviders } from "./app/providers";
@@ -71,6 +72,7 @@ export function App() {
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="keys" element={<KeysPage />} />
             <Route path="providers" element={<ProvidersPage />} />
+            <Route path="search" element={<SearchToolsPage />} />
             <Route path="models" element={<ModelsPage />} />
             <Route path="routes" element={<RoutesPage />} />
             <Route path="limits" element={<LimitsPage />} />

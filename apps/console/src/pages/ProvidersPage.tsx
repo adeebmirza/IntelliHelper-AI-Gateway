@@ -5,8 +5,6 @@ import { PageHeader } from "../components/PageHeader";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
 import { TEXT } from "../constants";
-import { SEARCH_ENGINES, searchEngineById } from "../constants/searchEngines";
-
 import { errorMessage } from "../lib/api/errors";
 import { formatCount } from "../lib/format";
 import { providerLabel } from "../lib/labels";
@@ -68,8 +66,6 @@ export function ProvidersPage() {
   const [gcpLocation, setGcpLocation] = useState("global");
   const [awsRegion, setAwsRegion] = useState("us-east-1");
   const [mantleRoute, setMantleRoute] = useState<"v1" | "openai">("v1");
-  const [searchEngine, setSearchEngine] = useState("perplexity");
-  const [searchOptions, setSearchOptions] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const credentials = queryView(useCredentialsQuery(orgId));
@@ -81,8 +77,7 @@ export function ProvidersPage() {
   const vertex = provider === "vertex_ai";
   const bedrock = provider === "bedrock" || provider === "bedrock_mantle";
   const fixedEndpoint = provider === "google_ai_studio" || vertex || bedrock;
-  const search = provider === "search";
-  const engine = searchEngineById(searchEngine);
+  const listed = (credentials.data ?? []).filter((credential) => credential.provider !== "search");
 
   const modelCount = new Map<string, number>();
   for (const deployment of deployments.data ?? []) {
@@ -92,24 +87,12 @@ export function ProvidersPage() {
   function chooseProvider(next: ProviderName) {
     setProvider(next);
     setBaseUrl((current) => {
-      const known = [
-        ...Object.values(DEFAULT_BASE_URL),
-        ...SEARCH_ENGINES.map((item) => item.defaultBase),
-      ];
+      const known = Object.values(DEFAULT_BASE_URL);
       if (current !== "" && !known.includes(current)) {
         return current;
       }
-      if (next === "search") {
-        return searchEngineById(searchEngine)?.defaultBase ?? "";
-      }
       return DEFAULT_BASE_URL[next] ?? "";
     });
-  }
-
-  function chooseEngine(next: string) {
-    setSearchEngine(next);
-    setSearchOptions({});
-    setBaseUrl(searchEngineById(next)?.defaultBase ?? "");
   }
 
   function closeForm() {
@@ -122,8 +105,6 @@ export function ProvidersPage() {
     setGcpLocation("global");
     setAwsRegion("us-east-1");
     setMantleRoute("v1");
-    setSearchEngine("perplexity");
-    setSearchOptions({});
   }
 
   function create(event: FormEvent) {
@@ -143,8 +124,6 @@ export function ProvidersPage() {
         gcp_location: vertex ? gcpLocation.trim() : null,
         aws_region: bedrock ? awsRegion.trim() : null,
         mantle_route: provider === "bedrock_mantle" ? mantleRoute : null,
-        search_engine: search ? searchEngine : null,
-        search_options: search ? searchOptions : null,
       },
       {
         onSuccess: () => closeForm(),
@@ -188,11 +167,11 @@ export function ProvidersPage() {
       {credentials.error ? <ErrorBanner message={credentials.error} onRetry={credentials.reload} /> : null}
       {error && !adding ? <FormError>{error}</FormError> : null}
 
-      {!credentials.loading && !credentials.error && credentials.data?.length === 0 ? (
+      {!credentials.loading && !credentials.error && listed.length === 0 ? (
         <EmptyState>{TEXT.providers.empty}</EmptyState>
       ) : null}
 
-      {credentials.data && credentials.data.length > 0 ? (
+      {listed.length > 0 ? (
         <Table animated={false}>
           <TableHeader>
             <TableRow>
@@ -204,7 +183,7 @@ export function ProvidersPage() {
             </TableRow>
           </TableHeader>
           <TableBody animated={false}>
-            {credentials.data.map((credential) => {
+            {listed.map((credential) => {
               const count = modelCount.get(credential.id) ?? 0;
               return (
                 <TableRow key={credential.id}>
@@ -213,9 +192,6 @@ export function ProvidersPage() {
                     <span className="inline-flex items-center gap-2">
                       <ProviderIcon provider={credential.provider} className="size-4 shrink-0" />
                       {providerLabel(credential.provider)}
-                      {credential.search_engine
-                        ? ` · ${searchEngineById(credential.search_engine)?.label ?? credential.search_engine}`
-                        : ""}
                     </span>
                   </TableCell>
                   <TableCell className="max-w-sm truncate">{credential.base_url}</TableCell>
@@ -245,7 +221,7 @@ export function ProvidersPage() {
         </Table>
       ) : null}
 
-      {credentials.data && credentials.data.length > 0 ? (
+      {listed.length > 0 ? (
         <TypographyMuted className="mt-0">{TEXT.providers.secretNote}</TypographyMuted>
       ) : null}
 
@@ -271,7 +247,7 @@ export function ProvidersPage() {
                   value={provider}
                   onChange={(event) => chooseProvider(event.target.value as ProviderName)}
                 >
-                  {PROVIDERS.map((value) => (
+                  {PROVIDERS.filter((value) => value !== "search").map((value) => (
                     <option key={value} value={value}>
                       {providerLabel(value)}
                     </option>
@@ -339,80 +315,25 @@ export function ProvidersPage() {
                 </NativeSelect>
               </Field>
             ) : null}
-            {search ? (
-              <Field
-                id="credential-search-engine"
-                label={TEXT.providers.dialog.searchEngineLabel}
-                hint={TEXT.providers.dialog.searchEngineHint}
-              >
-                <NativeSelect
-                  id="credential-search-engine"
-                  value={searchEngine}
-                  onChange={(event) => chooseEngine(event.target.value)}
-                >
-                  {SEARCH_ENGINES.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
-            ) : null}
             {fixedEndpoint ? null : (
               <Field
                 id="credential-base-url"
                 label={TEXT.providers.dialog.baseUrlLabel}
-                hint={search ? TEXT.providers.dialog.searchBaseHint : TEXT.providers.dialog.baseUrlHint}
+                hint={TEXT.providers.dialog.baseUrlHint}
               >
                 <Input
                   id="credential-base-url"
                   value={baseUrl}
                   placeholder={TEXT.providers.dialog.baseUrlPlaceholder}
                   onChange={(event) => setBaseUrl(event.target.value)}
-                  required={!search || Boolean(engine?.baseRequired)}
+                  required
                 />
               </Field>
             )}
-            {search
-              ? engine?.fields.map((field) => (
-                  <Field
-                    key={field.name}
-                    id={`credential-search-${field.name}`}
-                    label={field.label}
-                    hint={
-                      field.name === "tool_name" ? TEXT.providers.dialog.searchToolHint : undefined
-                    }
-                  >
-                    <Input
-                      id={`credential-search-${field.name}`}
-                      value={searchOptions[field.name] ?? ""}
-                      placeholder={field.name === "tool_name" ? "web-search-tool___WebSearch" : undefined}
-                      onChange={(event) =>
-                        setSearchOptions((current) => ({ ...current, [field.name]: event.target.value }))
-                      }
-                      required={field.required}
-                    />
-                  </Field>
-                ))
-              : null}
             <Field
               id="credential-secret"
-              label={
-                vertex
-                  ? TEXT.providers.dialog.secretTokenLabel
-                  : engine?.basicAuth
-                    ? TEXT.providers.dialog.secretBasicLabel
-                    : TEXT.providers.dialog.secretKeyLabel
-              }
-              hint={
-                engine?.basicAuth
-                  ? TEXT.providers.dialog.searchBasicHint
-                  : search && engine && !engine.keyRequired
-                    ? searchEngine === "you_com"
-                      ? TEXT.providers.dialog.searchYouHint
-                      : TEXT.providers.dialog.searchKeyOptionalHint
-                    : (SECRET_HINT[provider] ?? TEXT.providers.dialog.secretDefaultHint)
-              }
+              label={vertex ? TEXT.providers.dialog.secretTokenLabel : TEXT.providers.dialog.secretKeyLabel}
+              hint={SECRET_HINT[provider] ?? TEXT.providers.dialog.secretDefaultHint}
             >
               {vertex ? (
                 <Textarea
@@ -429,7 +350,7 @@ export function ProvidersPage() {
                   autoComplete="off"
                   value={secret}
                   onChange={(event) => setSecret(event.target.value)}
-                  required={!search || Boolean(engine?.keyRequired)}
+                  required
                 />
               )}
             </Field>

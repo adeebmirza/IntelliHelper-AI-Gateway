@@ -246,6 +246,12 @@ export function useDeleteDeploymentMutation(orgId: string | null) {
   });
 }
 
+export function useCheckSearchMutation(orgId: string | null) {
+  return useMutation({
+    mutationFn: (credentialId: string) => rest.checkSearch(orgId as string, credentialId),
+  });
+}
+
 export function useCheckModelMutation(orgId: string | null) {
   return useMutation({
     mutationFn: (body: {
