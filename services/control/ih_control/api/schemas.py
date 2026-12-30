@@ -164,7 +164,7 @@ class ScopedKeyCreate(KeyCreate):
     scope: Literal["all", "projects", "teams"]
     project_ids: list[uuid.UUID] = Field(default_factory=list)
     team_ids: list[uuid.UUID] = Field(default_factory=list)
-    environment: Literal["development", "production"] | None = None
+    environment: Environment | None = None
 
 
 class KeyPatch(APIModel):

@@ -2191,8 +2191,8 @@ components:
           anyOf:
           - type: string
             enum:
-            - development
             - production
+            - development
           - type: 'null'
           title: Environment
       type: object
