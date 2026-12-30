@@ -98,6 +98,19 @@ export function allows(me: Me, permission: string, scope: Scope): boolean {
   return teamCell ? matches(teamCell, true, scope.environment) : false;
 }
 
+export function canWritePolicy(
+  me: Me,
+  orgId: string,
+  teamId: string,
+  environment: string,
+): boolean {
+  const scope = { orgId, teamId, environment };
+  return (
+    allows(me, "policy.write", scope) &&
+    (environment !== "production" || allows(me, "policy.write_production", scope))
+  );
+}
+
 export function canReadUsage(me: Me, orgId: string): boolean {
   return allowsAnyTeam(me, "usage.read", orgId) || allowsAnyTeam(me, "usage.read_cost_only", orgId);
 }

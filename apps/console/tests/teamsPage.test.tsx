@@ -1,6 +1,7 @@
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 
 import { TeamsPage } from "../src/pages/TeamsPage";
 import type { Me, Org } from "../src/types";
@@ -50,6 +51,7 @@ beforeEach(() => {
       if (url === "/api/v1/orgs/org-1/teams") {
         return json([{ id: "team-1", name: "Platform", slug: "platform" }]);
       }
+      if (url === "/api/v1/teams/team-1/projects") return json([]);
       if (url === "/api/v1/teams/team-1/members") return json([]);
       if (method === "POST" && url === "/api/v1/orgs/org-1/invitations") {
         expect(JSON.parse(String(init?.body))).toEqual({
@@ -81,7 +83,11 @@ afterEach(() => {
 describe("TeamsPage", () => {
   it("creates an invitation link for a new teammate", async () => {
     const user = userEvent.setup();
-    renderWithSession(<TeamsPage />);
+    renderWithSession(
+      <MemoryRouter>
+        <TeamsPage />
+      </MemoryRouter>,
+    );
 
     await user.click(await screen.findByRole("button", { name: "Add teammate" }));
     const dialog = within(await screen.findByRole("dialog"));

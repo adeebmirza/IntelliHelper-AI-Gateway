@@ -158,6 +158,15 @@ class KeyCreate(APIModel):
         return _future_expiry(value)
 
 
+class ScopedKeyCreate(KeyCreate):
+    """Issue one key for every project, for selected projects, or for selected teams."""
+
+    scope: Literal["all", "projects", "teams"]
+    project_ids: list[uuid.UUID] = Field(default_factory=list)
+    team_ids: list[uuid.UUID] = Field(default_factory=list)
+    environment: Literal["development", "production"] | None = None
+
+
 class KeyPatch(APIModel):
     """Replace the models a key may call. Null or an empty list means every published model."""
 
@@ -215,7 +224,7 @@ class DeploymentCreate(APIModel):
     provider_model: str = Field(min_length=1, max_length=200)
     capability: Capability
     alias: str | None = Field(default=None, max_length=200)
-    project_id: uuid.UUID | None = None
+    project_ids: list[uuid.UUID] = Field(default_factory=list)
     price: TokenPrice | None = None
 
 
@@ -224,7 +233,7 @@ class DeploymentPatch(APIModel):
     provider_model: str | None = Field(default=None, min_length=1, max_length=200)
     capability: Capability | None = None
     alias: str | None = Field(default=None, max_length=200)
-    project_id: uuid.UUID | None = None
+    project_ids: list[uuid.UUID] | None = None
     price: TokenPrice | None = None
 
 

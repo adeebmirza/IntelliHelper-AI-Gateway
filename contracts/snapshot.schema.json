@@ -99,6 +99,7 @@
         "org_id",
         "team_id",
         "project_id",
+        "project_ids",
         "prefix",
         "secret_hash_b64",
         "model_allowlist",
@@ -115,7 +116,12 @@
           "type": ["array", "null"],
           "items": { "type": "string" }
         },
-        "expires_at": { "type": ["string", "null"], "format": "date-time" }
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "project_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "format": "uuid" }
+        }
       }
     },
     "Credential": {

@@ -7,17 +7,17 @@ use crate::config::{snapshot_is_known, Lane, Published, State};
 use crate::pool::{release_complete, request_head, BodyMode, Buffered};
 use crate::router::error_response;
 use crate::routes::chat::{
-    admit, allowlist_error, budget_charge, content_length_too_big, drain, encoding_rejected,
-    now_unix, read_body, request_id, rng_seed, xorshift, ReadFail,
+    admit, budget_charge, content_length_too_big, drain, encoding_rejected, now_unix,
+    open_project_ids, project_team, read_body, request_id, rng_seed, xorshift, ReadFail,
 };
 use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use ih_core::{
-    build_search, choose, find_route, normalize_search_response, parse_search_body, route_error,
-    AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny, DeploymentFamily, ErrorBody,
-    ErrorShape, Pick, ProtocolFamily, RequestMeta, RouteError, SearchBuildError, TargetGate, Usage,
-    UsageRecord, DEPLOYMENT_INFLIGHT, MAX_INFLIGHT,
+    build_search, choose, find_route, find_route_in_projects, normalize_search_response,
+    parse_search_body, route_error, AuthenticatedKey, BreakerState, Charge, CompiledRoute, Deny,
+    DeploymentFamily, ErrorBody, ErrorShape, Pick, ProtocolFamily, RequestMeta, RouteError,
+    SearchBuildError, TargetGate, Usage, UsageRecord, DEPLOYMENT_INFLIGHT, MAX_INFLIGHT,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -62,20 +62,29 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             route_error(family, RouteError::GatewayNotReady),
         );
     }
-    if let Some(key) = &authed {
-        let peer = parts
-            .extensions
-            .get::<crate::server::PeerAddr>()
-            .map(|item| item.0.ip());
-        let forwarded = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok());
-        if let Some(err) = allowlist_error(&state, &published, key, peer, forwarded, shape) {
+    let peer = parts
+        .extensions
+        .get::<crate::server::PeerAddr>()
+        .map(|item| item.0.ip());
+    let forwarded = parts
+        .headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok());
+    let open_projects = if let Some(key) = &authed {
+        let open = open_project_ids(&state, &published, key, peer, forwarded);
+        if open.is_empty() {
             drain(body, BODY_MAX).await;
-            return fail(&state, &request_id, started, err);
+            return fail(
+                &state,
+                &request_id,
+                started,
+                route_error(family, RouteError::Forbidden),
+            );
         }
-    }
+        open
+    } else {
+        Vec::new()
+    };
     if encoding_rejected(&parts.headers) || content_length_too_big(&parts.headers, BODY_MAX) {
         drain(body, BODY_MAX).await;
         let kind = if encoding_rejected(&parts.headers) {
@@ -136,7 +145,7 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     if let Some(key) = &authed {
         let kind = match ih_core::model_access(
             &published.snapshot.routes,
-            key.project_id,
+            &open_projects,
             key.allowlist.as_deref(),
             &tool,
         ) {
@@ -154,14 +163,23 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             );
         }
     }
-    let project = authed.as_ref().map(|key| key.project_id);
-    let Some(route) = find_route(
-        &published.routes,
-        project,
-        &tool,
-        ih_core::Capability::SearchQuery,
-        DeploymentFamily::Search,
-    ) else {
+    let Some(route) = (if authed.is_some() {
+        find_route_in_projects(
+            &published.routes,
+            &open_projects,
+            &tool,
+            ih_core::Capability::SearchQuery,
+            DeploymentFamily::Search,
+        )
+    } else {
+        find_route(
+            &published.routes,
+            None,
+            &tool,
+            ih_core::Capability::SearchQuery,
+            DeploymentFamily::Search,
+        )
+    }) else {
         return fail_model(
             &state,
             &request_id,
@@ -172,7 +190,7 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
     };
     let ids = authed.as_ref().map(|key| LogIds {
         org_id: Some(key.org_id.to_string()),
-        project_id: Some(key.project_id.to_string()),
+        project_id: Some(route.project_id.to_string()),
         key_id: Some(key.key_id.clone()),
         model: Some(tool.clone()),
     });
@@ -186,8 +204,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
             .as_secs() as i64;
         let charge = Charge {
             org_id: key.org_id.to_string(),
-            team_id: key.team_id.to_string(),
-            project_id: key.project_id.to_string(),
+            team_id: project_team(&published, route.project_id).to_string(),
+            project_id: route.project_id.to_string(),
             key_id: key.key_id.clone(),
             rpm: 1,
             tpm: 0,
@@ -241,6 +259,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                         tool: &tool,
                         ids: &ids,
                         deployment_id: &deployment,
+                        project_id: route.project_id,
+                        team_id: project_team(&published, route.project_id),
                     },
                     status,
                     body,
@@ -284,6 +304,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                             tool: &tool,
                             ids: &ids,
                             deployment_id: &deployment,
+                            project_id: route.project_id,
+                            team_id: project_team(&published, route.project_id),
                         },
                         status,
                         body,
@@ -511,6 +533,8 @@ pub async fn serve(request: Request<Incoming>, state: Arc<State>) -> Response<Re
                 tool: &tool,
                 ids: &ids,
                 deployment_id: &lane.id.to_string(),
+                project_id: route.project_id,
+                team_id: project_team(&published, route.project_id),
             },
             status.as_u16(),
             response_body,
@@ -524,6 +548,8 @@ struct SearchOutcome<'a> {
     tool: &'a str,
     ids: &'a Option<LogIds>,
     deployment_id: &'a str,
+    project_id: Uuid,
+    team_id: Uuid,
 }
 
 fn finish_upstream(
@@ -534,15 +560,19 @@ fn finish_upstream(
     status: u16,
     body: Bytes,
 ) -> Response<RespBody> {
-    record_search(
-        state,
-        outcome.authed,
-        outcome.billing,
-        outcome.tool,
-        status,
-        started,
-        status != 429,
-    );
+    if let Some(key) = outcome.authed {
+        record_search(
+            state,
+            key,
+            outcome.billing,
+            outcome.tool,
+            status,
+            started,
+            status != 429,
+            outcome.project_id,
+            outcome.team_id,
+        );
+    }
     let logged = outcome.ids.clone().unwrap_or_default();
     state
         .metrics
@@ -571,15 +601,19 @@ fn fail_admitted(
     billing: Uuid,
     tool: &str,
 ) -> Response<RespBody> {
-    record_search(
-        state,
-        authed,
-        billing,
-        tool,
-        err.status,
-        started,
-        err.status != 429,
-    );
+    if let Some(key) = authed {
+        record_search(
+            state,
+            key,
+            billing,
+            tool,
+            err.status,
+            started,
+            err.status != 429,
+            key.project_id,
+            key.team_id,
+        );
+    }
     fail_model(state, request_id, started, err, tool)
 }
 
@@ -652,22 +686,21 @@ impl Drop for ProbeGuard {
 
 fn record_search(
     state: &State,
-    key: Option<&AuthenticatedKey>,
+    key: &AuthenticatedKey,
     billing: Uuid,
     tool: &str,
     status: u16,
     started: Instant,
     bill_usage: bool,
+    project_id: Uuid,
+    team_id: Uuid,
 ) {
-    let Some(key) = key else {
-        return;
-    };
     let meta = RequestMeta {
         request_id: billing,
         created_at_unix: now_unix(),
         org_id: key.org_id,
-        team_id: key.team_id,
-        project_id: key.project_id,
+        team_id,
+        project_id,
         key_id_b64: key.key_id.clone(),
         protocol: "openai".into(),
         route: ROUTE.into(),
@@ -689,8 +722,8 @@ fn record_search(
             request_id: billing,
             created_at_unix: meta.created_at_unix,
             org_id: key.org_id,
-            team_id: key.team_id,
-            project_id: key.project_id,
+            team_id,
+            project_id,
             key_id_b64: key.key_id.clone(),
             public_model: tool.to_string(),
             capability: "search.query".into(),

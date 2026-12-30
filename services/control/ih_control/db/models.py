@@ -180,6 +180,19 @@ class VirtualKey(Base):
         return f"VirtualKey(id_len={len(self.id) if self.id else 0})"
 
 
+class VirtualKeyProject(Base):
+    """Projects a virtual key may call. `position` is the order the key was granted."""
+
+    __tablename__ = "virtual_key_projects"
+    __table_args__ = (Index("virtual_key_projects_project_idx", "project_id"),)
+
+    key_id: Mapped[bytes] = mapped_column(
+        LargeBinary, ForeignKey("virtual_keys.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer)
+
+
 class AdminKey(Base):
     __tablename__ = "admin_keys"
 

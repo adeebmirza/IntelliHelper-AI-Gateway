@@ -52,9 +52,9 @@ pub use provider::{
     COUNT_TOKENS,
 };
 pub use routing::{
-    choose, classify_status, compile_routes, credential_family, find_route, model_token,
-    splice_model, start_another, status_line_commits, AttemptClass, Breaker, BreakerState,
-    CompileError, CompiledRoute, CompiledTarget, Pick, TargetGate, MAX_ATTEMPTS,
+    choose, classify_status, compile_routes, credential_family, find_route, find_route_in_projects,
+    model_token, splice_model, start_another, status_line_commits, AttemptClass, Breaker,
+    BreakerState, CompileError, CompiledRoute, CompiledTarget, Pick, TargetGate, MAX_ATTEMPTS,
 };
 pub use scan::{include_usage_edit, scan, splice_edits, Scan, ScanError};
 pub use search::{

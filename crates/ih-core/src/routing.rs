@@ -185,6 +185,19 @@ pub fn find_route<'a>(
     })
 }
 
+/// The first granted project that publishes this model. Order is the key's grant order.
+pub fn find_route_in_projects<'a>(
+    routes: &'a [CompiledRoute],
+    project_ids: &[Uuid],
+    model: &str,
+    capability: Capability,
+    family: DeploymentFamily,
+) -> Option<&'a CompiledRoute> {
+    project_ids
+        .iter()
+        .find_map(|project_id| find_route(routes, Some(*project_id), model, capability, family))
+}
+
 /// Why a target is or is not eligible for this request.
 #[derive(Clone, Copy, Debug)]
 pub struct TargetGate {

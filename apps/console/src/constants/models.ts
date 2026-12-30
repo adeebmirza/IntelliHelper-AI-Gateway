@@ -2,7 +2,7 @@ export const models = {
   header: {
     title: "Models",
     description:
-      "The provider id is what the provider expects. The call name is what an app sends. Saving publishes that name on the project you pick.",
+      "The provider id is what the provider expects. The call name is what an app sends. Adding a model saves it for the organization. Publish that name from a project, or from the model’s edit page.",
   },
   addModel: "Add model",
   backToModels: "Back to models",
@@ -39,8 +39,8 @@ export const models = {
     `${name} — ${input} in / ${output} out`,
   priceError: "Enter the price as USD per million tokens, with up to 6 decimal places.",
   nameTaken: "That name is already used by another model.",
-  chooseProject: "Choose the project that should answer this name.",
-  noProject: "Create a project before adding a model.",
+  chooseProject: "Choose the projects that should answer this name.",
+  noProject: "No project is selected, so this name stays unpublished until you add one.",
   needCallName: "Enter a call name. It cannot contain / \\ ? # %.",
   notPublished: "Not published",
   probe: {
@@ -56,8 +56,10 @@ export const models = {
   dialog: {
     editTitle: "Edit model",
     addTitle: "Add a model",
-    description:
-      "Pick the provider model and the project. The call name is filled from the provider id. Saving publishes it, so an app can send that name.",
+    addDescription:
+      "Pick the provider model. The call name is filled from the provider id. This saves the model for the organization. It is not published on a project yet.",
+    editDescription:
+      "The call name is what an app sends. Choose the projects whose keys should call it.",
     providerLabel: "Provider",
     selectProvider: "Select a provider",
     priceInputLabel: "Input price",
@@ -79,9 +81,10 @@ export const models = {
     searchModelHint:
       "A search deployment is locked to search.query and this engine id. Saving publishes the call name for POST /v1/search/{name}.",
     yourNamePlaceholder: "Adeeb model",
-    projectLabel: "Project",
-    projectHint: "Keys in this project can call this name.",
-    selectProject: "Select a project",
+    projectLabel: "Projects",
+    projectHint:
+      "Optional. A key can call this name only when the name is published on the key's project. Leave this empty to save the model without publishing it.",
+    selectProject: "No projects yet",
     capabilityLabel: "Used for",
     checkModel: "Check model",
     cancel: "Cancel",
@@ -91,7 +94,9 @@ export const models = {
     modelSection: "Model",
     modelSectionHint: "Pick the id the provider documents. Prices fill in when the public list knows them.",
     callSection: "How apps call it",
-    callSectionHint: "Saving publishes this name on the project you pick.",
+    callSectionHint:
+      "The call name belongs to the model. Choose the projects that should answer it. Leave projects empty to keep the name unpublished.",
+    callSectionAddHint: "Apps send this name. The model is not published on a project until you edit it.",
   },
   bulk: {
     hint: "Tick every model you want from this provider. Each one is saved with its call name and price. Models already added stay listed and cannot be selected again.",

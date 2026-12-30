@@ -73,7 +73,7 @@ type Draft = {
   providerModel: string;
   alias: string;
   aliasTouched: boolean;
-  projectId: string;
+  projectIds: string[];
   capability: Capability;
   inputUsd: string;
   outputUsd: string;
@@ -124,10 +124,6 @@ function publishedNames(deployment: Deployment, routes: Route[]): string[] {
   return [...new Set(names)];
 }
 
-function soleProjectId(projects: { id: string }[]): string {
-  return projects.length === 1 ? (projects[0]?.id ?? "") : "";
-}
-
 function resolvedAlias(draft: Draft, provider: string | undefined): string {
   const typed = draft.alias.trim();
   if (typed) {
@@ -142,38 +138,42 @@ function resolvedAlias(draft: Draft, provider: string | undefined): string {
   return "";
 }
 
-function ownedProject(deployment: Deployment, routes: Route[]): string {
+function publishedProjects(deployment: Deployment, routes: Route[]): string[] {
   if (!deployment.alias) {
-    return "";
+    return [];
   }
-  const matches = routes.filter(
-    (item) =>
-      item.public_model === deployment.alias &&
-      item.targets.some((target) => target.deployment_id === deployment.id),
-  );
-  const sole = matches.find((item) => item.targets.length === 1);
-  return (sole ?? matches[0])?.project_id ?? "";
+  return routes
+    .filter(
+      (item) =>
+        item.public_model === deployment.alias &&
+        item.targets.some((target) => target.deployment_id === deployment.id),
+    )
+    .map((item) => item.project_id);
+}
+
+function sameIds(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  const a = [...left].sort();
+  const b = [...right].sort();
+  return a.every((id, index) => id === b[index]);
 }
 
 function shouldPublish(
   draft: Draft,
   deployment: Deployment | undefined,
   routes: Route[],
-  projectId: string,
   provider: string | undefined,
 ): boolean {
-  if (draft.mode === "add" || !deployment) {
-    return resolvedAlias(draft, provider) !== "";
-  }
   const next = resolvedAlias(draft, provider);
-  const owned = ownedProject(deployment, routes);
+  if (draft.mode === "add" || !deployment) {
+    return next !== "";
+  }
   if ((deployment.alias ?? "") !== next) {
     return true;
   }
-  if (projectId && owned && projectId !== owned) {
-    return true;
-  }
-  return !deployment.alias && publishedNames(deployment, routes).length === 0;
+  return !sameIds(draft.projectIds, publishedProjects(deployment, routes));
 }
 
 function priceKey(provider: string, model: string, capability: string): string {
@@ -271,7 +271,7 @@ export function ModelFormPage() {
         providerModel: search ? (selected?.search_engine ?? "") : "",
         alias: search ? suggestedCallName(selected?.search_engine ?? "") : "",
         aliasTouched: false,
-        projectId: soleProjectId(projects),
+        projectIds: [],
         capability: search ? "search.query" : "text.chat",
         typedModel: false,
         ...priceDraft(undefined),
@@ -293,7 +293,7 @@ export function ModelFormPage() {
           ? suggestedCallName(deployment.provider_model, providers.get(deployment.credential_id)?.provider)
           : ""),
       aliasTouched: false,
-      projectId: ownedProject(deployment, routes.data ?? []) || soleProjectId(projects),
+      projectIds: publishedProjects(deployment, routes.data ?? []),
       capability: asCapability(deployment.capability),
       typedModel: false,
       ...priceDraft(
@@ -375,7 +375,7 @@ export function ModelFormPage() {
     runProbe(key, credentialId, model, capability, false);
   }
 
-  async function saveMany(draft: Draft, provider: string | undefined, projectId: string) {
+  async function saveMany(draft: Draft, provider: string | undefined) {
     const catalogModels = catalog.data?.models ?? [];
     const chosen = catalogModels.filter((model) => picked.includes(model.id));
     const reserved = new Set<string>();
@@ -419,7 +419,6 @@ export function ModelFormPage() {
           capability,
           price,
           alias,
-          project_id: projectId,
         });
       } catch (err) {
         failedIds.add(model.id);
@@ -445,7 +444,6 @@ export function ModelFormPage() {
     }
     setFormError(null);
     const provider = providers.get(draft.credentialId)?.provider;
-    const projectId = draft.projectId || soleProjectId(projects);
     const many =
       draft.mode === "add" &&
       !oneAtATime &&
@@ -455,16 +453,12 @@ export function ModelFormPage() {
       if (picked.length === 0) {
         return;
       }
-      if (!projectId) {
-        setFormError(projects.length === 0 ? TEXT.models.noProject : TEXT.models.chooseProject);
-        return;
-      }
-      void saveMany(draft, provider, projectId);
+      void saveMany(draft, provider);
       return;
     }
     const alias = resolvedAlias(draft, provider);
     const deployment = (deployments.data ?? []).find((item) => item.id === draft.deploymentId);
-    const publish = shouldPublish(draft, deployment, routes.data ?? [], projectId, provider);
+    const publish = shouldPublish(draft, deployment, routes.data ?? [], provider);
     if (publish && illegalCallName(alias)) {
       setFormError(TEXT.models.needCallName);
       return;
@@ -472,10 +466,6 @@ export function ModelFormPage() {
     const taken = publish ? nameTaken(alias, draft.deploymentId, deployments.data ?? [], routes.data ?? []) : null;
     if (taken) {
       setFormError(taken);
-      return;
-    }
-    if (publish && !projectId) {
-      setFormError(projects.length === 0 ? TEXT.models.noProject : TEXT.models.chooseProject);
       return;
     }
     const priced = pricePayload(draft);
@@ -489,7 +479,9 @@ export function ModelFormPage() {
       provider_model: search ? (selected?.search_engine ?? "") : draft.providerModel.trim(),
       capability: search ? ("search.query" as const) : draft.capability,
       price: priced.price,
-      ...(publish ? { alias, project_id: projectId } : {}),
+      ...(publish
+        ? { alias, project_ids: draft.mode === "add" ? [] : draft.projectIds }
+        : {}),
     };
     if (draft.mode === "add") {
       createDeployment.mutate(
@@ -513,6 +505,13 @@ export function ModelFormPage() {
   const many =
     draft?.mode === "add" && !oneAtATime && providerKind !== "search" && catalogModels.length > 0;
   const title = mode === "edit" ? TEXT.models.dialog.editTitle : TEXT.models.dialog.addTitle;
+  const description = mode === "edit" ? TEXT.models.dialog.editDescription : TEXT.models.dialog.addDescription;
+  const bulkCheck =
+    many && picked.length > 0
+      ? catalogModels.find((model) => model.id === picked[picked.length - 1])
+      : undefined;
+  const checkModelId = many ? (bulkCheck?.id ?? "") : (draft?.providerModel.trim() ?? "");
+  const checkCapability = many ? asCapability(bulkCheck?.capability ?? "") : (draft?.capability ?? "text.chat");
   const savedModels = new Set(
     (deployments.data ?? [])
       .filter((deployment) => deployment.credential_id === draft?.credentialId)
@@ -525,7 +524,7 @@ export function ModelFormPage() {
         <Link className="text-sm text-muted-foreground underline-offset-4 hover:underline" to={listPath}>
           {TEXT.models.backToModels}
         </Link>
-        <PageHeader title={title} description={TEXT.models.dialog.description} />
+        <PageHeader title={title} description={description} />
       </div>
 
       {credentials.error ? <ErrorBanner message={credentials.error} onRetry={credentials.reload} /> : null}
@@ -712,10 +711,13 @@ export function ModelFormPage() {
             </Card>
           ) : null}
 
+          {many && draft.mode === "add" ? null : (
           <Card variant="outline" animated={false} className="overflow-visible">
             <CardHeader>
               <CardTitle>{TEXT.models.dialog.callSection}</CardTitle>
-              <CardDescription>{TEXT.models.dialog.callSectionHint}</CardDescription>
+              <CardDescription>
+                {draft.mode === "edit" ? TEXT.models.dialog.callSectionHint : TEXT.models.dialog.callSectionAddHint}
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {many ? null : (
@@ -737,28 +739,25 @@ export function ModelFormPage() {
                 />
               </Field>
               )}
-              {projects.length === 0 ? <p className="text-sm text-muted-foreground">{TEXT.models.noProject}</p> : null}
-              {projects.length > 1 ? (
-                <Field id="deployment-project" label={TEXT.models.dialog.projectLabel} hint={TEXT.models.dialog.projectHint}>
-                  <Combobox
-                    id="deployment-project"
-                    options={[
-                      { value: "", label: TEXT.models.dialog.selectProject },
-                      ...projects.map((project) => ({ value: project.id, label: project.name })),
-                    ]}
-                    value={draft.projectId}
-                    placeholder={TEXT.models.dialog.selectProject}
-                    searchPlaceholder={TEXT.common.search}
-                    emptyMessage={TEXT.common.noMatch}
-                    onValueChange={(next) => patchDraft({ projectId: next })}
-                  />
-                </Field>
+              {draft.mode === "edit" ? (
+              <Field id="deployment-projects" label={TEXT.models.dialog.projectLabel} hint={TEXT.models.dialog.projectHint}>
+                <MultiCombobox
+                  id="deployment-projects"
+                  options={projects.map((project) => ({ value: project.id, label: project.name }))}
+                  values={draft.projectIds}
+                  placeholder={projects.length === 0 ? TEXT.models.noProject : TEXT.models.dialog.selectProject}
+                  searchPlaceholder={TEXT.common.search}
+                  emptyMessage={TEXT.common.noMatch}
+                  onValuesChange={(projectIds) => patchDraft({ projectIds })}
+                />
+              </Field>
               ) : null}
               {draft.alias.trim() && draft.deploymentId ? (
                 <AliasReplaceNote alias={draft.alias} deploymentId={draft.deploymentId} routes={routes.data ?? []} />
               ) : null}
             </CardContent>
           </Card>
+          )}
 
           {formError ? <FormError><span className="whitespace-pre-line">{formError}</span></FormError> : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -766,8 +765,8 @@ export function ModelFormPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={checkingKey === "draft" || !draft.credentialId || !draft.providerModel.trim()}
-                onClick={() => runCheck("draft", draft.credentialId, draft.providerModel, draft.capability)}
+                disabled={checkingKey === "draft" || !draft.credentialId || !checkModelId}
+                onClick={() => runCheck("draft", draft.credentialId, checkModelId, checkCapability)}
               >
                 {checkingKey === "draft" ? TEXT.models.checking : TEXT.models.dialog.checkModel}
               </Button>

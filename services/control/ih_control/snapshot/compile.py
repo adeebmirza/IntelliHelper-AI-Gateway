@@ -26,6 +26,7 @@ from ih_control.db.models import (
     RoutePolicyTarget,
     Team,
     VirtualKey,
+    VirtualKeyProject,
 )
 from ih_control.providers.catalog import ProviderInputError, protocol_family
 from ih_control.snapshot.models import Snapshot
@@ -154,6 +155,12 @@ def compile_snapshot(
             }
         )
 
+    grants: dict[bytes, list[uuid.UUID]] = {}
+    for grant in db.scalars(
+        select(VirtualKeyProject).order_by(VirtualKeyProject.position, VirtualKeyProject.project_id)
+    ).all():
+        grants.setdefault(bytes(grant.key_id), []).append(grant.project_id)
+
     compiled_keys = []
     for key in virtual_keys:
         project = project_by_id.get(key.project_id)
@@ -162,6 +169,17 @@ def compile_snapshot(
         expected = _prefix(project.environment)
         if key.key_prefix != expected:
             raise CompileError("prefix")
+        granted = grants.get(bytes(key.id))
+        if not granted or granted[0] != key.project_id:
+            raise CompileError("scope")
+        compiled_project_ids: list[str] = []
+        for project_id in granted:
+            granted_project = project_by_id.get(project_id)
+            if granted_project is None or granted_project.org_id != key.org_id:
+                raise CompileError("scope")
+            if key.key_prefix != _prefix(granted_project.environment):
+                raise CompileError("prefix")
+            compiled_project_ids.append(str(project_id))
         secret_hash = bytes(key.secret_hash)
         if len(secret_hash) != 32:
             raise CompileError("secret_hash")
@@ -172,6 +190,7 @@ def compile_snapshot(
                 "org_id": str(key.org_id),
                 "team_id": str(key.team_id),
                 "project_id": str(key.project_id),
+                "project_ids": compiled_project_ids,
                 "prefix": key.key_prefix,
                 "secret_hash_b64": b64_encode(secret_hash),
                 "model_allowlist": allow,

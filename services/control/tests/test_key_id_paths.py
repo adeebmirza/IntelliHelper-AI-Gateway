@@ -52,6 +52,13 @@ def _insert_virtual_key(runtime, key_id, me, org_id, team_id, project_id) -> Non
                 "created_by": me["id"],
             },
         )
+        conn.execute(
+            text(
+                "insert into virtual_key_projects (key_id, project_id, position) "
+                "values (:id, :project, 0)"
+            ),
+            {"id": key_id, "project": project_id},
+        )
 
 
 def _insert_admin_key(runtime, key_id, me, org_id) -> None:

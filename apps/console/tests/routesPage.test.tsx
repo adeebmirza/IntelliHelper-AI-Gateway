@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 
 import { RoutesPage } from "../src/pages/RoutesPage";
 import { renderWithSession } from "./query";
@@ -88,7 +89,11 @@ afterEach(() => {
 
 describe("routes page", () => {
   it("marks a reserved capability as not available", async () => {
-    renderWithSession(<RoutesPage />);
+    renderWithSession(
+      <MemoryRouter>
+        <RoutesPage />
+      </MemoryRouter>,
+    );
 
     expect(await screen.findByRole("heading", { name: "Routes" })).toBeInTheDocument();
     const row = await screen.findByRole("row", { name: /vision\.ocr/ });
@@ -98,7 +103,11 @@ describe("routes page", () => {
 
   it("says a reserved capability is not available in the editor", async () => {
     const user = userEvent.setup();
-    renderWithSession(<RoutesPage />);
+    renderWithSession(
+      <MemoryRouter>
+        <RoutesPage />
+      </MemoryRouter>,
+    );
 
     await user.click(await screen.findByRole("button", { name: "Add route" }));
     const select = await screen.findByLabelText("Capability");

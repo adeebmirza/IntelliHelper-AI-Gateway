@@ -40,6 +40,7 @@ function key(id: string, name: string): KeyMeta {
     id,
     name,
     prefix: "ih_live",
+    project_ids: ["proj-alpha"],
     expires_at: null,
     model_allowlist: null,
     created_at: "2026-01-01T00:00:00Z",

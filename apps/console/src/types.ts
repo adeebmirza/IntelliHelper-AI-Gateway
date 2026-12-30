@@ -168,6 +168,7 @@ export interface KeyMeta {
   id: string;
   name: string;
   prefix: string;
+  project_ids: string[];
   expires_at: string | null;
   model_allowlist: string[] | null;
   created_at: string;

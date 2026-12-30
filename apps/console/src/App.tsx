@@ -17,12 +17,16 @@ const LogsPage = lazy(() => import("./pages/LogsPage").then((m) => ({ default: m
 const ModelsPage = lazy(() => import("./pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
 const ModelFormPage = lazy(() => import("./pages/ModelFormPage").then((m) => ({ default: m.ModelFormPage })));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
+const ProjectDetailPage = lazy(() =>
+  import("./pages/ProjectDetailPage").then((m) => ({ default: m.ProjectDetailPage })),
+);
 const ProvidersPage = lazy(() => import("./pages/ProvidersPage").then((m) => ({ default: m.ProvidersPage })));
 const RoutesPage = lazy(() => import("./pages/RoutesPage").then((m) => ({ default: m.RoutesPage })));
 const SearchToolsPage = lazy(() =>
   import("./pages/SearchToolsPage").then((m) => ({ default: m.SearchToolsPage })),
 );
 const TeamsPage = lazy(() => import("./pages/TeamsPage").then((m) => ({ default: m.TeamsPage })));
+const TeamDetailPage = lazy(() => import("./pages/TeamDetailPage").then((m) => ({ default: m.TeamDetailPage })));
 const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })));
 
 function Page({ children }: { children: ReactNode }) {
@@ -82,7 +86,9 @@ export function App() {
             }
           >
             <Route index element={<HomePage />} />
+            <Route path="teams/:teamId" element={<TeamDetailPage />} />
             <Route path="teams" element={<TeamsPage />} />
+            <Route path="projects/:projectId" element={<ProjectDetailPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="keys" element={<KeysPage />} />
             <Route path="providers" element={<ProvidersPage />} />

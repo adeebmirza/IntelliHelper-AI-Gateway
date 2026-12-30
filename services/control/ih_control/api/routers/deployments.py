@@ -69,7 +69,7 @@ def create_deployment(
     db.add(row)
     _flush(db)
     if body.alias is not None and body.alias.strip():
-        _apply_alias(db, row, body.alias, body.project_id, actor)
+        _apply_alias(db, row, body.alias, list(body.project_ids), actor)
     if body.price is not None:
         _save_model_price(
             db,
@@ -106,12 +106,14 @@ def patch_deployment(
         _forbid()
     _need(actor, "deployment.write", row.org_id)
     changing_alias = "alias" in body.model_fields_set
+    changing_projects = "project_ids" in body.model_fields_set
     changing_price = "price" in body.model_fields_set and body.price is not None
     if (
         body.enabled is None
         and body.provider_model is None
         and body.capability is None
         and not changing_alias
+        and not changing_projects
         and not changing_price
     ):
         raise HTTPException(status_code=400, detail="empty")
@@ -135,8 +137,10 @@ def patch_deployment(
     if credential is None:
         _forbid()
     _guard_search_deployment(credential, row.provider_model, row.capability)
-    if changing_alias:
-        _apply_alias(db, row, body.alias, body.project_id, actor)
+    if changing_alias or changing_projects:
+        alias = body.alias if changing_alias else row.alias
+        publish = list(body.project_ids or []) if changing_projects else None
+        _apply_alias(db, row, alias, publish, actor)
     if changing_price:
         _save_model_price(
             db,

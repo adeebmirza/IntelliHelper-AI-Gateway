@@ -294,11 +294,31 @@ def _project_json(project: Project) -> dict:
         "ip_allowlist": [str(item) for item in (project.ip_allowlist or [])],
     }
 
-def _key_json(key: VirtualKey) -> dict:
+def _key_project_ids(db: Session, key: VirtualKey) -> list[str]:
+    from ih_control.db.models import VirtualKeyProject
+
+    rows = db.scalars(
+        select(VirtualKeyProject)
+        .where(VirtualKeyProject.key_id == key.id)
+        .order_by(VirtualKeyProject.position, VirtualKeyProject.project_id)
+    ).all()
+    return [str(row.project_id) for row in rows]
+
+
+def _grant_key_projects(db: Session, key: VirtualKey, project_ids: list[uuid.UUID]) -> None:
+    from ih_control.db.models import VirtualKeyProject
+
+    for position, project_id in enumerate(project_ids):
+        db.add(VirtualKeyProject(key_id=key.id, project_id=project_id, position=position))
+    _flush(db)
+
+
+def _key_json(db: Session, key: VirtualKey) -> dict:
     return {
         "id": b64_encode(bytes(key.id)),
         "name": key.name,
         "prefix": key.key_prefix,
+        "project_ids": _key_project_ids(db, key),
         "expires_at": _iso(key.expires_at),
         "model_allowlist": None if key.model_allowlist is None else list(key.model_allowlist),
         "created_at": _iso(key.created_at),
@@ -488,14 +508,14 @@ def _apply_alias(
     db: Session,
     deployment: Deployment,
     raw: str | None,
-    project_id: uuid.UUID | None,
+    publish_to: list[uuid.UUID] | None,
     actor: Actor,
 ) -> None:
     def ensure(owner: uuid.UUID) -> None:
         _project(db, actor, owner, "policy.write", production="policy.write_production")
 
     try:
-        apply_call_name(db, deployment, raw, project_id, ensure)
+        apply_call_name(db, deployment, raw, publish_to, ensure)
     except AliasError as err:
         _raise_alias(err)
 

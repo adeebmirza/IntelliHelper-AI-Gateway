@@ -36,7 +36,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui-kit/components/ui/dialog";
-import { Combobox } from "../ui-kit/components/ui/combobox";
+import { Combobox, MultiCombobox } from "../ui-kit/components/ui/combobox";
 import { Input } from "../ui-kit/components/ui/input";
 import {
   Table,
@@ -175,6 +175,10 @@ export function KeysPage() {
   const queryClient = useQueryClient();
   const [projectId, setProjectId] = useState(ALL_KEYS);
   const [issueProjectId, setIssueProjectId] = useState("");
+  const [scope, setScope] = useState<"projects" | "teams" | "all">("projects");
+  const [pickedProjects, setPickedProjects] = useState<string[]>([]);
+  const [pickedTeams, setPickedTeams] = useState<string[]>([]);
+  const [environment, setEnvironment] = useState<"" | "development" | "production">("");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [expiresOn, setExpiresOn] = useState("");
@@ -250,11 +254,24 @@ export function KeysPage() {
     projectLabel: selected?.label ?? "",
   }));
   const projectLabels = new Map(options.map((option) => [option.project.id, option.label]));
-  const allRows: KeyRow[] = (catalog.data?.keys ?? []).map((entry) => ({
-    key: entry.key,
-    projectId: entry.project.id,
-    projectLabel: projectLabels.get(entry.project.id) ?? entry.project.name,
-  }));
+  const seenKeys = new Set<string>();
+  const allRows: KeyRow[] = [];
+  for (const entry of catalog.data?.keys ?? []) {
+    if (seenKeys.has(entry.key.id)) {
+      continue;
+    }
+    seenKeys.add(entry.key.id);
+    const ids = entry.key.project_ids;
+    const projectId = ids[0];
+    if (!projectId) {
+      continue;
+    }
+    allRows.push({
+      key: entry.key,
+      projectId,
+      projectLabel: ids.map((id) => projectLabels.get(id) ?? id).join(", "),
+    });
+  }
   const rows = viewingAll ? allRows : projectRows;
   const selectedActive = activeCount(projectRows.map((row) => row.key));
   const projectsWithActiveKeys = new Set(
@@ -270,18 +287,37 @@ export function KeysPage() {
   });
   const formProjectId = editing ? editing.projectId : viewingAll ? issueProjectId : selectedId;
   const formOption = options.find((option) => option.project.id === formProjectId) ?? null;
+  const scopePool = creatable.filter((option) => {
+    if (editing) {
+      return option.project.id === editing.projectId;
+    }
+    if (scope === "teams") {
+      return pickedTeams.includes(option.project.team_id);
+    }
+    if (scope === "all") {
+      return true;
+    }
+    const ids = pickedProjects.length > 0 ? pickedProjects : formProjectId ? [formProjectId] : [];
+    return ids.includes(option.project.id);
+  });
+  const coveredEnvironments = [...new Set(scopePool.map((option) => option.project.environment))];
+  const needsEnvironment = !editing && coveredEnvironments.length > 1;
+  const covered =
+    needsEnvironment && environment !== ""
+      ? scopePool.filter((option) => option.project.environment === environment)
+      : scopePool;
   const formCanBudget = canBudgetFor(formOption);
   const formCanModels = editing ? canCreateFor(formOption) : true;
   const publishedModels = [
     ...new Set(
       (routes.data ?? [])
-        .filter((route) => route.project_id === formProjectId)
+        .filter((route) => covered.some((option) => option.project.id === route.project_id))
         .map((route) => route.public_model),
     ),
   ].sort((left, right) => left.localeCompare(right));
   const hintByName = new Map<string, string>();
   for (const route of routes.data ?? []) {
-    if (route.project_id !== formProjectId) {
+    if (!covered.some((option) => option.project.id === route.project_id)) {
       continue;
     }
     const deployment = (deployments.data ?? []).find(
@@ -311,6 +347,10 @@ export function KeysPage() {
     const fallback = viewingAll ? (creatable[0]?.project.id ?? "") : selectedId;
     setEditing(null);
     setIssueProjectId(fallback);
+    setScope("projects");
+    setPickedProjects(fallback ? [fallback] : []);
+    setPickedTeams([]);
+    setEnvironment("");
     setSelectedModels([]);
     setModelQuery("");
     setMonthlyLimit("");
@@ -372,8 +412,12 @@ export function KeysPage() {
 
   function create(event: SubmitEvent) {
     event.preventDefault();
-    const targetId = viewingAll ? issueProjectId : selectedId;
-    if (!targetId) {
+    const issuing = covered.filter(
+      (option) => !needsEnvironment || option.project.environment === environment,
+    );
+    const targetId = issuing[0]?.project.id ?? "";
+    if (!targetId || (needsEnvironment && environment === "")) {
+      setFormError(needsEnvironment ? TEXT.keys.dialog.mixedEnvironment : TEXT.keys.createProjectFirst);
       return;
     }
     setFormError(null);
@@ -385,6 +429,10 @@ export function KeysPage() {
         name,
         expires_at: expiresOn ? new Date(`${expiresOn}T00:00:00Z`).toISOString() : null,
         model_allowlist: allowlist,
+        scope,
+        projectIds: issuing.map((option) => option.project.id),
+        teamIds: pickedTeams,
+        environment: environment === "" ? null : environment,
       },
       {
         onSuccess: (created) => {
@@ -624,24 +672,95 @@ export function KeysPage() {
                 <Input id="key-edit-name" value={editing.key.name} disabled />
               </Field>
             ) : null}
-            {!editing && viewingAll ? (
-              <Field id="key-issue-project" label={TEXT.keys.projectLabel}>
-                <Combobox
-                  id="key-issue-project"
-                  options={creatable.map((option) => ({
-                    value: option.project.id,
-                    label: option.label,
-                  }))}
-                  value={issueProjectId}
-                  placeholder={TEXT.keys.projectLabel}
-                  searchPlaceholder={TEXT.common.search}
-                  emptyMessage={TEXT.common.noMatch}
-                  onValueChange={(next) => {
-                    setIssueProjectId(next);
-                    setSelectedModels([]);
-                  }}
-                />
-              </Field>
+            {!editing ? (
+              <>
+                <Field id="key-scope" label={TEXT.keys.dialog.scopeLabel}>
+                  <Combobox
+                    id="key-scope"
+                    options={[
+                      { value: "projects", label: TEXT.keys.dialog.scopeProjects },
+                      { value: "teams", label: TEXT.keys.dialog.scopeTeams },
+                      { value: "all", label: TEXT.keys.dialog.scopeAll },
+                    ]}
+                    value={scope}
+                    searchPlaceholder={TEXT.common.search}
+                    emptyMessage={TEXT.common.noMatch}
+                    onValueChange={(next) => {
+                      if (next === "projects" || next === "teams" || next === "all") {
+                        setScope(next);
+                        setSelectedModels([]);
+                      }
+                    }}
+                  />
+                </Field>
+                {scope === "projects" ? (
+                  <Field id="key-projects" label={TEXT.keys.projectLabel} hint={TEXT.keys.dialog.scopeProjectsHint}>
+                    <MultiCombobox
+                      id="key-projects"
+                      options={creatable.map((option) => ({
+                        value: option.project.id,
+                        label: option.label,
+                      }))}
+                      values={pickedProjects}
+                      placeholder={TEXT.keys.projectLabel}
+                      searchPlaceholder={TEXT.common.search}
+                      emptyMessage={TEXT.common.noMatch}
+                      onValuesChange={(next) => {
+                        setPickedProjects(next);
+                        setIssueProjectId(next[0] ?? "");
+                        setSelectedModels([]);
+                      }}
+                    />
+                  </Field>
+                ) : null}
+                {scope === "teams" ? (
+                  <Field id="key-teams" label={TEXT.keys.dialog.scopeTeams} hint={TEXT.keys.dialog.scopeTeamsHint}>
+                    <MultiCombobox
+                      id="key-teams"
+                      options={(teams.data ?? []).map((entry) => ({
+                        value: entry.team.id,
+                        label: entry.team.name,
+                      }))}
+                      values={pickedTeams}
+                      placeholder={TEXT.keys.dialog.scopeTeams}
+                      searchPlaceholder={TEXT.common.search}
+                      emptyMessage={TEXT.common.noMatch}
+                      onValuesChange={(next) => {
+                        setPickedTeams(next);
+                        setSelectedModels([]);
+                      }}
+                    />
+                  </Field>
+                ) : null}
+                {scope === "all" ? (
+                  <TypographyMuted>{TEXT.keys.dialog.scopeAllHint}</TypographyMuted>
+                ) : null}
+                {needsEnvironment ? (
+                  <Field
+                    id="key-environment"
+                    label={TEXT.keys.dialog.environmentLabel}
+                    hint={TEXT.keys.dialog.environmentHint}
+                  >
+                    <Combobox
+                      id="key-environment"
+                      options={[
+                        { value: "development", label: TEXT.keys.dialog.environmentDevelopment },
+                        { value: "production", label: TEXT.keys.dialog.environmentProduction },
+                      ]}
+                      value={environment}
+                      placeholder={TEXT.keys.dialog.environmentLabel}
+                      searchPlaceholder={TEXT.common.search}
+                      emptyMessage={TEXT.common.noMatch}
+                      onValueChange={(next) => {
+                        if (next === "development" || next === "production") {
+                          setEnvironment(next);
+                          setSelectedModels([]);
+                        }
+                      }}
+                    />
+                  </Field>
+                ) : null}
+              </>
             ) : null}
             {editing ? null : (
               <Field

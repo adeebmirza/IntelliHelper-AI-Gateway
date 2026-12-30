@@ -149,13 +149,15 @@ def apply_call_name(
     db: Session,
     deployment: Deployment,
     raw: str | None,
-    project_id: uuid.UUID | None,
+    publish_to: list[uuid.UUID] | None,
     ensure_project: Callable[[uuid.UUID], None],
 ) -> None:
     """Give this deployment one call name, or clear it back to the provider id.
 
-    Other routes stop targeting the deployment, so the name cannot also reach
-    a second model and this model cannot also answer under a second name.
+    `publish_to` is the projects that should answer this name. None means this
+    call is not changing that set. An empty list saves the name and publishes
+    it nowhere. Other routes stop targeting the deployment, so the name cannot
+    also reach a second model and this model cannot also answer under a second name.
     """
     name = None if raw is None or not raw.strip() else normalize_call_name(raw)
     if deployment.capability not in CATALOG:
@@ -163,11 +165,11 @@ def apply_call_name(
     lock_call_names(db, deployment.org_id)
 
     projects = db.scalars(select(Project).where(Project.org_id == deployment.org_id)).all()
-    project_ids = {project.id for project in projects}
+    org_project_ids = {project.id for project in projects}
     policies = []
-    if project_ids:
+    if org_project_ids:
         policies = list(
-            db.scalars(select(RoutePolicy).where(RoutePolicy.project_id.in_(project_ids))).all()
+            db.scalars(select(RoutePolicy).where(RoutePolicy.project_id.in_(org_project_ids))).all()
         )
     grouped = targets_by_policy(db, [policy.id for policy in policies])
     for policy in policies:
@@ -185,13 +187,12 @@ def apply_call_name(
         for policy in policies
         if tuple(target.deployment_id for target in grouped[policy.id]) == (deployment.id,)
     ]
-    if name is not None and project_id is not None and project_id not in project_ids:
-        raise AliasError("project")
-    if name is not None and project_id is None and not exclusive:
-        raise AliasError("project")
-    touched = {policy.project_id for policy in exclusive}
-    if name is not None and project_id is not None:
-        touched.add(project_id)
+    if name is None or publish_to is None:
+        touched = {policy.project_id for policy in exclusive}
+    else:
+        if any(project not in org_project_ids for project in publish_to):
+            raise AliasError("project")
+        touched = set(publish_to)
     if name is not None:
         conflict = claim_conflict(
             name,

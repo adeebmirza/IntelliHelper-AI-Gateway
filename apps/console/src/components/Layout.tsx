@@ -90,7 +90,11 @@ export function Layout() {
       (link) => !link.permission || Boolean(me && orgId && allowsAnyTeam(me, link.permission, orgId)),
     ),
   })).filter((group) => group.links.length > 0);
-  const current = groups.flatMap((group) => group.links).find((link) => link.to === location.pathname);
+  const current = groups.flatMap((group) => group.links).find((link) =>
+    link.to === "/"
+      ? location.pathname === "/"
+      : location.pathname === link.to || location.pathname.startsWith(`${link.to}/`),
+  );
 
   return (
     <SidebarProvider>

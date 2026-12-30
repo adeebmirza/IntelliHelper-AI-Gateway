@@ -1,4 +1,5 @@
 import { useState, type SubmitEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { ModelLogo } from "../components/ModelLogo";
 import { PageHeader } from "../components/PageHeader";
@@ -14,7 +15,7 @@ import {
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
 import { capabilityLabel, strategyLabel } from "../lib/labels";
-import { allows } from "../rbac";
+import { canWritePolicy } from "../rbac";
 import { useSession } from "../session";
 import {
   asCapability,
@@ -56,7 +57,8 @@ const EMPTY_TARGET: TargetDraft = { deployment_id: "", weight: 1 };
 
 export function RoutesPage() {
   const { me, orgId } = useSession();
-  const [projectFilter, setProjectFilter] = useState("");
+  const [params] = useSearchParams();
+  const [projectFilter, setProjectFilter] = useState(params.get("project") ?? "");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -91,21 +93,7 @@ export function RoutesPage() {
   );
 
   function canWriteProject(project: Project): boolean {
-    return Boolean(
-      me &&
-        orgId &&
-        allows(me, "policy.write", {
-          orgId,
-          teamId: project.team_id,
-          environment: project.environment,
-        }) &&
-        (project.environment !== "production" ||
-          allows(me, "policy.write_production", {
-            orgId,
-            teamId: project.team_id,
-            environment: project.environment,
-          })),
-    );
+    return Boolean(me && orgId && canWritePolicy(me, orgId, project.team_id, project.environment));
   }
 
   const canWrite = selected ? canWriteProject(selected) : false;
