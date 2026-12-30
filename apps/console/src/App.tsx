@@ -15,6 +15,7 @@ const JoinPage = lazy(() => import("./pages/JoinPage").then((m) => ({ default: m
 const LoginPage = lazy(() => import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 const LogsPage = lazy(() => import("./pages/LogsPage").then((m) => ({ default: m.LogsPage })));
 const ModelsPage = lazy(() => import("./pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
+const ModelFormPage = lazy(() => import("./pages/ModelFormPage").then((m) => ({ default: m.ModelFormPage })));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
 const ProvidersPage = lazy(() => import("./pages/ProvidersPage").then((m) => ({ default: m.ProvidersPage })));
 const RoutesPage = lazy(() => import("./pages/RoutesPage").then((m) => ({ default: m.RoutesPage })));
@@ -86,6 +87,8 @@ export function App() {
             <Route path="keys" element={<KeysPage />} />
             <Route path="providers" element={<ProvidersPage />} />
             <Route path="search" element={<SearchToolsPage />} />
+            <Route path="models/new" element={<ModelFormPage />} />
+            <Route path="models/:deploymentId/edit" element={<ModelFormPage />} />
             <Route path="models" element={<ModelsPage />} />
             <Route path="routes" element={<RoutesPage />} />
             <Route path="limits" element={<LimitsPage />} />

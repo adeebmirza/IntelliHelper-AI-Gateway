@@ -120,7 +120,7 @@ export function Layout() {
                     <SidebarMenuItem key={link.to}>
                       <SidebarMenuButton
                         asChild
-                        active={location.pathname === link.to}
+                        active={location.pathname === link.to || (link.to !== "/" && location.pathname.startsWith(`${link.to}/`))}
                         tooltip={link.label}
                       >
                         <NavLink to={link.to} end={link.to === "/"}>
