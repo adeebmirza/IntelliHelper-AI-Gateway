@@ -18,6 +18,7 @@ mod secret;
 mod snapshot_gen;
 mod stream_usage;
 mod usage;
+mod vertex_route;
 
 pub use allowlist::{client_address, Cidr, IpAllowlist, TrustedProxies};
 pub use api_error::{
@@ -67,4 +68,8 @@ pub use usage::{
     charge_micro_usd, cost_micro_usd, event_metrics_json, metrics_json, prefer_provider,
     ApplyError, MemoryUsage, Pipeline, PriceRates, RequestMeta, SpillFile, UsageRecord,
     BODY_QUEUE_BYTES, SPILL_CAP_BYTES, USAGE_CHANNEL,
+};
+pub use vertex_route::{
+    vertex_chat_to_responses, vertex_embed_body, vertex_embed_path, vertex_embed_to_openai,
+    vertex_is_muse, vertex_muse_path, vertex_responses_to_chat, vertex_upstream_model,
 };

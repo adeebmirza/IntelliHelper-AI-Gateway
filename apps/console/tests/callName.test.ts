@@ -13,6 +13,12 @@ describe("suggestedCallName", () => {
     expect(illegalCallName(suggestedCallName("deepseek-ai/DeepSeek-V4"))).toBe(false);
   });
 
+  it("uses the bare Vertex id so the call name stays legal", () => {
+    expect(suggestedCallName("google/gemini-helium", "vertex_ai")).toBe("gemini-helium");
+    expect(suggestedCallName("meta/muse-ember-1.0", "vertex_ai")).toBe("muse-ember-1.0");
+    expect(illegalCallName(suggestedCallName("google/gemini-helium", "vertex_ai"))).toBe(false);
+  });
+
   it("replaces every reserved character, not only the first", () => {
     expect(suggestedCallName("a/b?c#d")).toBe("a b c d");
     expect(illegalCallName(suggestedCallName("a/b?c#d"))).toBe(false);

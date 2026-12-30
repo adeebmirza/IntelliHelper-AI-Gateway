@@ -9,6 +9,16 @@ from urllib.parse import urlsplit
 import httpx
 
 from ih_control.providers.google_token import TokenError, resolve_bearer
+from ih_control.providers.vertex_route import (
+    chat_to_responses,
+    embed_request,
+    embed_to_openai,
+    embed_url,
+    is_muse,
+    muse_responses_url,
+    responses_to_chat,
+    vertex_upstream_model,
+)
 from ih_control.ssrf import SsrfError, normalize_base_url
 
 _CHAT = {"text.chat", "text.completions"}
@@ -69,18 +79,39 @@ def probe_model(
     if capability == "image.generate" and generate:
         url = f"{base}/images/generations"
         payload: dict | None = {
-            "model": model,
+            "model": _wire_model(provider, model),
             "prompt": _IMAGE_PROMPT,
             "response_format": "b64_json",
             "n": 1,
         }
+    elif capability == "text.embeddings" and provider == "vertex_ai":
+        native = embed_request(model, {"input": "ping"})
+        native_url = embed_url(base, model, native[0]) if native else None
+        if native is None or native_url is None:
+            return ProbeResult(False, 0, "This Vertex URL has no embeddings path.")
+        url = native_url
+        payload = native[1]
     elif capability == "text.embeddings":
         url = f"{base}/embeddings"
-        payload = {"model": model, "input": "ping"}
+        payload = {"model": _wire_model(provider, model), "input": "ping"}
+    elif capability in _CHAT and provider == "vertex_ai" and is_muse(model):
+        muse_url = muse_responses_url(base)
+        if muse_url is None:
+            return ProbeResult(False, 0, "This Vertex URL has no Meta Responses path.")
+        url = muse_url
+        payload = chat_to_responses(
+            {
+                "model": model,
+                "messages": [{"role": "user", "content": _PING}],
+                "max_tokens": 64,
+            },
+            model,
+            probe=True,
+        )
     elif capability in _CHAT:
         url = f"{base}/chat/completions"
         payload = {
-            "model": model,
+            "model": _wire_model(provider, model),
             "messages": [{"role": "user", "content": _PING}],
             "max_tokens": 64,
         }
@@ -110,6 +141,24 @@ def probe_model(
         if hidden:
             text = text.replace(hidden, "[redacted]")
     if 200 <= response.status_code < 300:
+        if provider == "vertex_ai" and capability in _CHAT and is_muse(model):
+            text = _translated(text, lambda payload: responses_to_chat(payload, model))
+        elif provider == "vertex_ai" and capability == "text.embeddings":
+            text = _translated(text, lambda payload: embed_to_openai(payload, model))
+        if capability == "text.embeddings":
+            try:
+                embedded = json.loads(text) if text else {}
+            except json.JSONDecodeError:
+                embedded = {}
+            count = _embedding_count(embedded if isinstance(embedded, dict) else {})
+            reply = f"{count} numbers" if count else "An embedding"
+            return ProbeResult(
+                True,
+                response.status_code,
+                f"Embedding returned {reply}.",
+                "ping",
+                reply,
+            )
         if capability == "image.generate" and generate:
             image = _image_data_url(text)
             if image is None:
@@ -130,6 +179,25 @@ def probe_model(
         return ProbeResult(True, response.status_code, message, prompt, reply)
     summary, problem = _provider_problem(text[:8000], response.status_code)
     return ProbeResult(False, response.status_code, summary, error=problem)
+
+
+def _translated(text: str, convert) -> str:
+    try:
+        payload = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(payload, dict):
+        return text
+    translated = convert(payload)
+    if not isinstance(translated, dict):
+        return text
+    return json.dumps(translated)
+
+
+def _wire_model(provider: str, model: str) -> str:
+    if provider == "vertex_ai":
+        return vertex_upstream_model(model)
+    return model
 
 
 def _success_detail(capability: str, text: str) -> tuple[str | None, str | None, str]:

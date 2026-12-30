@@ -140,7 +140,7 @@ function soleProjectId(projects: { id: string }[]): string {
   return projects.length === 1 ? (projects[0]?.id ?? "") : "";
 }
 
-function resolvedAlias(draft: Draft): string {
+function resolvedAlias(draft: Draft, provider: string | undefined): string {
   const typed = draft.alias.trim();
   if (typed) {
     return typed;
@@ -149,7 +149,7 @@ function resolvedAlias(draft: Draft): string {
     return "";
   }
   if (draft.mode === "add") {
-    return suggestedCallName(draft.providerModel);
+    return suggestedCallName(draft.providerModel, provider);
   }
   return "";
 }
@@ -159,11 +159,12 @@ function shouldPublish(
   deployment: Deployment | undefined,
   routes: Route[],
   projectId: string,
+  provider: string | undefined,
 ): boolean {
   if (draft.mode === "add" || !deployment) {
-    return resolvedAlias(draft) !== "";
+    return resolvedAlias(draft, provider) !== "";
   }
-  const next = resolvedAlias(draft);
+  const next = resolvedAlias(draft, provider);
   const owned = ownedProject(deployment, routes);
   if ((deployment.alias ?? "") !== next) {
     return true;
@@ -335,7 +336,10 @@ export function ModelsPage() {
       alias:
         deployment.alias ??
         (publishedNames(deployment, routes.data ?? []).length === 0
-          ? suggestedCallName(deployment.provider_model)
+          ? suggestedCallName(
+              deployment.provider_model,
+              providers.get(deployment.credential_id)?.provider,
+            )
           : ""),
       aliasTouched: false,
       projectId: ownedProject(deployment, routes.data ?? []) || soleProjectId(projects),
@@ -443,10 +447,11 @@ export function ModelsPage() {
       return;
     }
     setFormError(null);
-    const alias = resolvedAlias(draft);
+    const provider = providers.get(draft.credentialId)?.provider;
+    const alias = resolvedAlias(draft, provider);
     const projectId = draft.projectId || soleProjectId(projects);
     const deployment = (deployments.data ?? []).find((item) => item.id === draft.deploymentId);
-    const publish = shouldPublish(draft, deployment, routes.data ?? [], projectId);
+    const publish = shouldPublish(draft, deployment, routes.data ?? [], projectId, provider);
     if (publish && illegalCallName(alias)) {
       setFormError(TEXT.models.needCallName);
       return;
@@ -730,7 +735,7 @@ export function ModelsPage() {
                       patchDraft({
                         credentialId: next,
                         providerModel,
-                        alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel) : draft.alias,
+                        alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel, selected?.provider) : draft.alias,
                         capability: search ? "search.query" : draft.mode === "add" ? "text.chat" : draft.capability,
                         typedModel: false,
                         ...(draft.mode === "add" ? priceDraft(undefined) : {}),
@@ -760,7 +765,7 @@ export function ModelsPage() {
                   onPick={(model) =>
                     patchDraft({
                       providerModel: model.id,
-                      alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(model.id) : draft.alias,
+                      alias: draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(model.id, providers.get(draft.credentialId)?.provider) : draft.alias,
                       capability: asCapability(model.capability),
                       typedModel: false,
                       inputUsd: microToUsdInput(model.input_micro_usd_per_mtok),
@@ -775,7 +780,7 @@ export function ModelsPage() {
                     patchDraft({
                       providerModel,
                       alias:
-                        draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel) : draft.alias,
+                        draft.mode === "add" && !draft.aliasTouched ? suggestedCallName(providerModel, providers.get(draft.credentialId)?.provider) : draft.alias,
                       ...(quote
                         ? {
                             inputUsd: microToUsdInput(quote.input_micro_usd_per_mtok),
@@ -834,8 +839,8 @@ export function ModelsPage() {
                 id="deployment-alias"
                 label={TEXT.models.dialog.yourNameLabel}
                 hint={
-                  suggestedCallName(draft.providerModel) &&
-                  suggestedCallName(draft.providerModel) !== draft.providerModel.trim()
+                  suggestedCallName(draft.providerModel, providers.get(draft.credentialId)?.provider) &&
+                  suggestedCallName(draft.providerModel, providers.get(draft.credentialId)?.provider) !== draft.providerModel.trim()
                     ? TEXT.models.dialog.yourNameAdjustedHint
                     : TEXT.models.dialog.yourNameHint
                 }

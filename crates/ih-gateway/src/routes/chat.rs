@@ -3,7 +3,8 @@
 //! provider model differs.
 
 use crate::body::{
-    access_log, spawn_stream, DeploymentPermit, Done, Inflight, LogIds, RespBody, StreamMeter,
+    access_log, collect_body, spawn_stream, CollectError, DeploymentPermit, Done, Inflight, LogIds,
+    RespBody, StreamMeter,
 };
 use crate::config::{presented_secret, snapshot_is_known, Lane, Published, State};
 use crate::otel::SpanHandle;
@@ -17,8 +18,10 @@ use hyper::{HeaderMap, Request, Response};
 use ih_core::{
     anthropic_upstream_sse_error, choose, classify_status, find_route, include_usage_edit,
     model_access, model_token, openai_upstream_sse_error, rate_limited, route_error, scan,
-    shaped_error, splice_edits, start_another, tpm_estimate, AttemptClass, AuthenticatedKey,
-    BreakerState, Charge, CompiledRoute, Deny, DeploymentFamily, ErrorBody, ErrorShape,
+    shaped_error, splice_edits, start_another, tpm_estimate, vertex_chat_to_responses,
+    vertex_embed_body, vertex_embed_path, vertex_embed_to_openai, vertex_is_muse, vertex_muse_path,
+    vertex_responses_to_chat, vertex_upstream_model, AttemptClass, AuthenticatedKey, BreakerState,
+    Charge, CompiledRoute, CredentialProvider, Deny, DeploymentFamily, ErrorBody, ErrorShape,
     HeaderValue, LimitScopeType, ModelAccess, OrganizationRequestBodyRetention, Pick,
     ProtocolFamily, ProviderAdapter, ProviderError, RequestMeta, RouteError, Scan, ScanError,
     TargetGate, Usage, UsageParser, UsageSource, CHAT_BODY_MAX, DEPLOYMENT_INFLIGHT,
@@ -699,8 +702,16 @@ pub async fn forward(
                 );
             }
         }
+        let vertex = lane.upstream.provider == CredentialProvider::VertexAi;
+        let muse = vertex && vertex_is_muse(&lane.provider_model);
+        let embed = vertex && capability == ih_core::Capability::TextEmbeddings;
+        let upstream_model = if vertex {
+            vertex_upstream_model(&lane.provider_model)
+        } else {
+            lane.provider_model.clone()
+        };
         let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
-        if lane.provider_model != model_owned {
+        if upstream_model != model_owned {
             let Some(span) = model_span.clone() else {
                 return fail(
                     &mut ctx,
@@ -713,7 +724,7 @@ pub async fn forward(
                     Some(inflight),
                 );
             };
-            edits.push((span, model_token(&lane.provider_model).into_bytes()));
+            edits.push((span, model_token(&upstream_model).into_bytes()));
         }
         if family == ProtocolFamily::Openai {
             if let Some((span, text)) = include_usage_edit(&bytes, &scanned) {
@@ -784,6 +795,66 @@ pub async fn forward(
                 route_error(family, kind),
                 Some(inflight),
             );
+        }
+        if muse {
+            let Some(path) = vertex_muse_path(&lane.upstream.base_path) else {
+                return fail(
+                    &mut ctx,
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::NotImplemented),
+                    Some(inflight),
+                );
+            };
+            let Some(translated) = vertex_chat_to_responses(&call.body, &lane.provider_model)
+            else {
+                return fail(
+                    &mut ctx,
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::InvalidJson),
+                    Some(inflight),
+                );
+            };
+            call.path_and_query = path;
+            call.body = Bytes::from(translated);
+            call.content_length = call.body.len() as u64;
+        }
+        if embed {
+            let Some((batch, translated)) = vertex_embed_body(&call.body, &upstream_model) else {
+                return fail(
+                    &mut ctx,
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::InvalidJson),
+                    Some(inflight),
+                );
+            };
+            let Some(path) = vertex_embed_path(&lane.upstream.base_path, &upstream_model, batch)
+            else {
+                return fail(
+                    &mut ctx,
+                    &state,
+                    &request_id,
+                    Some(&lane.upstream.deployment_id),
+                    route_name,
+                    started,
+                    route_error(family, RouteError::NotImplemented),
+                    Some(inflight),
+                );
+            };
+            call.path_and_query = path;
+            call.body = Bytes::from(translated);
+            call.content_length = call.body.len() as u64;
         }
         if call.pinned != lane.upstream.pinned || call.server_name != lane.upstream.server_name {
             return fail(
@@ -931,6 +1002,82 @@ pub async fn forward(
                 );
             }
             note_upstream(&state, &published, route_name, opened.overhead, opened.ttfb);
+            if (muse || embed) && (200..300).contains(&status) {
+                let collected = collect_body(
+                    conn,
+                    &lane.pool,
+                    opened.mode,
+                    opened.reusable,
+                    lane.upstream.idle_timeout,
+                    deadline,
+                )
+                .await;
+                let raw = match collected {
+                    Ok(raw) => raw,
+                    Err(CollectError::Timeout) => {
+                        return fail(
+                            &mut ctx,
+                            &state,
+                            &request_id,
+                            Some(&lane.upstream.deployment_id),
+                            route_name,
+                            started,
+                            route_error(family, RouteError::UpstreamTimeout),
+                            Some(inflight),
+                        );
+                    }
+                    Err(CollectError::Io | CollectError::TooLarge) => {
+                        return fail(
+                            &mut ctx,
+                            &state,
+                            &request_id,
+                            Some(&lane.upstream.deployment_id),
+                            route_name,
+                            started,
+                            route_error(family, RouteError::UpstreamConnect),
+                            Some(inflight),
+                        );
+                    }
+                };
+                let translated = if muse {
+                    vertex_responses_to_chat(&raw, &model_owned)
+                        .map(Bytes::from)
+                        .unwrap_or(raw)
+                } else {
+                    vertex_embed_to_openai(&raw, &model_owned)
+                        .map(Bytes::from)
+                        .unwrap_or(raw)
+                };
+                let (headers, body) = if muse && scanned.stream == Some(true) {
+                    (
+                        replace_header(&opened.headers, "content-type", "text/event-stream"),
+                        Bytes::from(chat_as_sse(&translated)),
+                    )
+                } else {
+                    (
+                        replace_header(&opened.headers, "content-type", "application/json"),
+                        translated,
+                    )
+                };
+                return commit_full(
+                    &mut ctx,
+                    &state,
+                    &published,
+                    route_name,
+                    &request_id,
+                    started,
+                    lane.upstream.deployment_id.clone(),
+                    opened.overhead,
+                    opened.ttfb,
+                    status,
+                    &headers,
+                    None,
+                    body,
+                    inflight,
+                    &meter,
+                    family,
+                );
+            }
             let stream = spawn_stream(
                 conn,
                 Arc::clone(&lane.pool),
@@ -1642,6 +1789,24 @@ pub(crate) fn allowlist_error(
     let client =
         peer.and_then(|peer| ih_core::client_address(peer, forwarded_for, &state.trusted_proxies));
     (!allowlist.permits(client)).then(|| shaped_error(shape, RouteError::Forbidden))
+}
+
+fn replace_header(headers: &[(String, String)], name: &str, value: &str) -> Vec<(String, String)> {
+    let mut out = headers
+        .iter()
+        .filter(|(header, _)| !header.eq_ignore_ascii_case(name))
+        .cloned()
+        .collect::<Vec<_>>();
+    out.push((name.to_string(), value.to_string()));
+    out
+}
+
+fn chat_as_sse(completion: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(completion.len() + 32);
+    out.extend_from_slice(b"data: ");
+    out.extend_from_slice(completion);
+    out.extend_from_slice(b"\n\ndata: [DONE]\n\n");
+    out
 }
 
 fn body_max(capability: ih_core::Capability) -> usize {
