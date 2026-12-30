@@ -111,7 +111,18 @@ pub async fn serve(
         }
     }
     let models = match &authed {
-        Some(key) => visible_models(&snapshot.routes, key.project_id, key.allowlist.as_deref()),
+        Some(key) => {
+            let peer = parts
+                .extensions
+                .get::<crate::server::PeerAddr>()
+                .map(|item| item.0.ip());
+            let forwarded = parts
+                .headers
+                .get("x-forwarded-for")
+                .and_then(|value| value.to_str().ok());
+            let open = chat::open_project_ids(&state, &published, key, peer, forwarded);
+            visible_models(&snapshot.routes, &open, key.allowlist.as_deref())
+        }
         None => all_models(&snapshot.routes),
     };
     let created = snapshot.compiled_at.timestamp();

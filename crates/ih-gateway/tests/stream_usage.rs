@@ -75,6 +75,7 @@ fn snapshot(mock: &str) -> (String, String) {
     "org_id": "{ORG}",
     "team_id": "{TEAM}",
     "project_id": "{PROJECT}",
+    "project_ids": ["{PROJECT}"],
     "prefix": "ihk_test_",
     "secret_hash_b64": "{secret_hash}",
     "model_allowlist": null,

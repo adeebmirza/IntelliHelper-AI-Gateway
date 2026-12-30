@@ -8,7 +8,7 @@ use bytes::Bytes;
 use http_body::Frame;
 use http_body_util::Full;
 use hyper::body::Body;
-use ih_core::{RequestMeta, Usage, UsageParser, UsageRecord, UsageSource};
+use ih_core::{RequestMeta, Usage, UsageParser, UsageRecord, UsageSource, CHAT_BODY_MAX};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -157,6 +157,50 @@ impl Drop for ChanBody {
     fn drop(&mut self) {
         if let Some(task) = self.task.take() {
             task.abort();
+        }
+    }
+}
+
+pub enum CollectError {
+    Timeout,
+    Io,
+    TooLarge,
+}
+
+/// Read one upstream body before the client sees it. Used when the bytes have
+/// to be translated, which a passthrough stream cannot do.
+pub async fn collect_body(
+    mut conn: Conn,
+    pool: &Pool,
+    mut mode: BodyMode,
+    reusable: bool,
+    idle: Duration,
+    deadline: Instant,
+) -> Result<Bytes, CollectError> {
+    let mut out = Vec::new();
+    loop {
+        if Instant::now() >= deadline {
+            return Err(CollectError::Timeout);
+        }
+        let read = conn.next_data(&mut mode);
+        match timeout(idle, read).await {
+            Ok(Ok(Some(bytes))) => {
+                if bytes.is_empty() {
+                    continue;
+                }
+                if out.len().saturating_add(bytes.len()) > CHAT_BODY_MAX {
+                    return Err(CollectError::TooLarge);
+                }
+                out.extend_from_slice(&bytes);
+            }
+            Ok(Ok(None)) => {
+                if reusable && !matches!(mode, BodyMode::Close) && conn.buf_empty() {
+                    pool.release(conn);
+                }
+                return Ok(Bytes::from(out));
+            }
+            Ok(Err(_)) => return Err(CollectError::Io),
+            Err(_) => return Err(CollectError::Timeout),
         }
     }
 }

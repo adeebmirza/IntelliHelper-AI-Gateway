@@ -1,4 +1,5 @@
 import { useState, type SubmitEvent } from "react";
+import { Link } from "react-router-dom";
 
 import { errorMessage } from "../lib/api/errors";
 import { TEXT } from "../constants";
@@ -6,7 +7,7 @@ import {
   useCreateInvitationMutation,
   useCreateTeamMutation,
   useTeamMembersQuery,
-  useTeamsQuery,
+  useTeamsWithProjectsQuery,
 } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
 import { PageHeader } from "../components/PageHeader";
@@ -61,7 +62,11 @@ export function TeamsPage() {
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [inviteAdded, setInviteAdded] = useState<string | null>(null);
 
-  const teams = queryView(useTeamsQuery(orgId));
+  const catalog = queryView(useTeamsWithProjectsQuery(orgId));
+  const teams = {
+    ...catalog,
+    data: catalog.data?.map((entry) => entry.team),
+  };
   const members = queryView(useTeamMembersQuery(memberTeamId));
   const createTeam = useCreateTeamMutation(orgId);
   const createInvitation = useCreateInvitationMutation(orgId);
@@ -171,13 +176,19 @@ export function TeamsPage() {
             <TableRow>
               <TableHead scope="col">{TEXT.teams.columns.name}</TableHead>
               <TableHead scope="col">{TEXT.teams.columns.slug}</TableHead>
+              <TableHead scope="col">{TEXT.teams.columns.projects}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody animated={false}>
-            {teams.data.map((team) => (
-              <TableRow key={team.id}>
-                <TableCell>{team.name}</TableCell>
-                <TableCell>{team.slug}</TableCell>
+            {catalog.data?.map((entry) => (
+              <TableRow key={entry.team.id}>
+                <TableCell className="font-medium">
+                  <Link className="underline-offset-4 hover:underline" to={`/teams/${entry.team.id}`}>
+                    {entry.team.name}
+                  </Link>
+                </TableCell>
+                <TableCell>{entry.team.slug}</TableCell>
+                <TableCell>{entry.projects.length}</TableCell>
               </TableRow>
             ))}
           </TableBody>

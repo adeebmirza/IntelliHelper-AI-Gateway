@@ -10,12 +10,14 @@ from ih_control.api.deps import get_db, require_actor
 from ih_control.api.schemas import (
     KeyCreate,
     KeyPatch,
+    ScopedKeyCreate,
 )
 from ih_control.api.support import (
     _audit,
     _created_by,
     _flush,
     _forbid,
+    _grant_key_projects,
     _key_json,
     _need,
     _now,
@@ -23,8 +25,10 @@ from ih_control.api.support import (
 )
 from ih_control.auth.rbac import Actor
 from ih_control.db.models import (
+    Organization,
     Project,
     VirtualKey,
+    VirtualKeyProject,
 )
 from ih_control.tokens import (
     b64_decode_path_id,
@@ -41,8 +45,9 @@ def list_keys(
     project_id: uuid.UUID, actor: Actor = Depends(require_actor), db: Session = Depends(get_db)
 ):
     project = _project(db, actor, project_id, "key.read")
-    rows = db.scalars(select(VirtualKey).where(VirtualKey.project_id == project.id)).all()
-    return [_key_json(key) for key in rows]
+    granted = select(VirtualKeyProject.key_id).where(VirtualKeyProject.project_id == project.id)
+    rows = db.scalars(select(VirtualKey).where(VirtualKey.id.in_(granted))).all()
+    return [_key_json(db, key) for key in rows]
 
 @router.post("/projects/{project_id}/keys", status_code=201)
 def create_key(
@@ -72,6 +77,10 @@ def create_key(
         )
     )
     _flush(db)
+    key = db.get(VirtualKey, key_id)
+    if key is None:
+        _forbid()
+    _grant_key_projects(db, key, [project.id])
     _audit(
         db,
         request,
@@ -86,7 +95,98 @@ def create_key(
         "id": b64_encode(key_id),
         "prefix": prefix,
         "token": format_token(prefix, key_id, secret),
+        "project_ids": [str(project.id)],
     }
+
+
+def _creatable_projects(db: Session, actor: Actor, org_id: uuid.UUID) -> list[Project]:
+    projects = db.scalars(
+        select(Project).where(Project.org_id == org_id).order_by(Project.name)
+    ).all()
+    allowed: list[Project] = []
+    for project in projects:
+        try:
+            _project(db, actor, project.id, "key.create", production="key.create_production")
+        except HTTPException:
+            continue
+        allowed.append(project)
+    return allowed
+
+
+@router.post("/orgs/{org_id}/keys", status_code=201)
+def create_scoped_key(
+    org_id: uuid.UUID,
+    body: ScopedKeyCreate,
+    request: Request,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
+    if db.get(Organization, org_id) is None:
+        _forbid()
+    allowed = _creatable_projects(db, actor, org_id)
+    allowed_ids = {project.id for project in allowed}
+    if body.scope == "projects":
+        if not body.project_ids:
+            raise HTTPException(status_code=400, detail="no_project")
+        wanted = set(body.project_ids)
+        known = set(db.scalars(select(Project.id).where(Project.org_id == org_id)).all())
+        if not wanted <= known or not wanted <= allowed_ids:
+            _forbid()
+        chosen = [project for project in allowed if project.id in wanted]
+    elif body.scope == "teams":
+        if not body.team_ids:
+            raise HTTPException(status_code=400, detail="no_project")
+        teams = set(body.team_ids)
+        chosen = [project for project in allowed if project.team_id in teams]
+    else:
+        chosen = list(allowed)
+    environments = {project.environment for project in chosen}
+    if len(environments) > 1:
+        if body.environment is None:
+            raise HTTPException(status_code=400, detail="mixed_environment")
+        chosen = [project for project in chosen if project.environment == body.environment]
+    if not chosen:
+        raise HTTPException(status_code=400, detail="no_project")
+    if len(chosen) > 64:
+        raise HTTPException(status_code=400, detail="too_many_projects")
+    chosen.sort(key=lambda project: (project.name, str(project.id)))
+    primary = chosen[0]
+    prefix = "ihk_live_" if primary.environment == "production" else "ihk_test_"
+    key_id, secret = new_id_and_secret()
+    key = VirtualKey(
+        id=key_id,
+        org_id=primary.org_id,
+        team_id=primary.team_id,
+        project_id=primary.id,
+        name=body.name,
+        key_prefix=prefix,
+        secret_hash=sha256(secret),
+        model_allowlist=body.model_allowlist,
+        expires_at=body.expires_at,
+        revoked_at=None,
+        created_by=_created_by(actor),
+        created_at=_now(),
+    )
+    db.add(key)
+    _flush(db)
+    _grant_key_projects(db, key, [project.id for project in chosen])
+    _audit(
+        db,
+        request,
+        actor,
+        action="key.create",
+        org_id=primary.org_id,
+        target_type="virtual_key",
+        target_id=b64_encode(key_id),
+        bump=True,
+    )
+    return {
+        "id": b64_encode(key_id),
+        "prefix": prefix,
+        "token": format_token(prefix, key_id, secret),
+        "project_ids": [str(project.id) for project in chosen],
+    }
+
 
 @router.patch("/keys/{key_id}")
 def patch_key(
@@ -115,7 +215,7 @@ def patch_key(
         target_id=b64_encode(bytes(key.id)),
         bump=True,
     )
-    return _key_json(key)
+    return _key_json(db, key)
 
 @router.post("/keys/{key_id}/revoke")
 def revoke_key(
@@ -144,4 +244,4 @@ def revoke_key(
             target_id=b64_encode(bytes(key.id)),
             bump=True,
         )
-    return _key_json(key)
+    return _key_json(db, key)

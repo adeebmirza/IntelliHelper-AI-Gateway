@@ -76,6 +76,7 @@ for index in range(1000):
             "org_id": "00000000-0000-0000-0000-000000000001",
             "team_id": "00000000-0000-0000-0000-000000000002",
             "project_id": "00000000-0000-0000-0000-000000000003",
+            "project_ids": ["00000000-0000-0000-0000-000000000003"],
             "prefix": "ihk_test_",
             "secret_hash_b64": base64.b64encode(hashlib.sha256(secret).digest()).decode(),
             "model_allowlist": None,

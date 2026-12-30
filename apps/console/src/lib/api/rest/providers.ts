@@ -51,7 +51,7 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         provider_model: string;
         capability: Capability;
         alias?: string | null;
-        project_id?: string | null;
+        project_ids?: string[];
         price?: TokenPrice | null;
       },
     ) =>
@@ -72,7 +72,7 @@ export function createProvidersRest({ api, apiVoid }: RestTransport) {
         provider_model: string;
         capability: Capability;
         alias?: string;
-        project_id?: string | null;
+        project_ids?: string[];
         price?: TokenPrice | null;
       },
     ) =>

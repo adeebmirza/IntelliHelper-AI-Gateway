@@ -107,6 +107,7 @@ def snapshot(path: Path, upstream: str, retention: str) -> str:
                 "org_id": ORG,
                 "team_id": TEAM,
                 "project_id": PROJECT,
+                "project_ids": [PROJECT],
                 "prefix": "ihk_test_",
                 "secret_hash_b64": base64.b64encode(hashlib.sha256(SECRET).digest()).decode(),
                 "model_allowlist": None,

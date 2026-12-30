@@ -13,6 +13,7 @@ import httpx
 
 from ih_control.providers.google_token import TokenError, resolve_bearer
 from ih_control.providers.litellm_prices import attach_litellm_prices
+from ih_control.providers.vertex_route import catalog_id, muse_models
 from ih_control.ssrf import SsrfError, normalize_base_url
 
 _MAX_MODELS = 500
@@ -35,9 +36,12 @@ def list_provider_models(
         allow_insecure=allow_insecure,
         resolve=resolve,
     )
-    return attach_litellm_prices(
+    priced = attach_litellm_prices(
         catalog, provider=provider, base_url=base_url, price_table=price_table
     )
+    if provider == "vertex_ai":
+        _finalize_vertex_catalog(priced)
+    return priced
 
 
 def _list_upstream(
@@ -135,9 +139,14 @@ def _parse(kind: str, pages: list[dict]) -> dict:
     if kind == "vertex_publisher":
         models = []
         for page in pages:
-            models.extend(parse_google_models(page))
-            models.extend(_publisher_models(page))
+            models.extend(_vertex_rows(parse_google_models(page)))
+            models.extend(_vertex_rows(_publisher_models(page)))
+        models.extend(_muse_rows())
         return _listed(models, "none", _GOOGLE_NOTE)
+    if kind == "vertex":
+        models = _vertex_rows(parse_openai_list(_merge_data(pages)))
+        models.extend(_muse_rows())
+        return _listed(models, "none", _OPENAI_NOTE)
     models = parse_openai_list(_merge_data(pages))
     note = _MANTLE_NOTE if kind == "mantle" else _OPENAI_NOTE
     return _listed(models, "none", note)
@@ -255,9 +264,51 @@ def _publisher_models(payload: dict) -> list[dict]:
         name = row.get("name")
         if not isinstance(name, str):
             continue
-        model_id = name.rsplit("/", 1)[-1]
+        model_id = catalog_id(name)
         models.append(_row(model_id, model_id, _capability(model_id, None, None), None))
     return models
+
+
+def _vertex_rows(rows: list[dict]) -> list[dict]:
+    """OpenAI and publisher lists both omit the publisher Vertex requires."""
+    models = []
+    for row in rows:
+        model_id = catalog_id(row["id"])
+        if model_id == row["id"]:
+            models.append(row)
+            continue
+        models.append(
+            _row(model_id, row.get("label") or model_id, _capability(model_id, None, None), None)
+        )
+    return models
+
+
+def _finalize_vertex_catalog(catalog: dict) -> None:
+    """Store the id Vertex accepts, including when the list came from LiteLLM."""
+    models = []
+    seen: set[str] = set()
+    for item in catalog.get("models") or []:
+        model_id = catalog_id(item["id"])
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        if model_id != item["id"]:
+            item = {**item, "id": model_id}
+        models.append(item)
+    for item in _muse_rows():
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        models.append(item)
+    catalog["models"] = models
+
+
+def _muse_rows() -> list[dict]:
+    rows = []
+    for model_id in muse_models():
+        stored = f"meta/{model_id}"
+        rows.append(_row(stored, model_id, "text.chat", None))
+    return rows
 
 
 def _modality(row: dict) -> str | None:

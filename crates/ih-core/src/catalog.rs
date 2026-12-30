@@ -16,13 +16,13 @@ pub enum ModelAccess {
 
 pub fn model_access(
     routes: &[Route],
-    project_id: Uuid,
+    project_ids: &[Uuid],
     allowlist: Option<&[String]>,
     model: &str,
 ) -> ModelAccess {
     let on_project = routes
         .iter()
-        .any(|route| route.project_id == project_id && route.public_model == model);
+        .any(|route| project_ids.contains(&route.project_id) && route.public_model == model);
     if !on_project {
         return ModelAccess::NoRoute;
     }
@@ -35,16 +35,20 @@ pub fn model_access(
 
 pub fn visible_models(
     routes: &[Route],
-    project_id: Uuid,
+    project_ids: &[Uuid],
     allowlist: Option<&[String]>,
 ) -> Vec<String> {
-    unique_models(routes.iter().filter(|route| route.project_id == project_id))
-        .into_iter()
-        .filter(|model| match allowlist {
-            None => true,
-            Some(list) => list.iter().any(|item| item == model),
-        })
-        .collect()
+    unique_models(
+        routes
+            .iter()
+            .filter(|route| project_ids.contains(&route.project_id)),
+    )
+    .into_iter()
+    .filter(|model| match allowlist {
+        None => true,
+        Some(list) => list.iter().any(|item| item == model),
+    })
+    .collect()
 }
 
 pub fn all_models(routes: &[Route]) -> Vec<String> {
@@ -174,26 +178,26 @@ mod tests {
             route("other-model"),
             route("fixture-model"),
         ];
-        let project = Uuid::from_u128(3);
+        let project = [Uuid::from_u128(3)];
         assert_eq!(
-            model_access(&routes, project, None, "other-model"),
+            model_access(&routes, &project, None, "other-model"),
             ModelAccess::Allowed
         );
         assert_eq!(
-            model_access(&routes, project, Some(&[]), "fixture-model"),
+            model_access(&routes, &project, Some(&[]), "fixture-model"),
             ModelAccess::NotAllowed
         );
         let allow = vec!["fixture-model".to_string()];
         assert_eq!(
-            model_access(&routes, project, Some(&allow), "other-model"),
+            model_access(&routes, &project, Some(&allow), "other-model"),
             ModelAccess::NotAllowed
         );
         assert_eq!(
-            model_access(&routes, project, Some(&allow), "missing"),
+            model_access(&routes, &project, Some(&allow), "missing"),
             ModelAccess::NoRoute
         );
         assert_eq!(
-            visible_models(&routes, project, Some(&allow)),
+            visible_models(&routes, &project, Some(&allow)),
             vec!["fixture-model".to_string()]
         );
     }

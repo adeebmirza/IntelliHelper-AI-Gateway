@@ -65,6 +65,8 @@ def attach_litellm_prices(
     else:
         for model in catalog["models"]:
             quote = index.get(model["id"])
+            if quote is None and "/" in model["id"]:
+                quote = index.get(model["id"].rsplit("/", 1)[-1])
             if quote is None:
                 continue
             for key in (
@@ -112,6 +114,8 @@ def provider_prices(slug: str | None, table: dict) -> dict[str, dict]:
     for model_id, entry in bare:
         if model_id not in found:
             _put(found, model_id, entry)
+    if slug == "vertex_ai":
+        _alias_vertex_prices(found)
     return found
 
 
@@ -163,6 +167,18 @@ def _download() -> dict:
     if not isinstance(payload, dict):
         raise ValueError("price map")
     return payload
+
+
+def _alias_vertex_prices(found: dict[str, dict]) -> None:
+    """Picker stores ``google/<id>`` and ``meta/muse-<id>``. Prices use the bare id."""
+    extras: dict[str, dict] = {}
+    for model_id, row in found.items():
+        if model_id.startswith("muse-"):
+            extras[f"meta/{model_id}"] = {**row, "id": f"meta/{model_id}"}
+        elif "/" not in model_id:
+            extras[f"google/{model_id}"] = {**row, "id": f"google/{model_id}"}
+    for model_id, row in extras.items():
+        found.setdefault(model_id, row)
 
 
 def _put(found: dict[str, dict], model_id: str, entry: dict) -> None:

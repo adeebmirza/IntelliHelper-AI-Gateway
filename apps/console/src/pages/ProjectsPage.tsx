@@ -1,82 +1,70 @@
-import { useState, type SubmitEvent } from "react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { PageHeader } from "../components/PageHeader";
-import { EmptyState, ErrorBanner, Field, FormError, Loading } from "../components/States";
+import { ProjectCreateDialog } from "../components/ProjectCreateDialog";
+import { EmptyState, ErrorBanner, Field, Loading } from "../components/States";
 import { TEXT } from "../constants";
-import { errorMessage } from "../lib/api/errors";
-import { useCreateProjectMutation, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
+import { useRoutesQuery, useTeamsWithProjectsQuery } from "../lib/query/hooks/resources";
 import { queryView } from "../lib/query/view";
-import { allows } from "../rbac";
+import { allows, allowsAnyTeam } from "../rbac";
 import { useSession } from "../session";
-import type { Environment } from "../types";
 import { Button } from "../ui-kit/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui-kit/components/ui/dialog";
 import { Combobox } from "../ui-kit/components/ui/combobox";
-import { Input } from "../ui-kit/components/ui/input";
-import { NativeSelect } from "../ui-kit/components/ui/native-select";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "../ui-kit/components/ui/table";
 
+function environmentLabel(environment: string): string {
+  return environment === "production"
+    ? TEXT.projects.environmentProductionShort
+    : TEXT.projects.environmentDevelopmentShort;
+}
+
 export function ProjectsPage() {
   const { me, orgId } = useSession();
   const [teamId, setTeamId] = useState("");
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [environment, setEnvironment] = useState<Environment>("development");
-  const [error, setError] = useState<string | null>(null);
 
   const teams = queryView(useTeamsWithProjectsQuery(orgId));
+  const canReadRoutes = Boolean(me && orgId && allowsAnyTeam(me, "policy.read", orgId));
+  const routes = queryView(useRoutesQuery(orgId, canReadRoutes));
+  const severalTeams = (teams.data?.length ?? 0) > 1;
   const activeTeamId = teamId || (teams.data?.length === 1 ? (teams.data[0]?.team.id ?? "") : "");
-  const createProject = useCreateProjectMutation(orgId, activeTeamId);
   const selected = teams.data?.find((entry) => entry.team.id === activeTeamId) ?? null;
-  const canCreate = Boolean(
-    me && orgId && activeTeamId && allows(me, "project.create", { orgId, teamId: activeTeamId }),
+  const creatable = (teams.data ?? []).filter((entry) =>
+    Boolean(me && orgId && allows(me, "project.create", { orgId, teamId: entry.team.id })),
   );
+  const createTeams = (activeTeamId
+    ? creatable.filter((entry) => entry.team.id === activeTeamId)
+    : creatable
+  ).map((entry) => ({ id: entry.team.id, name: entry.team.name }));
 
-  function closeForm() {
-    setCreating(false);
-    setError(null);
-    setName("");
-    setSlug("");
-    setEnvironment("development");
+  const rows = (
+    selected
+      ? selected.projects.map((project) => ({ team: selected.team, project }))
+      : (teams.data ?? []).flatMap((entry) => entry.projects.map((project) => ({ team: entry.team, project })))
+  ).sort(
+    (left, right) =>
+      left.team.name.localeCompare(right.team.name) || left.project.name.localeCompare(right.project.name),
+  );
+  const modelCounts = new Map<string, number>();
+  for (const route of routes.data ?? []) {
+    modelCounts.set(route.project_id, (modelCounts.get(route.project_id) ?? 0) + 1);
   }
-
-  function create(event: SubmitEvent) {
-    event.preventDefault();
-    if (!activeTeamId) {
-      return;
-    }
-    setError(null);
-    createProject.mutate(
-      { name, slug, environment },
-      {
-        onSuccess: closeForm,
-        onError: (err) => setError(errorMessage(err)),
-      },
-    );
-  }
-
-  const showEmpty = Boolean(selected && selected.projects.length === 0);
+  const showEmpty = Boolean(teams.data && teams.data.length > 0 && rows.length === 0);
 
   return (
     <section className="mx-auto flex min-h-full w-full max-w-6xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <PageHeader title={TEXT.projects.header.title} description={TEXT.projects.header.description} />
-        {canCreate ? (
+        {createTeams.length > 0 ? (
           <Button type="button" variant="primary" onClick={() => setCreating(true)}>
             {TEXT.projects.create}
           </Button>
@@ -84,7 +72,6 @@ export function ProjectsPage() {
       </div>
       {teams.loading ? <Loading /> : null}
       {teams.error ? <ErrorBanner message={teams.error} onRetry={teams.reload} /> : null}
-      {error && !creating ? <FormError>{error}</FormError> : null}
       {!teams.loading && !teams.error && teams.data?.length === 0 ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState>{TEXT.projects.createTeamFirst}</EmptyState>
@@ -96,14 +83,14 @@ export function ProjectsPage() {
           <Combobox
             id="project-team"
             options={[
-              ...(teams.data.length > 1 ? [{ value: "", label: TEXT.projects.selectTeam }] : []),
+              ...(severalTeams ? [{ value: "", label: TEXT.projects.allTeams }] : []),
               ...teams.data.map((entry) => ({
                 value: entry.team.id,
                 label: entry.team.name,
               })),
             ]}
             value={activeTeamId}
-            placeholder={TEXT.projects.selectTeam}
+            placeholder={severalTeams ? TEXT.projects.allTeams : TEXT.projects.selectTeam}
             searchPlaceholder={TEXT.common.search}
             emptyMessage={TEXT.common.noMatch}
             onValueChange={setTeamId}
@@ -113,28 +100,52 @@ export function ProjectsPage() {
 
       {showEmpty ? (
         <div className="flex flex-1 items-center justify-center">
-          <EmptyState>{TEXT.projects.empty}</EmptyState>
+          <EmptyState>{selected ? TEXT.projects.empty : TEXT.projects.emptyAll}</EmptyState>
         </div>
       ) : null}
 
-      {selected && selected.projects.length > 0 ? (
+      {rows.length > 0 ? (
         <Table animated={false}>
+          <TableCaption>
+            {selected ? TEXT.projects.tableCaption(selected.team.name) : TEXT.projects.tableCaptionAll}
+          </TableCaption>
           <TableHeader>
             <TableRow>
               <TableHead scope="col">{TEXT.projects.columns.name}</TableHead>
+              {severalTeams && !selected ? <TableHead scope="col">{TEXT.projects.columns.team}</TableHead> : null}
               <TableHead scope="col">{TEXT.projects.columns.slug}</TableHead>
               <TableHead scope="col">{TEXT.projects.columns.environment}</TableHead>
+              <TableHead scope="col">{TEXT.projects.columns.models}</TableHead>
+              <TableHead scope="col">{TEXT.projects.columns.open}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody animated={false}>
-            {selected.projects.map((project) => (
+            {rows.map(({ team, project }) => (
               <TableRow key={project.id}>
-                <TableCell className="font-medium">{project.name}</TableCell>
+                <TableCell className="font-medium">
+                  <Link
+                    className="underline-offset-4 hover:underline"
+                    to={`/projects/${project.id}`}
+                  >
+                    {project.name}
+                  </Link>
+                </TableCell>
+                {severalTeams && !selected ? (
+                  <TableCell>
+                    <Link className="underline-offset-4 hover:underline" to={`/teams/${team.id}`}>
+                      {team.name}
+                    </Link>
+                  </TableCell>
+                ) : null}
                 <TableCell>{project.slug}</TableCell>
+                <TableCell>{environmentLabel(project.environment)}</TableCell>
                 <TableCell>
-                  {project.environment === "production"
-                    ? TEXT.projects.environmentProductionShort
-                    : TEXT.projects.environmentDevelopmentShort}
+                  {routes.data ? (modelCounts.get(project.id) ?? 0) : TEXT.common.dash}
+                </TableCell>
+                <TableCell>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={`/projects/${project.id}`}>{TEXT.projects.open}</Link>
+                  </Button>
                 </TableCell>
               </TableRow>
             ))}
@@ -142,55 +153,12 @@ export function ProjectsPage() {
         </Table>
       ) : null}
 
-      <Dialog open={creating} onOpenChange={(open) => (open ? setCreating(true) : closeForm())}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{TEXT.projects.dialog.title}</DialogTitle>
-            <DialogDescription>{TEXT.projects.dialog.description}</DialogDescription>
-          </DialogHeader>
-          <form className="mt-4 flex flex-col gap-4" onSubmit={create}>
-            <Field id="project-name" label={TEXT.projects.dialog.nameLabel}>
-              <Input
-                id="project-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-              />
-            </Field>
-            <Field id="project-slug" label={TEXT.projects.dialog.slugLabel} hint={TEXT.projects.dialog.slugHint}>
-              <Input
-                id="project-slug"
-                value={slug}
-                onChange={(event) => setSlug(event.target.value)}
-                required
-              />
-            </Field>
-            <Field
-              id="project-environment"
-              label={TEXT.projects.dialog.environmentLabel}
-              hint={TEXT.projects.dialog.environmentHint}
-            >
-              <NativeSelect
-                id="project-environment"
-                value={environment}
-                onChange={(event) => setEnvironment(event.target.value as Environment)}
-              >
-                <option value="development">{TEXT.projects.dialog.environmentDevelopment}</option>
-                <option value="production">{TEXT.projects.dialog.environmentProduction}</option>
-              </NativeSelect>
-            </Field>
-            {error ? <FormError>{error}</FormError> : null}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={closeForm}>
-                {TEXT.projects.dialog.cancel}
-              </Button>
-              <Button type="submit" variant="primary" disabled={createProject.isPending}>
-                {TEXT.projects.dialog.save}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ProjectCreateDialog
+        open={creating}
+        teams={createTeams}
+        teamId={activeTeamId}
+        onOpenChange={setCreating}
+      />
     </section>
   );
 }

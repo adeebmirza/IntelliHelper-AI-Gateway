@@ -322,6 +322,13 @@ def test_compile_of_10000_keys_is_under_one_second(stack) -> None:
         )
         conn.execute(
             text(
+                "insert into virtual_key_projects (key_id, project_id, position) "
+                "values (:id, :project_id, 0)"
+            ),
+            rows,
+        )
+        conn.execute(
+            text(
                 "update snapshot_state set desired_revision = desired_revision + 1 where id = 1"
             )
         )

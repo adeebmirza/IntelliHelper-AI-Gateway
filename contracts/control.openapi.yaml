@@ -1225,6 +1225,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Delete Route
+      description: Drop one published name from this project. The model stays in the organization.
+      operationId: delete_route_api_v1_projects__project_id__routes__model__delete
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Project Id
+      - name: model
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Model
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/budgets:
     get:
       summary: List Budgets
@@ -1424,6 +1451,36 @@ paths:
               $ref: '#/components/schemas/PricePut'
       responses:
         '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orgs/{org_id}/keys:
+    post:
+      summary: Create Scoped Key
+      operationId: create_scoped_key_api_v1_orgs__org_id__keys_post
+      parameters:
+      - name: org_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Org Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScopedKeyCreate'
+      responses:
+        '201':
           description: Successful Response
           content:
             application/json:
@@ -1844,12 +1901,12 @@ components:
             maxLength: 200
           - type: 'null'
           title: Alias
-        project_id:
-          anyOf:
-          - type: string
+        project_ids:
+          items:
+            type: string
             format: uuid
-          - type: 'null'
-          title: Project Id
+          type: array
+          title: Project Ids
         price:
           anyOf:
           - $ref: '#/components/schemas/TokenPrice'
@@ -1897,12 +1954,14 @@ components:
             maxLength: 200
           - type: 'null'
           title: Alias
-        project_id:
+        project_ids:
           anyOf:
-          - type: string
-            format: uuid
+          - items:
+              type: string
+              format: uuid
+            type: array
           - type: 'null'
-          title: Project Id
+          title: Project Ids
         price:
           anyOf:
           - $ref: '#/components/schemas/TokenPrice'
@@ -2089,6 +2148,59 @@ components:
       required:
       - name
       title: KeyCreate
+    ScopedKeyCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        model_allowlist:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Model Allowlist
+        scope:
+          type: string
+          enum:
+          - all
+          - projects
+          - teams
+          title: Scope
+        project_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Project Ids
+        team_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Team Ids
+        environment:
+          anyOf:
+          - type: string
+            enum:
+            - production
+            - development
+          - type: 'null'
+          title: Environment
+      type: object
+      required:
+      - name
+      - scope
+      title: ScopedKeyCreate
+      description: Issue one key for every project, for selected projects, or for selected teams.
     KeyPatch:
       properties:
         model_allowlist:

@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -126,3 +126,37 @@ def put_route(
         bump=True,
     )
     return _route_json(policy, targets)
+
+
+@router.delete("/projects/{project_id}/routes/{model}", status_code=204)
+def delete_route(
+    project_id: uuid.UUID,
+    model: str,
+    request: Request,
+    actor: Actor = Depends(require_actor),
+    db: Session = Depends(get_db),
+):
+    """Drop one published name from this project. The model stays in the organization."""
+    project = _project(db, actor, project_id, "policy.write", production="policy.write_production")
+    policy = db.scalar(
+        select(RoutePolicy).where(
+            RoutePolicy.project_id == project.id,
+            RoutePolicy.public_model == model,
+        )
+    )
+    if policy is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    db.execute(delete(RoutePolicyTarget).where(RoutePolicyTarget.policy_id == policy.id))
+    db.delete(policy)
+    _flush(db)
+    _audit(
+        db,
+        request,
+        actor,
+        action="policy.delete",
+        org_id=project.org_id,
+        target_type="route",
+        target_id=f"{project.id}/{model}",
+        bump=True,
+    )
+    return Response(status_code=204)

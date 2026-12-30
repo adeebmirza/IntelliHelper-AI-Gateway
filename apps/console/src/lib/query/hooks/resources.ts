@@ -65,15 +65,92 @@ export function useTeamsWithProjectsQuery(orgId: string | null) {
   });
 }
 
-export function useCreateProjectMutation(orgId: string | null, teamId: string) {
+export function useCreateProjectMutation(orgId: string | null) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; slug: string; environment: Environment }) =>
-      rest.createProject(teamId, body.name, body.slug, body.environment),
+    mutationFn: (body: { teamId: string; name: string; slug: string; environment: Environment }) =>
+      rest.createProject(body.teamId, body.name, body.slug, body.environment),
     onSuccess: async () => {
       if (!orgId) return;
       await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
       await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+    },
+  });
+}
+
+export function useUpdateProjectMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { projectId: string; name: string; slug: string; ip_allowlist: string[] }) =>
+      rest.updateProject(body.projectId, {
+        name: body.name,
+        slug: body.slug,
+        ip_allowlist: body.ip_allowlist,
+      }),
+    onSuccess: async () => {
+      if (!orgId) return;
+      await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+    },
+  });
+}
+
+export function useDeleteProjectMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (projectId: string) => rest.deleteProject(projectId),
+    onSuccess: async () => {
+      if (!orgId) return;
+      await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+    },
+  });
+}
+
+export function useUpdateTeamMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { teamId: string; name: string }) => rest.updateTeam(body.teamId, body.name),
+    onSuccess: async () => {
+      if (!orgId) return;
+      await client.invalidateQueries({ queryKey: queryKeys.teams(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+    },
+  });
+}
+
+export function useDeleteTeamMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (teamId: string) => rest.deleteTeam(teamId),
+    onSuccess: async () => {
+      if (!orgId) return;
+      await client.invalidateQueries({ queryKey: queryKeys.teams(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.teamsWithProjects(orgId) });
+      await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
+    },
+  });
+}
+
+export function useUpdateMemberMutation(teamId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { userId: string; role: TeamRole }) =>
+      rest.updateMember(teamId, body.userId, body.role),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.teamMembers(teamId) });
+    },
+  });
+}
+
+export function useDeleteMemberMutation(teamId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) => rest.deleteMember(teamId, userId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.teamMembers(teamId) });
     },
   });
 }
@@ -102,14 +179,28 @@ export function useCreateKeyMutation(orgId: string | null) {
       name: string;
       expires_at: string | null;
       model_allowlist: string[] | null;
-    }) =>
-      rest.createKey(body.projectId, {
+      scope?: "all" | "projects" | "teams";
+      projectIds?: string[];
+      teamIds?: string[];
+      environment?: "development" | "production" | null;
+    }) => {
+      const scope = body.scope ?? "projects";
+      let projectIds = body.projectIds ?? [];
+      if (scope === "projects" && projectIds.length === 0) {
+        projectIds = [body.projectId];
+      }
+      return rest.createScopedKey(orgId as string, {
         name: body.name,
         expires_at: body.expires_at,
         model_allowlist: body.model_allowlist,
-      }),
-    onSuccess: async (_created, body) => {
-      await client.invalidateQueries({ queryKey: queryKeys.keys(body.projectId) });
+        scope,
+        project_ids: projectIds,
+        team_ids: body.teamIds ?? [],
+        environment: body.environment ?? null,
+      });
+    },
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["project"] });
       if (orgId) {
         await client.invalidateQueries({ queryKey: queryKeys.scopeCatalog(orgId) });
       }
@@ -227,7 +318,7 @@ export function useUpdateDeploymentMutation(orgId: string | null) {
       provider_model: string;
       capability: Capability;
       alias?: string;
-      project_id?: string | null;
+      project_ids?: string[];
       price?: {
         input_micro_usd_per_mtok: number | null;
         output_micro_usd_per_mtok: number | null;
@@ -239,7 +330,7 @@ export function useUpdateDeploymentMutation(orgId: string | null) {
         provider_model: string;
         capability: Capability;
         alias?: string;
-        project_id?: string | null;
+        project_ids?: string[];
         price?: (typeof body)["price"];
       } = {
         provider_model: body.provider_model,
@@ -248,7 +339,9 @@ export function useUpdateDeploymentMutation(orgId: string | null) {
       };
       if (body.alias !== undefined) {
         payload.alias = body.alias;
-        payload.project_id = body.project_id ?? null;
+      }
+      if (body.project_ids !== undefined) {
+        payload.project_ids = body.project_ids;
       }
       return rest.updateDeployment(body.id, payload);
     },
@@ -321,6 +414,17 @@ export function usePutRouteMutation(orgId: string | null) {
   return useMutation({
     mutationFn: (body: { projectId: string; model: string; policy: PutRouteBody }) =>
       rest.putRoute(body.projectId, body.model, body.policy),
+    onSuccess: async () => {
+      if (orgId) await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
+    },
+  });
+}
+
+export function useDeleteRouteMutation(orgId: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { projectId: string; model: string }) =>
+      rest.deleteRoute(body.projectId, body.model),
     onSuccess: async () => {
       if (orgId) await client.invalidateQueries({ queryKey: queryKeys.routes(orgId) });
     },

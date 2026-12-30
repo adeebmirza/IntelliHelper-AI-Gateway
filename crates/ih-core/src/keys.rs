@@ -16,6 +16,8 @@ pub struct AuthenticatedKey {
     pub org_id: Uuid,
     pub team_id: Uuid,
     pub project_id: Uuid,
+    /// Projects this key may call, in grant order. Always includes `project_id`.
+    pub project_ids: Vec<Uuid>,
     pub key_id: String,
     pub allowlist: Option<Vec<String>>,
 }
@@ -26,6 +28,7 @@ struct KeyMaterial {
     org_id: Uuid,
     team_id: Uuid,
     project_id: Uuid,
+    project_ids: Vec<Uuid>,
     key_id: String,
     allowlist: Option<Vec<String>>,
     expires_at_unix: Option<i64>,
@@ -94,12 +97,34 @@ impl KeyIndex {
             if key.prefix != expected {
                 return Err(KeyIndexError::Prefix);
             }
+            if key.project_ids.is_empty() || key.project_ids[0] != key.project_id {
+                return Err(KeyIndexError::Scope);
+            }
+            let project_ids = key.project_ids.clone();
+            for project_id in &project_ids {
+                let granted = snapshot
+                    .projects
+                    .iter()
+                    .find(|item| item.id == *project_id)
+                    .ok_or(KeyIndexError::UnknownProject)?;
+                if granted.org_id != key.org_id {
+                    return Err(KeyIndexError::Scope);
+                }
+                let granted_prefix = match granted.environment {
+                    ProjectEnvironment::Production => VirtualKeyPrefix::IhkLive,
+                    ProjectEnvironment::Development => VirtualKeyPrefix::IhkTest,
+                };
+                if key.prefix != granted_prefix {
+                    return Err(KeyIndexError::Prefix);
+                }
+            }
             let material = KeyMaterial {
                 prefix: key.prefix,
                 secret_hash,
                 org_id: key.org_id,
                 team_id: key.team_id,
                 project_id: key.project_id,
+                project_ids,
                 key_id: key.key_id_b64.clone().into(),
                 allowlist: key.model_allowlist.clone(),
                 expires_at_unix: key.expires_at.map(|stamp| stamp.timestamp()),
@@ -139,6 +164,7 @@ impl KeyIndex {
             org_id: row.org_id,
             team_id: row.team_id,
             project_id: row.project_id,
+            project_ids: row.project_ids.clone(),
             key_id: row.key_id.clone(),
             allowlist: row.allowlist.clone(),
         })
@@ -246,6 +272,7 @@ mod tests {
                 org_id: Uuid::from_u128(1),
                 team_id: Uuid::from_u128(2),
                 project_id: Uuid::from_u128(3),
+                project_ids: vec![Uuid::from_u128(3)],
                 key_id: "key".into(),
                 allowlist: Some(vec!["fixture-model".to_string()]),
                 expires_at_unix,

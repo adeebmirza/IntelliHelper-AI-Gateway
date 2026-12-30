@@ -2,14 +2,26 @@ export const teams = {
   header: {
     title: "Teams",
     description:
-      "A team owns projects. Put people who share the same apps in one team, then create a project for each app.",
+      "A team owns projects. Open a team to rename it, manage people, and open each project to choose its models.",
   },
   empty: "Projects live inside a team. Create the first team to get started.",
   tableCaption: "Teams in this organization",
   columns: {
     name: "Name",
     slug: "Slug",
+    projects: "Projects",
   },
+  missing: "That team is not in this organization.",
+  back: "All teams",
+  detailDescription: "Open a project to choose the models its keys can call.",
+  renameTitle: "Team name",
+  renameDescription: "People see this name next to the team’s projects. The slug stays the same.",
+  renameSave: "Save name",
+  delete: "Delete team",
+  deleteBlocked: "Delete this team’s projects first.",
+  deleteConfirm: (name: string) => `Delete “${name}”? It has no projects.`,
+  projectsTitle: "Projects",
+  projectsEmpty: "This team has no projects yet.",
   nameLabel: "Name",
   slugLabel: "Slug",
   slugHint: "Lowercase letters, digits, and single hyphens.",
@@ -30,7 +42,10 @@ export const teams = {
   memberColumns: {
     email: "Email",
     role: "Role",
+    action: "Action",
   },
+  removeMember: "Remove",
+  removeMemberConfirm: (email: string) => `Remove ${email} from this team?`,
   roles: {
     team_admin: "Team admin",
     developer: "Developer",

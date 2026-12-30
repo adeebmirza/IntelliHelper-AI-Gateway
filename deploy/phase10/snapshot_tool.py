@@ -69,6 +69,7 @@ def build_snapshot(args: argparse.Namespace) -> tuple[dict, str]:
                 "org_id": ORG,
                 "team_id": TEAM,
                 "project_id": PROJECT,
+                "project_ids": [PROJECT],
                 "prefix": "ihk_test_",
                 "secret_hash_b64": base64.b64encode(hashlib.sha256(KEY_SECRET).digest()).decode(),
                 "model_allowlist": None,

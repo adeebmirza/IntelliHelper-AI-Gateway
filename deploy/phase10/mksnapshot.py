@@ -78,6 +78,7 @@ def key_row(key_id: bytes, project: str, team: str) -> dict:
         "org_id": ORG,
         "team_id": team,
         "project_id": project,
+        "project_ids": [project],
         "prefix": PREFIX,
         "secret_hash_b64": base64.b64encode(hashlib.sha256(SECRET).digest()).decode(),
         "model_allowlist": None,

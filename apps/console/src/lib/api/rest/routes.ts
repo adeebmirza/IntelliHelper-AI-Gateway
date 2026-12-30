@@ -11,7 +11,7 @@ export interface PutRouteBody {
   targets: { position: number; deployment_id: string; weight: number }[];
 }
 
-export function createRoutesRest({ api }: RestTransport) {
+export function createRoutesRest({ api, apiVoid }: RestTransport) {
   return {
     routes: (orgId: string) => api<Route[]>(`/api/v1/orgs/${pathId(orgId)}/routes`),
 
@@ -19,6 +19,11 @@ export function createRoutesRest({ api }: RestTransport) {
       api<Route>(`/api/v1/projects/${pathId(projectId)}/routes/${pathId(model)}`, {
         method: "PUT",
         body: JSON.stringify(body),
+      }),
+
+    deleteRoute: (projectId: string, model: string) =>
+      apiVoid(`/api/v1/projects/${pathId(projectId)}/routes/${pathId(model)}`, {
+        method: "DELETE",
       }),
   };
 }
