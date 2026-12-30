@@ -655,7 +655,7 @@ export function KeysPage() {
         open={adding || editing !== null}
         onOpenChange={(open) => (open ? setAdding(true) : closeForm())}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {editing ? TEXT.keys.dialog.editTitle : TEXT.keys.dialog.issueTitle}

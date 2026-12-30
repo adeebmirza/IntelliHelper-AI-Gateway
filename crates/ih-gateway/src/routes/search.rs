@@ -563,14 +563,16 @@ fn finish_upstream(
     if let Some(key) = outcome.authed {
         record_search(
             state,
-            key,
-            outcome.billing,
-            outcome.tool,
-            status,
-            started,
-            status != 429,
-            outcome.project_id,
-            outcome.team_id,
+            SearchBill {
+                key,
+                billing: outcome.billing,
+                tool: outcome.tool,
+                status,
+                started,
+                bill_usage: status != 429,
+                project_id: outcome.project_id,
+                team_id: outcome.team_id,
+            },
         );
     }
     let logged = outcome.ids.clone().unwrap_or_default();
@@ -604,14 +606,16 @@ fn fail_admitted(
     if let Some(key) = authed {
         record_search(
             state,
-            key,
-            billing,
-            tool,
-            err.status,
-            started,
-            err.status != 429,
-            key.project_id,
-            key.team_id,
+            SearchBill {
+                key,
+                billing,
+                tool,
+                status: err.status,
+                started,
+                bill_usage: err.status != 429,
+                project_id: key.project_id,
+                team_id: key.team_id,
+            },
         );
     }
     fail_model(state, request_id, started, err, tool)
@@ -684,17 +688,28 @@ impl Drop for ProbeGuard {
     }
 }
 
-fn record_search(
-    state: &State,
-    key: &AuthenticatedKey,
+struct SearchBill<'a> {
+    key: &'a AuthenticatedKey,
     billing: Uuid,
-    tool: &str,
+    tool: &'a str,
     status: u16,
     started: Instant,
     bill_usage: bool,
     project_id: Uuid,
     team_id: Uuid,
-) {
+}
+
+fn record_search(state: &State, bill: SearchBill<'_>) {
+    let SearchBill {
+        key,
+        billing,
+        tool,
+        status,
+        started,
+        bill_usage,
+        project_id,
+        team_id,
+    } = bill;
     let meta = RequestMeta {
         request_id: billing,
         created_at_unix: now_unix(),
