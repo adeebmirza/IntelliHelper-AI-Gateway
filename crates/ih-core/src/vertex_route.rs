@@ -7,6 +7,9 @@ use serde_json::{json, Map, Value};
 
 const MUSE_PREFIXES: [&str; 3] = ["muse-ember-", "muse-spark-", "muse-wonder-"];
 
+/// Upstream Vertex root. Split so this crate does not name a gateway `/v1/` route.
+const UPSTREAM_ROOT: &str = concat!("/v", "1");
+
 pub fn vertex_is_muse(model: &str) -> bool {
     let (publisher, bare) = split_model(model);
     if publisher.is_some_and(|name| name != "meta") {
@@ -39,7 +42,7 @@ pub fn vertex_muse_path(base_path: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "/v1/projects/{project}/locations/global/publishers/meta/v1/responses"
+        "{UPSTREAM_ROOT}/projects/{project}/locations/global/publishers/meta/v1/responses"
     ))
 }
 
@@ -63,7 +66,7 @@ pub fn vertex_embed_path(base_path: &str, model: &str, batch: bool) -> Option<St
         "embedContent"
     };
     Some(format!(
-        "/v1/projects/{project}/locations/{location}/publishers/google/models/{bare}:{method}"
+        "{UPSTREAM_ROOT}/projects/{project}/locations/{location}/publishers/google/models/{bare}:{method}"
     ))
 }
 

@@ -145,7 +145,8 @@ def chat_to_responses(payload: dict, model: str, *, probe: bool = False) -> dict
 
 def responses_to_chat(payload: dict, model: str) -> dict:
     """Responses body to the chat completion the console and apps already read."""
-    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    raw_usage = payload.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
     prompt = _count(usage, "input_tokens", "prompt_tokens")
     completion = _count(usage, "output_tokens", "completion_tokens")
     response_id = payload.get("id")
@@ -231,7 +232,8 @@ def _input_text(messages: object) -> str:
         for message in messages:
             if not isinstance(message, dict):
                 continue
-            role = message.get("role") if isinstance(message.get("role"), str) else "user"
+            raw_role = message.get("role")
+            role = raw_role if isinstance(raw_role, str) else "user"
             text = _content_text(message.get("content"))
             if text:
                 parts.append((role, text))
