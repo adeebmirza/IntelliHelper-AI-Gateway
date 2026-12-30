@@ -170,7 +170,7 @@ def _download() -> dict:
 
 
 def _alias_vertex_prices(found: dict[str, dict]) -> None:
-    """The picker stores ``google/<id>`` and ``meta/muse-<id>``. Prices are filed under the bare id."""
+    """Picker stores ``google/<id>`` and ``meta/muse-<id>``. Prices use the bare id."""
     extras: dict[str, dict] = {}
     for model_id, row in found.items():
         if model_id.startswith("muse-"):

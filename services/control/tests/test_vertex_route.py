@@ -1,7 +1,6 @@
 """Vertex model ids and the Meta Responses translation. No network."""
 
 from ih_control.providers.catalog_list import _parse, list_provider_models
-from ih_control.ssrf import SsrfError
 from ih_control.providers.litellm_prices import attach_litellm_prices
 from ih_control.providers.vertex_route import (
     catalog_id,
@@ -14,6 +13,7 @@ from ih_control.providers.vertex_route import (
     responses_to_chat,
     vertex_upstream_model,
 )
+from ih_control.ssrf import SsrfError
 
 
 def test_catalog_id_keeps_the_publisher() -> None:

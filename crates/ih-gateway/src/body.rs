@@ -161,7 +161,6 @@ impl Drop for ChanBody {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub enum CollectError {
     Timeout,
     Io,
@@ -206,6 +205,7 @@ pub async fn collect_body(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_stream(
     conn: Conn,
     pool: Arc<Pool>,
